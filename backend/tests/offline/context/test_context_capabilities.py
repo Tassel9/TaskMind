@@ -57,8 +57,10 @@ def test_lookup_known_provider_and_model() -> None:
     assert cap.source is CapabilitySource.BUILTIN
 
 
-def test_deepseek_builtin_matches_current_official_capacity() -> None:
-    settings = ModelSettings(_env_file=None, DEEPSEEK_API_KEY="unit-test")
+def test_deepseek_builtin_matches_current_official_capacity(monkeypatch) -> None:
+    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "unit-test")
+    settings = ModelSettings(_env_file=None)
     assert settings.provider_config(ModelProvider.DEEPSEEK).model == "deepseek-flash"
     cap = _default_registry().lookup("deepseek", "deepseek-flash")
 
