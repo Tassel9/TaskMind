@@ -75,6 +75,7 @@ class AgentResult(BaseModel):
     # Plan Mode：本轮创建 / 更新的 PENDING Task ID（normal 模式恒为 None）。
     plan_task_id: str | None = None
     verification: VerificationReport | None = None
+    recovery_pending: bool = False
 
     @property
     def ok(self) -> bool:
@@ -83,7 +84,10 @@ class AgentResult(BaseModel):
 
     @property
     def learnable(self) -> bool:
-        return self.ok and (self.verification is None or self.verification.learnable)
+        return (
+            self.ok and not self.recovery_pending
+            and (self.verification is None or self.verification.learnable)
+        )
 
     @property
     def content(self) -> str | None:

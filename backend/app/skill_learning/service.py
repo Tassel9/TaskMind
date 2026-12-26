@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agent.events import AgentEventType
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import ModelUsage, add_model_usage
 from app.skills import SkillScope, SkillStore
@@ -145,16 +146,20 @@ class SkillLearningService:
             status=TaskStatus.COMPLETED,
             limit=_MAX_COMPLETED_TASKS,
         )
-        by_id = {task.id: task for task in completed}
         watermark = await self.candidate_store.load_watermark()
         processed = set(watermark.processed_task_ids)
-        pending = list(watermark.pending_task_ids)
+        # 文件交付在 Task 写入后仍可能被同批后续操作改写。先等终态凭证。
+        by_id = {
+            task.id: task for task in completed
+            if task.id not in processed and await self._eligible(task)
+        }
+        pending = [tid for tid in watermark.pending_task_ids if tid in by_id]
         inflight = watermark.inflight
 
         # 1) 无遗留 inflight 时，累积新 Completed Task 到 pending。
         if inflight is None:
             known = processed | set(pending)
-            new_ids = [task.id for task in completed if task.id not in known]
+            new_ids = [task_id for task_id in by_id if task_id not in known]
             for task_id in new_ids:
                 if task_id not in pending:
                     pending.append(task_id)
@@ -191,6 +196,14 @@ class SkillLearningService:
             scan_ids = inflight.task_ids
             new_pending = tuple(pending)
 
+        # 也覆盖持久化 pending 和上次失败留下的 inflight。
+        for task_id in scan_ids:
+            fresh = await self.task_store.get(task_id)
+            if (
+                fresh is None or fresh.status != TaskStatus.COMPLETED
+                or fresh != by_id.get(task_id) or not await self._eligible(fresh)
+            ):
+                by_id.pop(task_id, None)
         cards = tuple(
             _to_card(by_id[task_id])
             for task_id in scan_ids
@@ -341,11 +354,16 @@ class SkillLearningService:
             run_ids_map: dict[str, tuple[str, ...]] = {}
             for task_id in cluster.task_ids:
                 task = by_id.get(task_id)
-                if task is None:
-                    continue
+                if (
+                    task is None or task != await self.task_store.get(task_id)
+                    or not await self._eligible(task)
+                ):
+                    break
                 run_ids_map[task_id] = task.run_ids
                 events = await self._load_task_events(task)
                 evidence_map[task_id] = self.evidence_builder.build(task, events)
+            if len(evidence_map) != len(cluster.task_ids):
+                continue
             logger.debug(
                 "cluster %s evidence chars: %s",
                 cluster.pattern_name,
@@ -509,6 +527,26 @@ class SkillLearningService:
             error="; ".join(errors) or None,
         )
 
+    async def _eligible(self, task: Task) -> bool:
+        if task.delivery is None:
+            return True
+        if not task.verified_run_id or task.verified_run_id not in task.run_ids:
+            return False
+        try:
+            events = await self.trace_store.load_events(task.verified_run_id)
+        except (KeyError, ValueError, OSError):
+            return False
+        for event in reversed(events):
+            if event.type == AgentEventType.AGENT_COMPLETED:
+                report = event.verification
+                return bool(
+                    report and report.learnable
+                    and report.path == task.delivery.requirement.path
+                    and report.file_version == task.verified_version
+                    and report.artifact_id == task.verified_artifact_id
+                )
+        return False
+
     async def _load_task_events(self, task: Task) -> tuple:
         """读取 Task.run_ids 关联的 Trace，用 task_update 锚点筛选相关事件。
 
@@ -520,7 +558,14 @@ class SkillLearningService:
         run_events: dict[str, tuple] = {}
         for run_id in task.run_ids:
             try:
-                run_events[run_id] = await self.trace_store.load_events(run_id)
+                events = await self.trace_store.load_events(run_id)
+                if any(
+                    (event.verification and not event.verification.learnable)
+                    or (event.result and event.result.recovery_pending)
+                    for event in events
+                ):
+                    continue
+                run_events[run_id] = events
             except (KeyError, ValueError, OSError):
                 continue
         if not run_events:

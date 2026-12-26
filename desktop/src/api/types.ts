@@ -36,8 +36,22 @@ export type RunStatus =
 
 export type AgentMode = 'normal' | 'plan'
 
+export type VerificationStatus = 'satisfied' | 'unsatisfied' | 'unknown'
+
+export interface VerificationReport {
+  status: VerificationStatus
+  path: string
+  checks: Array<{ name: string; status: VerificationStatus; detail: string }>
+  artifact_id?: string | null
+  extra_artifact_ids?: string[]
+  sha256?: string | null
+  invalidated_task_ids?: string[]
+  reporting?: 'observed' | 'verified' | 'honest_failure' | 'plan'
+}
+
 export interface Run {
   id: string
+  verification?: VerificationReport | null
   conversation_id: string | null
   status: RunStatus
   user_message: string
@@ -115,6 +129,7 @@ export interface LongTermMemoryOverview {
 
 export interface AgentResult {
   run_id: string
+  verification?: VerificationReport | null
   final_message: Message
   messages: Message[]
   steps: number
@@ -184,6 +199,7 @@ export interface AgentRunTrace {
 
 export interface AgentEvent {
   event_id: string
+  verification?: VerificationReport | null
   run_id: string
   conversation_id: string | null
   sequence: number

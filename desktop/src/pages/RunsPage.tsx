@@ -21,6 +21,7 @@ export default function RunsPage({
 }): React.JSX.Element {
   const [filter, setFilter] = useState<RunFilter>('all')
   const runStatuses = useEventsStore((state) => state.runStatuses)
+  const verifications = useEventsStore((state) => state.verifications)
   const query = useQuery({
     queryKey: ['runs'],
     queryFn: () => listRuns({ limit: 100 }),
@@ -29,18 +30,23 @@ export default function RunsPage({
   const runs = useMemo(() => {
     const effective = (query.data ?? []).map((run) => ({
       ...run,
-      status: (runStatuses[run.id] ?? run.status) as RunStatus,
+      status: (['pending', 'running'].includes(run.status) ? runStatuses[run.id] ?? run.status : run.status) as RunStatus,
+      verification: run.verification ?? verifications[run.id],
     }))
     return effective
       .filter((run) => filter === 'all'
         || (filter === 'running' && ['running', 'pending'].includes(run.status))
-        || (filter === 'attention' && ['failed', 'interrupted'].includes(run.status)))
+        || (filter === 'attention' && (
+          ['failed', 'interrupted'].includes(run.status)
+          || (run.verification && run.verification.reporting !== 'plan' &&
+            (run.verification.status !== 'satisfied' || run.verification.extra_artifact_ids?.length))
+        )))
       .sort((a, b) => {
         const activeA = ['running', 'pending', 'interrupted'].includes(a.status) ? 1 : 0
         const activeB = ['running', 'pending', 'interrupted'].includes(b.status) ? 1 : 0
         return activeB - activeA || b.created_at.localeCompare(a.created_at)
       })
-  }, [filter, query.data, runStatuses])
+  }, [filter, query.data, runStatuses, verifications])
 
   return (
     <PageShell
@@ -74,7 +80,7 @@ export default function RunsPage({
                   <article key={run.id} className={`run-card run-card--${run.status}`}>
                     <button className="run-card__button" onClick={() => openRun(run.id)}>
                       <header className="run-card__header">
-                        <RunBadge status={run.status} />
+                        <RunBadge status={run.status} verification={run.verification} />
                         <span className="mono">{run.id.slice(0, 8)}</span>
                       </header>
                       <div className="run-card__content">

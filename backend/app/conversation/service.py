@@ -31,6 +31,7 @@ from app.agent.result import AgentResult, AgentStopReason
 from app.models.types import AgentMode, Message, MessageRole
 from app.run.models import RunStatus
 from app.trace import SQLiteTraceEventHandler, SQLiteTraceStore
+from app.verification import DeliveryRequirement
 
 from .coordinator import ConversationOperationCoordinator
 from .inputs import ConversationSource, TriggerContext
@@ -91,6 +92,7 @@ class ConversationService:
         event_handler: AgentEventHandler | None = None,
         on_run_started: Any | None = None,
         mode: AgentMode = AgentMode.NORMAL,
+        delivery_requirement: DeliveryRequirement | None = None,
     ) -> DispatchResult:
         """投递一条输入并完整执行（加载最新 → Run → 写回 → Summary）。
 
@@ -115,6 +117,7 @@ class ConversationService:
                 event_handler=event_handler,
                 on_run_started=on_run_started,
                 mode=mode,
+                delivery_requirement=delivery_requirement,
             )
 
     async def _dispatch_locked(
@@ -126,6 +129,7 @@ class ConversationService:
         event_handler: AgentEventHandler | None,
         on_run_started: Any | None,
         mode: AgentMode,
+        delivery_requirement: DeliveryRequirement | None,
     ) -> DispatchResult:
         # 1) 从持久化源加载“触发那一刻最新”的 history / summary。
         history: tuple[Any, ...] = ()
@@ -164,6 +168,10 @@ class ConversationService:
             scheduled_for=trigger.scheduled_for,
             triggered_at=trigger.triggered_at,
             mode=mode,
+            **(
+                {"delivery_requirement": delivery_requirement}
+                if delivery_requirement else {}
+            ),
         )
         if on_run_started is not None:
             await on_run_started(run_id)

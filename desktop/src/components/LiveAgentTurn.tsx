@@ -48,7 +48,10 @@ export default function LiveAgentTurn({
   const terminal = ['completed', 'failed', 'interrupted', 'cancelled'].includes(
     view.status,
   )
-  const text = streamText !== undefined ? streamText : liveText || view.finalText
+  // A terminal report supersedes every buffered fragment, including after reconnect.
+  const text = view.verification || (terminal && view.finalText)
+    ? view.finalText
+    : streamText ?? liveText
 
   return (
     <section
@@ -76,6 +79,9 @@ export default function LiveAgentTurn({
         <div className="agent-turn__error">
           <strong>{view.error.title}</strong>
           <p>{view.error.message}</p>
+          {view.verification && view.finalText ? (
+            <AssistantContent content={view.finalText} streaming={false} />
+          ) : null}
           {view.error.technical ? (
             <details className="agent-turn__error-details">
               <summary>查看技术详情</summary>

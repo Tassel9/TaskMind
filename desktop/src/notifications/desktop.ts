@@ -1,6 +1,8 @@
 /** 把 durable RPC 事件投递为桌面原生通知；本模块不保存业务状态。 */
 
 import { rpcClient, type RpcClient } from '../rpc'
+import type { VerificationReport } from '../api/types'
+import { deliveryLabel } from '../agent/turnPresentation'
 
 export type DesktopNotificationKind = 'approval' | 'run' | 'artifact'
 
@@ -64,7 +66,7 @@ export class DesktopNotificationController {
   }
 
   private onRun(params: unknown): void {
-    const data = params as { run_id?: string; status?: string }
+    const data = params as { run_id?: string; status?: string; verification?: VerificationReport }
     if (
       !data.run_id ||
       !data.status ||
@@ -72,13 +74,15 @@ export class DesktopNotificationController {
       !this.isHidden()
     ) return
     const statusLabel: Record<string, string> = {
-      completed: '已完成',
+      completed: '运行已结束',
       failed: '未能完成',
       cancelled: '已取消',
       interrupted: '已中断',
     }
     this.deliver(`run:${data.run_id}:${data.status}`, {
-      title: `TaskMind 任务${statusLabel[data.status] ?? '已结束'}`,
+      title: `TaskMind ${data.status === 'completed' && data.verification
+        ? deliveryLabel(data.verification)
+        : statusLabel[data.status] ?? '运行已结束'}`,
       body: '打开 TaskMind 查看本轮结果。',
       kind: 'run',
     })
@@ -89,8 +93,8 @@ export class DesktopNotificationController {
     const id = data.artifact?.id
     if (!id || !this.isHidden()) return
     this.deliver(`artifact:${id}`, {
-      title: 'TaskMind 已生成新的交付物',
-      body: '打开 TaskMind 查看交付结果。',
+      title: 'TaskMind 已登记文件或链接',
+      body: '打开 TaskMind 查看详情。',
       kind: 'artifact',
     })
   }

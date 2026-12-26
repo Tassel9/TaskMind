@@ -5,7 +5,7 @@
 - 参数摘要仅用于生成可读标签；原始参数只放在技术详情中。
 */
 
-import type { AgentEvent, ModelUsage } from '../api/types'
+import type { AgentEvent, ModelUsage, VerificationReport } from '../api/types'
 import type { ComputerObservation } from '../api/computer'
 
 export type ToolState = 'active' | 'done' | 'failed' | 'waiting'
@@ -52,6 +52,7 @@ export interface TurnView {
     | 'cancelled'
     | 'interrupted'
   finalText: string
+  verification: VerificationReport | null
   currentAction: string | null
   targetApp: string | null
   capability: 'Computer' | 'Files' | 'Web' | 'Memory' | 'Task' | 'Artifact' | null
@@ -179,7 +180,7 @@ export function toolDoneLabel(name: string, args: unknown, ok: boolean): string 
     case 'read_file': return '已读取文件'
     case 'write_file': return '已写入文件'
     case 'list_files': return '已查看文件'
-    case 'artifact_publish': return '已生成结果'
+    case 'artifact_publish': return '已登记文件或链接'
     case 'memory_get': return '已读取记忆'
     case 'memory_search': return '已搜索记忆'
     case 'task_create': return '已创建计划'
@@ -309,6 +310,13 @@ export function parseVerificationStatus(output: string | null): 'verified' | 'un
   return null
 }
 
+export function deliveryLabel(report: VerificationReport): string {
+  if (report.reporting === 'plan') return '规划结束'
+  if (report.status === 'satisfied') return '交付已核实'
+  if (report.status === 'unsatisfied') return '交付要求未满足'
+  return '交付待核实'
+}
+
 export function buildTurnView(
   events: AgentEvent[],
   opts: { now?: number } = {},
@@ -322,6 +330,7 @@ export function buildTurnView(
   let startedAt: number | null = null
   let endedAt: number | null = null
   let finalText = ''
+  let verification: VerificationReport | null = null
   let targetApp: string | null = null
   let capability: TurnView['capability'] = null
   let stopReason: string | null = null
@@ -465,7 +474,8 @@ export function buildTurnView(
       case 'agent_cancelled': {
         finalUsage = event.result?.usage ?? event.usage ?? finalUsage
         if (event.result?.steps) steps = event.result.steps
-        finalText = event.result?.final_message?.content ?? finalText
+        verification = event.verification ?? event.result?.verification ?? verification
+        finalText = event.result?.final_message?.content ?? event.message?.content ?? finalText
         stopReason = event.stop_reason ?? event.result?.stop_reason ?? stopReason
         rawError = event.result?.error?.message ?? rawError
         break
@@ -552,6 +562,7 @@ export function buildTurnView(
     durationMs,
     status,
     finalText,
+    verification,
     currentAction: currentTool?.label ?? null,
     targetApp,
     capability,

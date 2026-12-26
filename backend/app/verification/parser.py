@@ -38,24 +38,25 @@ _PUBLISH = re.compile(r"发布|\bpublish\b", re.I)
 
 def parse_delivery_requirement(text: str) -> DeliveryRequirement | None:
     request = _REQUEST.match(text.strip())
-    if not request or _SKIP.search(text):
+    if not request:
         return None
     tail = text.strip()[request.end() :]
-    if _OTHER_FILE.search(tail):
+    # 文件名和指定正文都是数据。正文中出现“发布”、问号或路径不改变要求。
+    content = _EXACT.search(tail)
+    rest = _EXACT.sub("", tail, count=1)
+    if _SKIP.search(rest) or _OTHER_FILE.search(rest):
         return None
     action = request["action"].lower()
     publish_only = action in {"发布", "publish"}
-    no_publish = _NO_PUBLISH.search(tail)
-    publish = publish_only or bool(_PUBLISH.search(_NO_PUBLISH.sub("", tail)))
+    no_publish = _NO_PUBLISH.search(rest)
+    rest = _NO_PUBLISH.sub("", rest)
+    publish = publish_only or bool(_PUBLISH.search(rest))
     if publish and no_publish:
         return None
-    content = _EXACT.search(tail)
     exact = (
         next((s for s in content.groups() if s is not None), None) if content else None
     )
     # 拒绝把不受支持的内容说明悄悄降成“只要文件存在”。
-    rest = _EXACT.sub("", tail)
-    rest = _NO_PUBLISH.sub("", rest)
     rest = re.sub(
         r"(?:不加换行|无换行|无末尾换行|no (?:trailing )?newline|"
         r"并|然后|再|将|该文件|文件|它|为交付物|发布|"

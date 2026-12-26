@@ -6,6 +6,7 @@ import type { AgentEvent, Run, RunUsageSummary } from '../api/types'
 import { buildContextSteps, mergeRunEvents } from '../agent/runAnalysis'
 import {
   buildTurnView,
+  deliveryLabel,
   formatDuration,
   formatTokens,
   toolActiveLabel,
@@ -13,6 +14,7 @@ import {
 } from '../agent/turnPresentation'
 import { useEventsStore } from '../stores/events'
 import { Icon } from './Icon'
+import DeliveryEvidence from './DeliveryEvidence'
 import { EmptyState, StatusDot, type StatusTone } from './ui'
 
 export type ActivityState = 'active' | 'done' | 'failed' | 'waiting' | 'neutral'
@@ -60,8 +62,10 @@ export function describeActivity(event: AgentEvent): string {
       return event.reflection_skip_reason?.startsWith('post_run_dropped:')
         ? `上下文整理未执行（后台任务被丢弃：${event.reflection_skip_reason.slice('post_run_dropped:'.length)}）`
         : `上下文整理已跳过${event.reflection_skip_reason ? `（${event.reflection_skip_reason}）` : ''}`
-    case 'agent_completed':
-      return '执行完成'
+    case 'agent_completed': {
+      const report = event.verification ?? event.result?.verification
+      return report ? deliveryLabel(report) : '执行完成'
+    }
     case 'agent_failed':
       return '执行失败'
     default:
@@ -219,10 +223,12 @@ export function buildActivityEntries(events: AgentEvent[]): ActivityEntry[] {
     }
 
     if (event.type === 'agent_completed' || event.type === 'agent_failed') {
+      const report = event.verification ?? event.result?.verification
       entries.push({
         id: event.event_id,
-        label: event.type === 'agent_completed' ? '执行完成' : '执行失败',
-        state: event.type === 'agent_completed' ? 'done' : 'failed',
+        label: describeActivity(event),
+        state: event.type === 'agent_failed' || report?.status === 'unsatisfied' ? 'failed'
+          : report?.status === 'unknown' ? 'neutral' : 'done',
         time: formatEventTime(event.event_time),
       })
     }
@@ -318,7 +324,7 @@ const STATUS_TONE: Record<string, StatusTone> = {
 const STATUS_LABEL: Record<string, string> = {
   pending: '准备中',
   running: '执行中',
-  completed: '已完成',
+  completed: '运行已结束',
   failed: '失败',
   cancelled: '已取消',
   interrupted: '已中断',
@@ -326,10 +332,12 @@ const STATUS_LABEL: Record<string, string> = {
 
 export function RunInspectorOverview({
   events,
+  verification,
   artifactCount = 0,
   usageSummary,
 }: {
   events: AgentEvent[]
+  verification?: Run['verification']
   artifactCount?: number
   usageSummary?: RunUsageSummary | null
 }): React.JSX.Element {
@@ -344,6 +352,7 @@ export function RunInspectorOverview({
   )
   return (
     <div className="run-inspector-overview">
+      <DeliveryEvidence report={verification ?? view.verification} />
       <section className="inspector-section">
         <h3>Run</h3>
         <dl className="activity-overview activity-overview--compact">
@@ -418,7 +427,7 @@ export function RunInspectorOverview({
       {artifactCount > 0 ? (
         <section className="inspector-result-summary">
           <Icon name="artifacts" size={15} />
-          <div><strong>{artifactCount} 个交付结果</strong><span>可在完整 Run Detail 中打开</span></div>
+          <div><strong>{artifactCount} 个文件或链接</strong><span>可在运行详情中打开</span></div>
         </section>
       ) : null}
     </div>
@@ -502,6 +511,7 @@ export default function RunActivity({
         ) : (
           <RunInspectorOverview
             events={events}
+            verification={run?.verification}
             artifactCount={artifactsQuery.data?.length ?? 0}
             usageSummary={traceQuery.data?.usage}
           />

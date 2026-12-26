@@ -24,10 +24,12 @@ from app.tools.catalog import (
 )
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
+from app.verification.session import current_delivery
 
 from .budget import RunBudget, RunBudgetStatus, chargeable_tokens
 from .computer_guard import ComputerStagnationGuard
 from .context_session import RuntimeContextSession
+from .delivery import public_call
 from .errors import (
     AgentRuntimeError,
     ContextPreparationError,
@@ -174,6 +176,8 @@ class AgentLoop:
         """执行一次已分配 Run ID 的 Agent 循环。"""
 
         tool_event_hook = AgentEventHook(emitter)
+        delivery = current_delivery.get()
+        hold_drafts = delivery.enforce if delivery else recovery_checkpoint is not None
         user_message = Message(role=MessageRole.USER, content=user_input)
         # 原始消息用于 AgentResult 和数据库持久化，始终保留完整工具协议。
         historical_message_count = len(history)
@@ -432,6 +436,15 @@ class AgentLoop:
                 # 易变事实通过按需工具获取；Run 级缓存与 Skill 状态由
                 # RuntimeContextSession 管理，Task 仍在每个 Step 重新读取。
                 trailing_system_messages: list[Message] = []
+                if delivery and delivery.send_requirement:
+                    # 用户提供的约束保持用户级别，不提升为系统指令。
+                    trailing_system_messages.append(Message(
+                        role=MessageRole.USER,
+                        name="taskmind_delivery_requirement",
+                        content=delivery.frozen.requirement.model_dump_json(
+                            exclude_none=True
+                        ),
+                    ))
                 if mode is AgentMode.PLAN:
                     trailing_system_messages.append(
                         Message(
@@ -799,7 +812,7 @@ class AgentLoop:
 
             try:
                 async def emit_text_delta(delta: str) -> None:
-                    if not delta:
+                    if not delta or hold_drafts:
                         return
                     await emitter.emit(
                         AgentEventType.MODEL_OUTPUT_DELTA,
@@ -834,6 +847,10 @@ class AgentLoop:
             assistant_message = response.message.model_copy(
                 update={"reasoning": None}
             )
+            if hold_drafts and assistant_message.tool_calls:
+                assistant_message = assistant_message.model_copy(
+                    update={"content": None}
+                )
             # 单次响应修复提示只属于刚完成的 ModelRequest；无论模型返回文本
             # 还是工具调用，都不能进入原始聊天历史或后续请求。
             response_repair_message = None
@@ -843,7 +860,7 @@ class AgentLoop:
                 step=step,
                 provider=response.provider,
                 model=response.model,
-                message=assistant_message,
+                message=None if hold_drafts else assistant_message,
                 usage=response.usage,
             )
             tool_calls_in_message = assistant_message.tool_calls
@@ -947,6 +964,8 @@ class AgentLoop:
                         step=step,
                     )
                 if computer_verification_pending and not computer_halted:
+                    if hold_drafts:
+                        messages.pop()
                     messages.append(
                         Message(
                             role=MessageRole.SYSTEM,
@@ -967,6 +986,8 @@ class AgentLoop:
                     # Task/Run 一致性：最终回答前提醒模型写回本轮进展。
                     # Harness 只提醒一次、不判断步骤是否完成，也不代写状态。
                     task_writeback_reminded = True
+                    if hold_drafts:
+                        messages.pop()
                     messages.append(
                         Message(
                             role=MessageRole.SYSTEM,
@@ -1036,6 +1057,12 @@ class AgentLoop:
                 hook=tool_event_hook,
             )
             tool_calls.extend(round_outcome.records)
+            if delivery and delivery.enforce_tasks:
+                # 失败的 task_update 可把声明带入后续压缩摘要或历史。
+                assistant_message = assistant_message.model_copy(update={
+                    "tool_calls": tuple(public_call(c) for c in tool_calls_in_message)
+                })
+                messages[-1] = assistant_message
             messages.extend(round_outcome.result_messages)
             previous_signature = round_outcome.previous_signature
             repeated_count = round_outcome.repeated_count

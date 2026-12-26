@@ -19,6 +19,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from app.verification import TaskDecision, VerificationReport, VerificationStatus
+from app.verification.session import current_delivery
+
 from .models import (
     TASK_ID_LENGTH,
     Task,
@@ -93,6 +96,7 @@ class FileTaskStore:
             created_at=now,
             updated_at=now,
         )
+        task = await self._check_delivery(None, task)
         await self._write(task)
         return task
 
@@ -225,6 +229,7 @@ class FileTaskStore:
         patch: TaskPatch,
         *,
         owner_conversation_id: str | None = None,
+        plan_mode: bool = False,
     ) -> Task:
         """原子应用一组任务变更；校验失败时不写入任何部分结果。"""
 
@@ -249,8 +254,93 @@ class FileTaskStore:
                     f"expected {patch.expected_revision}, current {task.revision}"
                 )
             updated = _apply_patch(task, patch, datetime.now(UTC))
+            if plan_mode and (
+                updated.status is not TaskStatus.PENDING
+                or any(s.status is not TaskStepStatus.TODO for s in updated.steps)
+                or updated.state != task.state or updated.key_facts != task.key_facts
+            ):
+                raise ValueError("plan mode requires a pending plan without progress")
+            updated = await self._check_delivery(task, updated)
             await self._write(updated)
             return updated
+
+    async def _check_delivery(self, old: Task | None, proposed: Task) -> Task:
+        """在写盘前检查合并结果。一次拒绝不会写入字段或递增版本。"""
+
+        session = current_delivery.get()
+        if session and proposed.owner_conversation_id != session.conversation_id:
+            raise ValueError("delivery conversation mismatch")
+        if not session and not proposed.delivery:
+            return proposed
+        if session and proposed.delivery and proposed.delivery != session.frozen:
+            raise ValueError("task delivery is bound to a different request")
+        done = {
+            s.id for s in (old.steps if old else ()) if s.status is TaskStepStatus.DONE
+        }
+        newly_done = {
+            s.id for s in proposed.steps if s.status is TaskStepStatus.DONE
+        } - done
+        completion = proposed.status is TaskStatus.COMPLETED or newly_done
+        erases_goal = old and (
+            (old.steps and not proposed.steps)
+            or (old.goal and proposed.goal != old.goal)
+        )
+        if not session:
+            if completion or erases_goal:
+                raise ValueError("task requires delivery verification")
+            return proposed
+        if completion or erases_goal:
+            report = await session.verify()
+            session.decisions.append(TaskDecision(
+                task_id=proposed.id, revision=proposed.revision,
+                status=report.status, enforced=session.enforce_tasks,
+                file_version=report.file_version, artifact_id=report.artifact_id,
+            ))
+            if session.enforce_tasks:
+                if (
+                    session.plan or erases_goal
+                    or report.status != VerificationStatus.SATISFIED
+                ):
+                    raise ValueError("不能移除文件要求或将未经核实的交付标为完成")
+                session.attested[proposed.id] = self
+                session.attested_steps.setdefault(proposed.id, set()).update(newly_done)
+                proposed = proposed.model_copy(update={
+                    "verified_run_id": session.run_id,
+                    "verified_version": report.file_version,
+                    "verified_artifact_id": report.artifact_id,
+                })
+        if session.enforce_tasks:
+            proposed = proposed.model_copy(update={"delivery": session.frozen})
+        return proposed
+
+    async def recheck_delivery(
+        self, task_id: str, run_id: str, report: VerificationReport, steps: set[str]
+    ) -> bool:
+        """同批后续写入、重复发布会使刚确认的版本失效。只处理本 Run 的凭证。"""
+
+        async with self._lock_for(task_id):
+            task = await self._require(task_id)
+            if task.verified_run_id != run_id:
+                return False
+            if (
+                report.status == VerificationStatus.SATISFIED
+                and task.verified_version == report.file_version
+                and task.verified_artifact_id == report.artifact_id
+            ):
+                return False
+            data = task.model_dump()
+            data.update(
+                verified_run_id=None, verified_version=None, verified_artifact_id=None,
+                revision=task.revision + 1, updated_at=datetime.now(UTC),
+                state=(*task.state[:99], "交付版本已变化，须重新核验。"),
+            )
+            if task.status == TaskStatus.COMPLETED:
+                data.update(status=TaskStatus.ACTIVE, completed_at=None)
+            for step in data["steps"]:
+                if step["id"] in steps and step["status"] == TaskStepStatus.DONE:
+                    step.update(status=TaskStepStatus.TODO, note=None)
+            await self._write(Task.model_validate(data))
+            return True
 
     async def update_goal(self, task_id: str, goal: str | None) -> Task:
         """替换当前目标。"""

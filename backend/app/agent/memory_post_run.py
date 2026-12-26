@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from app.memory import (
     MaintenanceAction,
@@ -17,6 +17,7 @@ from app.memory import (
 )
 from app.models.types import ModelUsage
 from app.task.context import TaskContextProvider
+from app.verification import VerificationReport
 
 from .event_stream import EventEmitter
 from .events import AgentEventType
@@ -53,6 +54,7 @@ class PostRunMemoryCoordinator:
         user_input: str,
         conversation_id: str | None,
         emitter: EventEmitter,
+        recheck: Callable[[], Awaitable[VerificationReport]] | None = None,
     ) -> None:
         """生成稳定快照并调度 Post-Run Memory；失败不改变主结果。"""
 
@@ -83,6 +85,13 @@ class PostRunMemoryCoordinator:
                 AgentEventType.MEMORY_REFLECTION_SKIPPED,
                 reflection_triggered=False,
                 reflection_skip_reason=f"stop_reason={result.stop_reason.value}",
+            )
+            return
+        if not result.learnable:
+            await emitter.emit(
+                AgentEventType.MEMORY_REFLECTION_SKIPPED,
+                reflection_triggered=False,
+                reflection_skip_reason="delivery_unverified",
             )
             return
 
@@ -142,6 +151,19 @@ class PostRunMemoryCoordinator:
             return
 
         async def job() -> None:
+            if result.verification is not None:
+                current = await recheck() if recheck else None
+                if (
+                    not result.learnable or not current or not current.learnable
+                    or current.artifact_id != result.verification.artifact_id
+                    or current.file_version != result.verification.file_version
+                ):
+                    await emitter.emit(
+                        AgentEventType.MEMORY_REFLECTION_SKIPPED,
+                        reflection_triggered=False,
+                        reflection_skip_reason="delivery_version_changed",
+                    )
+                    return
             await self._run_reflection(
                 reflector=reflector,
                 manager=manager,

@@ -13,7 +13,7 @@ import {
 } from '../api/conversations'
 import { cancelRun, interruptRun, listRuns, recoverRun } from '../api/runs'
 import { getTask, listTasks, planAccept, planReject } from '../api/tasks'
-import type { AgentMode, Message, Task } from '../api/types'
+import type { AgentMode, Message, Run, Task, VerificationReport } from '../api/types'
 import { latestRunId } from '../agent/runAnalysis'
 import { buildTurnView } from '../agent/turnPresentation'
 import { chatShouldShowApproval } from '../approval/computerApproval'
@@ -24,6 +24,7 @@ import Composer from '../components/Composer'
 import type { ComposerCommand } from '../components/Composer'
 import ConversationList from '../components/ConversationList'
 import CurrentTaskPanel from '../components/CurrentTaskPanel'
+import DeliveryEvidence from '../components/DeliveryEvidence'
 import LiveAgentTurn from '../components/LiveAgentTurn'
 import MessageList from '../components/MessageList'
 import PlanCard from '../components/PlanCard'
@@ -33,6 +34,16 @@ import { Icon } from '../components/Icon'
 import { SectionHeader } from '../components/ui'
 import { useEventsStore } from '../stores/events'
 import type { PageKey } from '../App'
+
+function syncRuns(runs: Run[]): void {
+  const statuses: Record<string, string> = {}
+  const reports: Record<string, VerificationReport> = {}
+  for (const run of runs) {
+    statuses[run.id] = run.status
+    if (run.verification) reports[run.id] = run.verification
+  }
+  useEventsStore.getState().syncRunStatuses(statuses, reports)
+}
 
 export default function ChatPage({
   onNavigate,
@@ -48,6 +59,7 @@ export default function ChatPage({
   const queryClient = useQueryClient()
   const eventsByRun = useEventsStore((state) => state.eventsByRun)
   const runStatuses = useEventsStore((state) => state.runStatuses)
+  const verifications = useEventsStore((state) => state.verifications)
   const connected = useEventsStore((state) => state.connected)
   const [selectedId, setSelectedId] = useState<string | null>(
     initialConversationId ?? null,
@@ -138,9 +150,7 @@ export default function ChatPage({
     void listRuns({ conversationId: selectedId, limit: 50 })
       .then((runs) => {
         if (cancelled) return
-        const map: Record<string, string> = {}
-        for (const run of runs) map[run.id] = run.status
-        useEventsStore.getState().syncRunStatuses(map)
+        syncRuns(runs)
         const persistedRunId = latestRunId(runs)
         setLastRunId((current) => current ?? persistedRunId)
       })
@@ -169,13 +179,15 @@ export default function ChatPage({
       if (latestTimes[conv] && latestTimes[conv] > latest.event_time) continue
       latestTimes[conv] = latest.event_time
       const status = runStatuses[runId]
-      if (status) map[conv] = status
+      const report = verifications[runId]
+      if (status) map[conv] = status === 'completed' && report && report.status !== 'satisfied'
+        ? report.status : status
       const turn = buildTurnView(events, { now: Date.now() })
       if (turn.currentAction) activity[conv] = turn.currentAction
       else if (turn.targetApp) activity[conv] = turn.targetApp
     }
     return { conversationStatus: map, conversationActivity: activity }
-  }, [eventsByRun, runStatuses])
+  }, [eventsByRun, runStatuses, verifications])
 
   const approvalsQuery = useQuery({
     queryKey: ['chat-approvals', activeRunId],
@@ -266,6 +278,7 @@ export default function ChatPage({
       sendMode: AgentMode
     }) => sendMessage(conversationId, content, sendMode),
     onSuccess: async (data) => {
+      syncRuns([data.run])
       setLastRunId(data.run.id)
       setPlanResolved(null)
       if (data.run.mode === 'plan' && data.plan_task_id) {
@@ -347,6 +360,7 @@ export default function ChatPage({
     if (!activeRunId) return
     try {
       const result = await recoverRun(activeRunId)
+      syncRuns([result.run])
       setLastRunId(result.run.id)
       void queryClient.invalidateQueries({ queryKey: ['runs'] })
       void queryClient.invalidateQueries({ queryKey: ['conversation', selectedId] })
@@ -408,7 +422,14 @@ export default function ChatPage({
     optimisticMessage?.conversationId === selectedId
       ? [...storedMessages, optimisticMessage.message]
       : storedMessages
-  const showAgentTurn = liveTurnActive || liveRunId !== null
+  const progressRunId = activeRunId
+  const activeEvents = progressRunId ? (eventsByRun[progressRunId] ?? []) : []
+  const turnView = buildTurnView(activeEvents, { now: Date.now() })
+  const verification = (activeRunId ? verifications[activeRunId] : null) ?? turnView.verification
+  // Reconnect may recover a terminal Run through RPC without the final event.
+  // In that case the durable conversation already holds the authoritative reply.
+  const showAgentTurn = (liveTurnActive || liveRunId !== null) &&
+    (isRunning || sendMutation.isPending || Boolean(turnView.finalText) || Boolean(turnView.error))
   // Persistent AgentTurn 已承载最新 assistant reply，避免与落库消息重复。
   const displayMessages =
     showAgentTurn && messages.at(-1)?.role === 'assistant'
@@ -416,15 +437,12 @@ export default function ChatPage({
       : messages
   const selectedConversation = conversations.find((item) => item.id === selectedId)
   const showNewConversationHome = selectedId !== null && messages.length === 0
-  const progressRunId = activeRunId
-  const activeEvents = progressRunId ? (eventsByRun[progressRunId] ?? []) : []
   const latestModelStep = [...activeEvents]
     .reverse()
     .find((event) => event.type === 'model_started')?.step
   // 流式正文/思考由 LiveAgentTurn 内部按 run+step 细粒度订阅，ChatPage 不参与高频渲染。
 
   // Run Status Bar 数据：当前最重要的执行状态 + 统计。
-  const turnView = buildTurnView(activeEvents, { now: Date.now() })
   const currentAction = turnView.currentAction
   const startedEvent = activeEvents.find((event) => event.type === 'agent_started')
   const startedAt = startedEvent ? Date.parse(startedEvent.event_time) : null
@@ -521,6 +539,7 @@ export default function ChatPage({
           conversationSidebarOpen={conversationSidebarOpen}
           onToggleConversationSidebar={() => setConversationSidebarOpen((open) => !open)}
           runStatus={activeRunStatus}
+          verification={verification}
           step={latestModelStep ?? turnView.steps}
           toolCount={turnView.toolCount}
           totalTokens={turnView.usage?.totalTokens ?? null}
@@ -578,6 +597,8 @@ export default function ChatPage({
               <div className="inline-notice inline-notice--error">{sendError}</div>
             ) : null}
 
+            <DeliveryEvidence report={verification} />
+
             {planTask ? (
               <PlanCard
                 task={planTask}
@@ -603,7 +624,7 @@ export default function ChatPage({
 
             {artifacts.length > 0 ? (
               <section className="results-section">
-                <SectionHeader title="Results" hint={`${artifacts.length} delivered`} />
+                <SectionHeader title="已登记的文件与链接" hint={`共 ${artifacts.length} 项`} />
                 <div className="results-list">
                   {artifacts.map((artifact) => (
                     <ResultCard key={artifact.id} artifact={artifact} />

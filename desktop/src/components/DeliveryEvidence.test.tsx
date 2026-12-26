@@ -1,0 +1,69 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import type { AgentEvent, VerificationReport } from '../api/types'
+import DeliveryEvidence from './DeliveryEvidence'
+import LiveAgentTurn from './LiveAgentTurn'
+import RunBadge from './RunBadge'
+import RunStatusBar from './RunStatusBar'
+import { buildActivityEntries } from './RunActivity'
+
+const report: VerificationReport = {
+  status: 'unsatisfied',
+  path: 'reports/report.md',
+  checks: [{ name: 'publication', status: 'unsatisfied', detail: '发布来源与要求不符' }],
+  artifact_id: 'wrong-source',
+  sha256: 'a'.repeat(64),
+}
+
+describe('交付核验', () => {
+  it('仅将符合要求的最终副本标为可下载，另报额外副本', () => {
+    const html = renderToStaticMarkup(<DeliveryEvidence report={{
+      ...report,
+      status: 'satisfied',
+      checks: [{ name: 'publication', status: 'satisfied', detail: '已核对来源' }],
+      artifact_id: 'final-copy',
+      extra_artifact_ids: ['wrong-source'],
+    }} />)
+    expect(html).toContain('交付已核实')
+    expect(html).toContain('/artifacts/final-copy/content')
+    expect(html).not.toContain('wrong-source')
+    expect(html).toContain('另有 1 个')
+    expect(html).toContain(report.sha256)
+    expect(renderToStaticMarkup(<DeliveryEvidence />)).toBe('')
+  })
+
+  it('终态显示报告、核验回复和具体缺项，覆盖过期增量', () => {
+    const event = {
+      type: 'agent_completed', verification: report,
+      message: { role: 'assistant', content: '未找到对应文件。' },
+    } as AgentEvent
+    const html = renderToStaticMarkup(
+      <>
+        <RunStatusBar title="结果" conversationSidebarOpen onToggleConversationSidebar={() => {}}
+          runStatus="completed" verification={report} activityOpen={false} onToggleActivity={() => {}} />
+        <RunBadge status="completed" verification={report} />
+        <LiveAgentTurn runId="run" step={1} events={[event]} streamText="任务已完成" />
+        <DeliveryEvidence report={report} />
+      </>,
+    )
+    expect(html).toContain('交付要求未满足')
+    expect(html).toContain('未找到对应文件。')
+    expect(html).toContain('发布来源与要求不符')
+    expect(html).not.toContain('已完成')
+    expect(html).not.toContain('/artifacts/')
+    expect(buildActivityEntries([event])[0].state).toBe('failed')
+  })
+
+  it('达到步数上限时保留宿主确认的交付结果', () => {
+    const event = {
+      type: 'agent_failed', stop_reason: 'max_steps', verification: report,
+      message: { role: 'assistant', content: '文件已写入，未找到对应的托管副本。' },
+    } as AgentEvent
+    const html = renderToStaticMarkup(
+      <LiveAgentTurn runId="run" step={3} events={[event]} streamText="已经发布" />,
+    )
+    expect(html).toContain('本轮执行已暂停')
+    expect(html).toContain('文件已写入，未找到对应的托管副本。')
+    expect(html).not.toContain('已经发布')
+  })
+})

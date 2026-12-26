@@ -21,6 +21,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.verification import FrozenDelivery
+
 TASK_ID_LENGTH = 32
 _TASK_ID_RE = re.compile(rf"^[0-9a-f]{{{TASK_ID_LENGTH}}}$")
 _MAX_TITLE_CHARS = 500
@@ -131,6 +133,15 @@ class Task(BaseModel):
     updated_at: datetime
     completed_at: datetime | None = None
     revision: int = Field(default=1, ge=1)
+    # 宿主保存的约束与核验版本。模型的 TaskPatch 没有这些字段。
+    delivery: FrozenDelivery | None = Field(
+        default=None, exclude_if=lambda x: x is None
+    )
+    verified_run_id: str | None = Field(default=None, exclude_if=lambda x: x is None)
+    verified_version: str | None = Field(default=None, exclude_if=lambda x: x is None)
+    verified_artifact_id: str | None = Field(
+        default=None, exclude_if=lambda x: x is None
+    )
 
     @field_validator("title", "description", "goal", mode="before")
     @classmethod
