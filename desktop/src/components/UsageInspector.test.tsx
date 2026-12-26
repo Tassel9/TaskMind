@@ -7,7 +7,7 @@ import type { RunUsageSummary } from '../api/types'
 import UsageInspector from './UsageInspector'
 
 describe('UsageInspector', () => {
-  it('展示 Main、Post-Run、调用次数与 Provider Total', () => {
+  it('展示 Main、Post-Run、调用次数与 本轮模型总用量', () => {
     const summary: RunUsageSummary = {
       main_agent: {
         input_tokens: 94_600,
@@ -41,28 +41,28 @@ describe('UsageInspector', () => {
       run_budget_hard_model_calls: 12,
     }
     const html = renderToStaticMarkup(<UsageInspector summary={summary} />)
-    expect(html).toContain('94.6k processed')
+    expect(html).toContain('输入 94.6k')
     expect(html).toContain('71.2k')
-    expect(html).toContain('Memory Reflection')
-    expect(html).toContain('Context Summary')
+    expect(html).toContain('记忆整理')
+    expect(html).toContain('上下文摘要')
     expect(html).toContain('qwen / qwen-turbo · 820 ms')
     expect(html).toContain('100.5k')
-    expect(html).toContain('10 calls')
+    expect(html).toContain('10 次调用')
     expect(html).toContain('≈39k')
-    expect(html).toContain('26.2k budgeted')
-    expect(html).toContain('Triggered by model_calls')
+    expect(html).toContain('26.2k 计入预算')
+    expect(html).toContain('触发条件 模型调用次数')
     const ledger = renderToStaticMarkup(<UsageInspector summary={{
       ...summary,
       execution_budget: { model_calls: 11, chargeable_tokens: 31_000, unknown_requests: 1 },
       context_summary_status: 'unknown',
       unattributed: { input_tokens: 10, output_tokens: 5, total_tokens: 15, model_calls: 1 },
     }} />)
-    expect(ledger).toContain('31k budgeted')
+    expect(ledger).toContain('31k 计入预算')
     expect(ledger).toContain('执行链已占用 11 次调用')
     expect(ledger).toContain('1 次请求的 Token 用量待确认')
     expect(ledger).toContain('来源待核实')
     expect(ledger).toContain('未确认')
-    expect(ledger).toContain('10 calls')
+    expect(ledger).toContain('10 次调用')
   })
 
   it('缓存字段未知时不显示成零', () => {
@@ -90,8 +90,8 @@ describe('UsageInspector', () => {
       run_budget_hard_model_calls: 12,
     }
     const html = renderToStaticMarkup(<UsageInspector summary={summary} />)
-    expect(html).toContain('Unavailable')
-    expect(html).toContain('Unavailable 不等于 0')
-    expect(html).toContain('Skipped · gate:smalltalk')
+    expect(html).toContain('暂无数据')
+    expect(html).toContain('模型服务未返回缓存明细')
+    expect(html).toContain('已跳过 · gate:smalltalk')
   })
 })

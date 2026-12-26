@@ -43,6 +43,30 @@ describe('CurrentTaskPanel', () => {
     expect(html).toContain('2 个任务')
   })
 
+  it('按运行编号选择任务，历史步骤不会成为新运行进度', () => {
+    const previous = { ...task('completed', '历史任务', '2026-08-22T10:00:00Z'), run_ids: ['history'] }
+    const html = renderToStaticMarkup(<CurrentTaskPanel tasks={[previous]} runId="new" statusLabel="正在读取" />)
+    expect(html).toContain('正在读取')
+    expect(html).not.toContain('已完成 1/2 步')
+    expect(html).toContain('历史任务')
+  })
+
+  it('展开进度显示近期耗时与未收回执，隐藏输入原文', () => {
+    const active = task('active', '当前任务', '2026-08-22T09:00:00Z')
+    const html = renderToStaticMarkup(<CurrentTaskPanel
+      tasks={[active]} statusLabel="执行已中断" terminal recentTools={[
+        { id: 'c1', name: 'read_file', label: '已读取文件', state: 'done', details: '', durationMs: 140, isComputer: false },
+        { id: 'c2', name: 'computer_type', label: '输入“保密文字”', state: 'active', details: '内部参数', isComputer: true },
+      ]}
+    />)
+    expect(html).toContain('已完成 1/2 步 · 执行已中断')
+    expect(html).toContain('已读取文件')
+    expect(html).toContain('140ms')
+    expect(html).toContain('未收到回执')
+    expect(html).not.toContain('保密文字')
+    expect(html).not.toContain('内部参数')
+  })
+
   it('没有任务时不渲染面板', () => {
     expect(renderToStaticMarkup(<CurrentTaskPanel tasks={[]} />)).toBe('')
   })

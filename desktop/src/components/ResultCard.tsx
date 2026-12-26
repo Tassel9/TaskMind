@@ -4,9 +4,10 @@ import type { ReactElement } from 'react'
 import { buildArtifactDownloadUrl } from '../api/artifacts'
 import type { Artifact } from '../api/artifacts'
 import { Icon } from './Icon'
+import './ConversationTurn.css'
 
 function formatBytes(bytes: number): string {
-  if (!bytes) return '-'
+  if (!bytes) return '0 B'
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
@@ -41,7 +42,7 @@ export default function ResultCard({ artifact }: ResultCardProps): ReactElement 
             {artifact.title || artifact.filename || '交付物'}
           </div>
           <div className="result-card__filename mono">
-            {artifact.filename || artifact.source_url || artifact.kind}
+            {artifact.filename || artifact.source_url || (isFile ? '文件' : '链接')}
           </div>
         </div>
       </div>
@@ -50,9 +51,9 @@ export default function ResultCard({ artifact }: ResultCardProps): ReactElement 
       ) : null}
       <div className="result-card__meta">
         <span className="mono">
-          {artifact.mime_type || artifact.kind}
+          {artifact.mime_type || (isFile ? '文件' : '链接')}
         </span>
-        <span>{formatBytes(artifact.size_bytes)}</span>
+        {isFile && <span>{formatBytes(artifact.size_bytes)}</span>}
       </div>
       <div className="result-card__actions">
         {isFile ? (

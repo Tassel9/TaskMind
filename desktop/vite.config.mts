@@ -5,6 +5,7 @@ import { defineConfig } from 'vite'
 // Renderer 开发服务器；Electron main 通过 VITE_DEV_SERVER_URL 加载它。
 // 多入口：main（主窗口）+ approval（独立浮动审批小窗）。
 export default defineConfig({
+  base: './',
   plugins: [react()],
   server: {
     host: '127.0.0.1',

@@ -134,13 +134,13 @@ export default function ModelSettingsPanel(): React.JSX.Element {
     <div className="settings-models">
       <header className="settings-content__header">
         <h2>模型</h2>
-        <p>管理主 Agent 与后台记忆任务使用的模型。API Key 不会写入配置文件。</p>
+        <p>管理任务和后台处理所用的模型。密钥保存在 Windows 凭据管理器。</p>
       </header>
 
       <section className="settings-group">
         <header className="settings-group__header">
-          <div><h3>主 Agent</h3><p>对话、工具调用和电脑操作使用的模型</p></div>
-          <span className="settings-active-model">当前：{query.data.active_provider} / {query.data.active_model}</span>
+          <div><h3>主模型</h3><p>对话、工具调用和电脑操作使用的模型</p></div>
+          <span className="settings-active-model">当前 · {query.data.active_provider} / {query.data.active_model}</span>
         </header>
         <label className="model-field model-field--inline">
           <span>默认提供商</span>
@@ -152,7 +152,7 @@ export default function ModelSettingsPanel(): React.JSX.Element {
 
       <section className="settings-group">
         <header className="settings-group__header">
-          <div><h3>Provider 配置</h3><p>选择提供商后编辑模型、端点和密钥</p></div>
+          <div><h3>提供商配置</h3><p>选择提供商后编辑模型、端点和密钥</p></div>
         </header>
         <div className="model-provider-tabs" role="tablist" aria-label="模型提供商">
           {PROVIDER_ORDER.map((provider) => {
@@ -204,15 +204,15 @@ export default function ModelSettingsPanel(): React.JSX.Element {
             </select>
           </label>
           <label className="model-field">
-            <span>API Key</span>
+            <span>API 密钥</span>
             <input
               type="password"
               autoComplete="new-password"
               value={current.api_key ?? ''}
-              placeholder={current.configured ? `已配置（${keySourceLabel(current.keySource)}）` : '输入 API Key'}
+              placeholder={current.configured ? `已配置（${keySourceLabel(current.keySource)}）` : '输入 API 密钥'}
               onChange={(event) => updateCurrent({ api_key: event.target.value })}
             />
-            <small>留空会保留现有密钥；新密钥保存到 Windows 凭据管理器。</small>
+            <small>留空可保留现有密钥。</small>
           </label>
         </div>
         <div className="model-actions model-actions--secondary">
@@ -241,7 +241,7 @@ export default function ModelSettingsPanel(): React.JSX.Element {
         <div className="model-restart-notice">
           <div>
             <strong>存在尚未生效的模型配置</strong>
-            <span>{(query.data.restart_blocked_by_run_ids?.length ?? 0) > 0 ? `等待 ${query.data.restart_blocked_by_run_ids?.length ?? 0} 个 Run 结束后可以安全重启。` : query.data.restart_supported ? '重启过程会先关闭现有资源，再使用新配置重新装配。' : '当前启动方式不支持应用内重启，请在终端重启 Host。'}</span>
+            <span>{(query.data.restart_blocked_by_run_ids?.length ?? 0) > 0 ? `等待 ${query.data.restart_blocked_by_run_ids?.length ?? 0} 次执行结束后可重启。` : query.data.restart_supported ? '重启本地服务后配置生效。' : '当前启动方式不支持应用内重启，请在终端重启 Host。'}</span>
           </div>
           {query.data.restart_supported ? (
             <button
@@ -257,7 +257,7 @@ export default function ModelSettingsPanel(): React.JSX.Element {
       ) : null}
       {(notice || error) && <div className={error ? 'model-notice model-notice--error' : 'model-notice'}>{error ?? notice}</div>}
       <div className="model-actions">
-        <span>保存不会中断正在执行的 Run。</span>
+        <span>保存后当前任务继续执行。</span>
         <button type="button" className="btn btn--primary" disabled={saveMutation.isPending} onClick={save}>
           {saveMutation.isPending ? '正在保存…' : '保存模型设置'}
         </button>
@@ -285,7 +285,7 @@ function RoleEditor({
     <div className="model-role-row">
       <div className="model-role-row__identity">
         <strong className="model-role-row__name">{title}</strong>
-        <small>{active?.enabled === false ? '当前：已关闭' : active?.provider ? `当前：${active.provider} / ${active.model ?? 'default'}` : '当前：等待 Host 状态'}</small>
+        <small>{active?.enabled === false ? '当前 · 已关闭' : active?.provider ? `当前 · ${active.provider} / ${active.model ?? '默认模型'}` : '当前 · 等待本地服务响应'}</small>
       </div>
       <label className="model-role-toggle"><input type="checkbox" checked={value.enabled} onChange={(event) => onChange({ ...value, enabled: event.target.checked })} />启用</label>
       <label className="model-role-inherit">
@@ -300,13 +300,13 @@ function RoleEditor({
       </label>
       {!value.inherit_main && (
         <div className="model-role-custom">
-          <select value={selectedProvider} onChange={(event) => {
+          <select aria-label={`${title}的提供商`} value={selectedProvider} onChange={(event) => {
             const provider = event.target.value as ModelProvider
             onChange({ ...value, provider, model: providers.find((item) => item.provider === provider)?.model ?? '' })
           }}>
             {PROVIDER_ORDER.map((provider) => <option key={provider} value={provider}>{PROVIDER_LABELS[provider]}</option>)}
           </select>
-          <input value={selectedModel} onChange={(event) => onChange({ ...value, model: event.target.value })} />
+          <input aria-label={`${title}的模型名称`} value={selectedModel} onChange={(event) => onChange({ ...value, model: event.target.value })} />
         </div>
       )}
     </div>
@@ -326,7 +326,7 @@ function stripDraft({ configured: _configured, keySource: _keySource, ...item }:
 }
 
 function keySourceLabel(source: ProviderDraft['keySource']): string {
-  return source === 'credential_manager' ? '钥匙串' : source === 'environment' ? '环境变量' : '未设置'
+  return source === 'credential_manager' ? 'Windows 凭据管理器' : source === 'environment' ? '环境变量' : '未设置'
 }
 
 function errorMessage(reason: unknown): string {

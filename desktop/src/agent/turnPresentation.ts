@@ -133,6 +133,8 @@ export function toolActiveLabel(name: string, args: unknown): string {
       return path ? `写入 ${path}` : '写入文件'
     }
     case 'list_files': return '查看文件'
+    case 'evidence_read': return '读取原始工具输出'
+    case 'evidence_search': return '检索原始工具输出'
     case 'artifact_publish': return '准备结果'
     case 'memory_get': return '读取记忆'
     case 'memory_search': return '搜索记忆'
@@ -158,6 +160,8 @@ export function toolDoneLabel(name: string, args: unknown, ok: boolean, output: 
       case 'computer_key': return '按键失败'
       case 'computer_observe': return '检查屏幕失败'
       case 'read_file': return '无法读取文件'
+      case 'evidence_read': return '无法读取原始工具输出'
+      case 'evidence_search': return '无法检索原始工具输出'
       case 'write_file': return '无法写入文件'
       case 'run_shell_command': return '命令失败'
       default: return `失败 ${humanizeToolName(name)}`
@@ -182,6 +186,8 @@ export function toolDoneLabel(name: string, args: unknown, ok: boolean, output: 
     case 'read_file': return '已读取文件'
     case 'write_file': return '已写入文件'
     case 'list_files': return '已查看文件'
+    case 'evidence_read': return '已读取原始工具输出'
+    case 'evidence_search': return '已检索原始工具输出'
     case 'artifact_publish': return '已登记文件或链接'
     case 'memory_get': return '已读取记忆'
     case 'memory_search': return '已搜索记忆'

@@ -7,6 +7,7 @@
 */
 
 import { useEffect } from 'react'
+import './ApprovalFloatingWindow.css'
 
 import {
   floatingApprovalDismissDelay,

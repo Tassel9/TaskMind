@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
 /** 保留 ChatPage、Composer、查询缓存和 API 的真实连接，在 JSON-RPC 边界替换宿主。 */
 
+import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import ChatPage from './ChatPage'
+import type { AgentEvent } from '../api/types'
+import type { Drafts } from './useChatSubmission'
 import { useEventsStore } from '../stores/events'
 
 const call = vi.hoisted(() => vi.fn())
@@ -30,7 +33,7 @@ const savedRun = {
 afterEach(() => {
   cleanup()
   call.mockReset()
-  useEventsStore.setState({ runStatuses: {}, verifications: {} })
+  useEventsStore.setState({ connected: false, runStatuses: {}, verifications: {}, eventsByRun: {} })
 })
 
 function button(name: string): HTMLButtonElement {
@@ -45,11 +48,19 @@ function sent(): unknown[][] {
   return call.mock.calls.filter(([name]) => name === 'conversation.send')
 }
 
-async function openChat(history = false, pending?: Promise<unknown>): Promise<(id: string) => void> {
+async function openChat(
+  history = false,
+  pending?: Promise<unknown>,
+  initialId: string | null = 'c1',
+  override?: (method: string) => unknown,
+): Promise<(id: string | null) => void> {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const other = { ...conversation, id: 'c2', title: '其他会话' }
   call.mockImplementation(async (method: string, params: {conversation_id?: string}) => {
+    const response = override?.(method)
+    if (response !== undefined) return response
     switch (method) {
+      case 'conversation.create': return { conversation }
       case 'conversation.list': return { conversations: [conversation, other] }
       case 'conversation.get': return { conversation: params.conversation_id === 'c2' ? other : conversation, messages: [] }
       case 'conversation.send': return pending ?? { conversation_id: conversation.id, run: savedRun }
@@ -60,11 +71,21 @@ async function openChat(history = false, pending?: Promise<unknown>): Promise<(i
       default: throw new Error(method)
     }
   })
-  const chat = (id?: string) =>
-    <QueryClientProvider client={client}><ChatPage initialConversationId={id} /></QueryClientProvider>
-  const { rerender } = render(chat())
+  function TestPage({ initial }: { initial: string | null }) {
+    const [drafts, setDrafts] = useState<Drafts>({})
+    const [selected, select] = useState<string | null>(null)
+    return (
+      <QueryClientProvider client={client}>
+        <button onClick={() => select('c2')}>其他会话</button>
+        <ChatPage selectedId={selected ?? initial} drafts={drafts} setDrafts={setDrafts}
+          onOpenRun={vi.fn()} onNavigate={vi.fn()} onConversationChange={select} onNewConversation={vi.fn()}
+          conversationSidebarOpen onToggleConversationSidebar={vi.fn()} />
+      </QueryClientProvider>
+    )
+  }
+  const { rerender } = render(<TestPage initial={initialId} />)
   await waitFor(() => expect((screen.getByLabelText('消息输入框') as HTMLTextAreaElement).disabled).toBe(false))
-  return (id) => rerender(chat(id))
+  return (id) => rerender(<TestPage initial={id} />)
 }
 
 describe('交付要求与回执', () => {
@@ -190,8 +211,8 @@ describe('交付要求与回执', () => {
     await waitFor(() => expect(sent()).toHaveLength(1))
     fireEvent.click(screen.getByText('其他会话'))
     finish()
-    await waitFor(() => expect((screen.getByLabelText('消息输入框') as HTMLTextAreaElement).disabled).toBe(false))
-    expect(useEventsStore.getState().verifications.r1).toEqual(savedRun.verification)
+    await waitFor(() => expect(useEventsStore.getState().verifications.r1).toEqual(savedRun.verification))
+    expect((screen.getByLabelText('消息输入框') as HTMLTextAreaElement).disabled).toBe(false)
     expect(screen.queryByText('报告与重算结果不符')).toBeNull()
   })
 
@@ -212,5 +233,158 @@ describe('交付要求与回执', () => {
     fireEvent.click(button('发送'))
     expect(screen.getByDisplayValue('reports/sales.csv')).toBeTruthy()
     expect(sent()).toHaveLength(1)
+  })
+})
+
+describe('工作区首发与执行状态', () => {
+  it('新任务先确认再建会话，断线后重试保留编辑的路径和不发布选择', async () => {
+    await openChat(false, undefined, null, method => {
+      if (method === 'conversation.send') throw new Error('发送时断线')
+    })
+    fireEvent.click(button('汇总表格'))
+    fireEvent.click(button('发送'))
+    fireEvent.click(button('返回编辑'))
+    expect(call.mock.calls.some(([name]) => name === 'conversation.create')).toBe(false)
+    fireEvent.click(button('发送'))
+    change('输入文件', 'reports/sales.csv')
+    change('发布要求', 'private')
+    fireEvent.click(button('授权读取并发送'))
+    await screen.findByText('发送时断线')
+    await waitFor(() => expect(button('发送').disabled).toBe(false))
+    expect(screen.getByDisplayValue(request)).toBeTruthy()
+    fireEvent.click(button('发送'))
+    expect(screen.getByDisplayValue('reports/sales.csv')).toBeTruthy()
+    expect(screen.getByDisplayValue('不发布')).toBeTruthy()
+    expect(sent()).toHaveLength(1)
+    expect(call.mock.calls.filter(([name]) => name === 'conversation.create')).toHaveLength(1)
+  })
+
+  it('中文候选词确认和换行不触发发送，规划草稿切换后保留，连按回车只创建一次', async () => {
+    const select = await openChat(false, undefined, null)
+    change('执行模式', 'plan')
+    change('消息输入框', '先调查日志')
+    select('c2')
+    select(null)
+    const input = screen.getByDisplayValue('先调查日志')
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 })
+    expect(button('发送').disabled).toBe(false)
+    expect(screen.getByDisplayValue('规划')).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(sent()).toHaveLength(1))
+    expect(sent()[0][1]).toEqual({ conversation_id: 'c1', content: '先调查日志', mode: 'plan' })
+    expect(call.mock.calls.filter(([name]) => name === 'conversation.create')).toHaveLength(1)
+    expect(screen.getByDisplayValue('规划')).toBeTruthy()
+  })
+
+  it.each(['接受', '拒绝'])('规划首发后可以%s本轮计划，不会自动执行', async decision => {
+    const task = { id: 'plan-1', title: '调查日志', steps: [], status: 'pending', run_ids: ['r1'] }
+    await openChat(false, undefined, null, method => {
+      if (method === 'conversation.send') return {
+        run: { ...savedRun, mode: 'plan', verification: null }, plan_task_id: task.id,
+      }
+      if (method === 'task.get') return { task }
+      if (method === 'task.plan_accept' || method === 'task.plan_reject') return { task }
+    })
+    change('执行模式', 'plan')
+    change('消息输入框', '规划排查步骤')
+    fireEvent.click(button('发送'))
+    fireEvent.click(await screen.findByRole('button', { name: decision + '计划' }))
+    await screen.findByText(new RegExp('已' + decision + '计划'))
+    expect(call).toHaveBeenCalledWith(decision === '接受' ? 'task.plan_accept' : 'task.plan_reject', { task_id: task.id })
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('创建失败保留新任务草稿，等待用户重试', async () => {
+    await openChat(false, undefined, null, method => {
+      if (method === 'conversation.create') throw new Error('无法创建会话')
+    })
+    change('消息输入框', '请分析错误日志')
+    fireEvent.click(button('发送'))
+    await screen.findByText('无法创建会话')
+    expect(screen.getByDisplayValue('请分析错误日志')).toBeTruthy()
+    expect(sent()).toHaveLength(0)
+  })
+
+  it('重连时同步同一会话的全部状态，迟到的运行中快照不覆盖已结束事件', async () => {
+    const initial = { ...savedRun, created_at: '2026-01-01', status: 'running', verification: null }
+    const newer = { ...initial, id: 'r2', created_at: '2026-01-02' }
+    let finish!: () => void
+    let calls = 0
+    await openChat(false, undefined, 'c1', method => {
+      if (method !== 'run.list') return
+      if (++calls === 1) return { runs: [initial] }
+      return new Promise(resolve => {
+        finish = () => resolve({ runs: [{ ...initial, status: 'interrupted' }, newer] })
+      })
+    })
+    await screen.findByRole('button', { name: '暂停' })
+    act(() => useEventsStore.setState({ connected: true }))
+    await waitFor(() => expect(calls).toBe(2))
+    act(() => {
+      useEventsStore.getState().syncRunStatuses({ r2: 'completed' })
+      finish()
+    })
+    await screen.findByText('运行结束 · 未启用核验')
+    expect(useEventsStore.getState().runStatuses).toMatchObject({ r1: 'interrupted', r2: 'completed' })
+    expect(screen.queryByRole('button', { name: '暂停' })).toBeNull()
+  })
+
+  it('先返回的终态与核验保持到会话写回，旧运行迟到的事件不会覆盖新回复', async () => {
+    const old = { ...savedRun, created_at: '2026-01-01' }
+    const current = { ...savedRun, id: 'r2', created_at: '2026-01-02' }
+    const answer = '新报告需要核对合计。'
+    const event = (run_id: string, event_time: string) => ({
+      event_id: run_id + event_time, type: 'agent_started', run_id, conversation_id: 'c1', event_time,
+    } as AgentEvent)
+    let done = false
+    let finish!: () => void
+    await openChat(false, undefined, 'c1', method => {
+      if (method === 'run.list') return { runs: [old] }
+      if (method === 'conversation.get' && done) return { conversation, messages: [
+        { role: 'user', content: '核对合计' }, { role: 'assistant', content: answer },
+      ] }
+      if (method === 'conversation.send') return new Promise(resolve => {
+        finish = () => { done = true; resolve({ run: current }) }
+      })
+    })
+    await screen.findByText('报告与重算结果不符')
+    change('消息输入框', '核对合计')
+    fireEvent.click(button('发送'))
+    await waitFor(() => expect(sent()).toHaveLength(1))
+    expect(screen.queryByText('报告与重算结果不符')).toBeNull()
+    act(() => useEventsStore.setState({
+      eventsByRun: { r1: [event('r1', '2026-01-01'), event('r1', '2026-01-03')], r2: [event('r2', '2026-01-02')] },
+      runStatuses: { r1: 'completed', r2: 'completed' },
+    }))
+    await screen.findByText('运行结束 · 正在同步回执')
+    expect(screen.queryByText('报告与重算结果不符')).toBeNull()
+    finish()
+    await screen.findByText(answer)
+    expect(screen.getAllByText(answer)).toHaveLength(1)
+    expect(screen.getAllByText('核对合计')).toHaveLength(1)
+    expect(screen.getAllByText('报告与重算结果不符')).toHaveLength(1)
+  })
+
+  it('暂停保留断点，连续点击恢复只请求一次，恢复后显示新运行', async () => {
+    const row = { ...savedRun, status: 'running', verification: null, created_at: '2026-01-01' }
+    let finish!: () => void
+    await openChat(false, undefined, 'c1', method => {
+      if (method === 'run.list') return { runs: [row] }
+      if (method === 'run.interrupt') return { run: { ...row, status: 'interrupted' } }
+      if (method === 'run.recover') return new Promise(resolve => {
+        finish = () => resolve({ run: { ...row, id: 'r2', created_at: '2026-01-02' } })
+      })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '暂停' }))
+    const resume = await screen.findByRole('button', { name: '从断点继续' })
+    fireEvent.click(resume)
+    fireEvent.click(resume)
+    await waitFor(() => expect(call.mock.calls.filter(([name]) => name === 'run.recover')).toHaveLength(1))
+    finish()
+    await screen.findByRole('button', { name: '暂停' })
+    expect(call.mock.calls.some(([name]) => name === 'run.cancel')).toBe(false)
+    expect(useEventsStore.getState().runStatuses.r2).toBe('running')
   })
 })

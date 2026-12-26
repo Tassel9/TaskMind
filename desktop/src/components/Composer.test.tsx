@@ -8,13 +8,13 @@ import Composer from './Composer'
 describe('Composer', () => {
   it('渲染工作指令占位符、Normal / Plan 模式和发送按钮', () => {
     const html = renderToStaticMarkup(
-      <Composer disabled={false} mode="normal" onModeChange={() => {}} onSend={async () => {}} />,
+      <Composer home disabled={false} mode="normal" onModeChange={() => {}} onSend={async () => {}} />,
     )
-    expect(html).toContain('告诉 TaskMind 你想完成什么')
+    expect(html).toContain('描述目标、要处理的文件和交付要求')
     expect(html).toContain('普通')
     expect(html).toContain('规划')
     expect(html).toContain('aria-label="发送"')
-    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain('aria-label="执行模式"')
   })
 
   it('Plan 模式可见且有草稿时发送按钮可用', () => {
@@ -28,7 +28,7 @@ describe('Composer', () => {
       />,
     )
     expect(html).toContain('>Inspect the repository</textarea>')
-    expect(html).toContain('mode-switch__item active')
+    expect(html).toContain('value="plan" selected=""')
     expect(html).not.toContain('composer__send" disabled')
   })
 

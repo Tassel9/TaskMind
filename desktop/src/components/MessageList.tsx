@@ -1,7 +1,8 @@
-import { memo } from 'react'
+import { memo, type ReactNode } from 'react'
 import type { Message } from '../api/types'
 import { EmptyState } from './ui'
 import { AssistantContent } from './AssistantContent'
+import AssistantAuthor from './AssistantAuthor'
 
 export { AssistantContent }
 
@@ -69,8 +70,10 @@ function buildThread(messages: Message[]): RenderedTurn[] {
 /** memo：messages 引用未变时跳过整棵树渲染，避免流式事件导致历史消息反复 markdown 解析。 */
 export default memo(function MessageList({
   messages,
+  beforeLastReply,
 }: {
   messages: Message[]
+  beforeLastReply?: ReactNode
 }): React.JSX.Element {
   if (messages.length === 0) {
     return (
@@ -81,8 +84,11 @@ export default memo(function MessageList({
     )
   }
   const thread = buildThread(messages)
+  const finalReply = thread.at(-1)?.role === 'assistant'
+    ? [...thread].reverse().find((item) => item.author)
+    : null
   return (
-    <div>
+    <div className="tm-history">
       {thread.map((turn) => {
         if (turn.role === 'user') {
           return (
@@ -104,14 +110,13 @@ export default memo(function MessageList({
         }
         return (
           <div key={turn.key} className="message-assistant">
-            <div className="message-assistant__author">
-              <span className="message-assistant__avatar" aria-hidden="true" />
-              TaskMind
-            </div>
+            <AssistantAuthor />
+            {turn === finalReply && beforeLastReply}
             <AssistantContent content={turn.content} />
           </div>
         )
       })}
+      {!finalReply && beforeLastReply}
     </div>
   )
 })

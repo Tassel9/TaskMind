@@ -9,6 +9,7 @@ import {
 } from '../approval/computerApproval'
 import { Icon } from './Icon'
 import { Button } from './ui'
+import './ApprovalCard.css'
 
 export interface ApprovalCardProps {
   approval: ApprovalRequest
@@ -17,7 +18,7 @@ export interface ApprovalCardProps {
   onDeny: (id: string) => void
 }
 
-function sandboxApprovalLabel(approval: ApprovalRequest): string {
+export function sandboxApprovalLabel(approval: ApprovalRequest): string {
   if (['run_shell_command', 'run_command'].includes(approval.tool_name)) {
     return '执行终端命令'
   }
@@ -148,7 +149,7 @@ export default function ApprovalCard({
       {argsText ? (
         <details className="approval-card__details" open={!!approval.execution_info && !command}>
           <summary>{approval.execution_info ? '调用参数' : '查看技术详情'}</summary>
-          <div className="approval-card__tech">工具：{approval.tool_name}</div>
+          <div className="approval-card__tech">工具 · {approval.tool_name}</div>
           <pre>{argsText}</pre>
         </details>
       ) : null}

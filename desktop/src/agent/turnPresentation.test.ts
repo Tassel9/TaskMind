@@ -303,6 +303,13 @@ describe('label helpers', () => {
     expect(toolActiveLabel('unknown_tool', {})).toBe('运行 unknown tool')
   })
 
+  it.each([['evidence_read', '读取'], ['evidence_search', '检索']])('%s 展示中文动作，隐藏查询参数', (tool, verb) => {
+    const args = { query: '内部关键词', evidence_id: 'private-id' }
+    expect(toolActiveLabel(tool, args)).toBe(verb + '原始工具输出')
+    expect(toolDoneLabel(tool, args, true)).toBe('已' + verb + '原始工具输出')
+    expect(toolDoneLabel(tool, args, false)).toBe('无法' + verb + '原始工具输出')
+  })
+
   it('toolDoneLabel 完成/失败', () => {
     expect(toolDoneLabel('computer_type', { text: 'x' }, true)).toBe('目标字段待核实')
     expect(toolDoneLabel('computer_type', { text: 'x' }, false)).toBe('输入失败')

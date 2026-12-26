@@ -1,0 +1,59 @@
+.approval-card,
+.approvals-list .approval-card {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.approval-card .approval-card__heading { align-items: flex-start; gap: 12px; }
+.approval-card .approval-card__heading > div { min-width: 0; }
+.approval-card .approval-card__icon {
+  flex: 0 0 auto;
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.approval-card .approval-card__title { font-size: 16px; line-height: 1.5; }
+.approval-card :is(.approval-card__eyebrow, .approval-card__desc, .approval-card__reason, .approval-card__tech),
+.approval-card__details summary {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  letter-spacing: 0;
+}
+.approval-card .approval-card__command,
+.decision-entry .approval-card__command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 12px;
+  margin-block: 12px;
+  border-radius: 10px;
+  background: var(--surface-hover);
+  color: var(--text);
+  font-size: 13px;
+}
+.approval-card__command code,
+.approval-card__details pre,
+.decision-entry pre {
+  display: block;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.6 var(--font-mono);
+}
+.approval-card .approval-card__command > span { font-size: 13px; }
+.approval-card .approval-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}

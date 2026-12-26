@@ -10,7 +10,7 @@
     "build": "npm run typecheck && vite build && tsc -p tsconfig.electron.json",
     "test": "vitest run",
     "electron": "tsc -p tsconfig.electron.json && electron .",
-    "electron:dev": "concurrently -k \"vite\" \"tsc -w -p tsconfig.electron.json\" \"wait-on tcp:127.0.0.1:5173 && electron .\""
+    "electron:dev": "concurrently -k \"vite\" \"tsc -w -p tsconfig.electron.json\" \"wait-on tcp:127.0.0.1:5173 dist-electron/electron/main.js dist-electron/electron/preload.js && electron .\""
   },
   "dependencies": {
     "@shikijs/engine-javascript": "^4.4.3",

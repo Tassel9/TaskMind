@@ -78,11 +78,10 @@ export function CoreMemoryView({ content }: { content: string }): React.JSX.Elem
   const items = parseCoreMemory(content)
   return (
     <div className="memory-core__content">
-      <div className="memory-core__visual" aria-hidden="true"><span /></div>
       <div className="memory-core__body">
         <div className="memory-core__summary">
-          <strong>始终随身携带</strong>
-          <span>{items.length} 条信息会进入每次运行</span>
+          <strong>每次运行自动带入</strong>
+          <span>{items.length} 条</span>
         </div>
         <ol className="memory-core__entries">
           {items.map((item, index) => (
@@ -141,14 +140,13 @@ export default function MemoryPage(): React.JSX.Element {
   return (
     <PageShell
       title="长期记忆"
-      subtitle="查看 TaskMind 跨会话保留的稳定信息。"
-      maxWidth={1360}
+      subtitle="核心偏好随任务带入，普通记忆按需检索。"
       actions={
-        <div className="segmented-control" aria-label="记忆筛选">
-          <button className={view === 'active' ? 'active' : ''} onClick={() => setView('active')}>
+        <div className="segmented-control" role="group" aria-label="记忆筛选">
+          <button aria-pressed={view === 'active'} className={view === 'active' ? 'active' : ''} onClick={() => setView('active')}>
             使用中 {data ? `(${data.active_count})` : ''}
           </button>
-          <button className={view === 'archived' ? 'active' : ''} onClick={() => setView('archived')}>
+          <button aria-pressed={view === 'archived'} className={view === 'archived' ? 'active' : ''} onClick={() => setView('archived')}>
             已归档 {data ? `(${data.archived.length})` : ''}
           </button>
         </div>
@@ -158,42 +156,30 @@ export default function MemoryPage(): React.JSX.Element {
         : query.isError ? <ErrorState message={String(query.error)} onRetry={() => void query.refetch()} />
           : data ? (
             <div className="memory-page">
-              <section className="memory-overview" aria-label="长期记忆概览">
-                <div className="memory-overview__intro">
-                  <span className="memory-overview__eyebrow">记忆系统</span>
-                  <strong>少量常驻，按需回忆</strong>
-                  <p>核心记忆随每次运行进入上下文；普通记忆只提供索引，由模型在需要时读取。</p>
-                </div>
-                <dl className="memory-overview__stats">
-                  <div><dt>使用中</dt><dd>{data.active_count}</dd></div>
-                  <div><dt>容量</dt><dd>{data.max_active || '—'}</dd></div>
-                  <div><dt>已归档</dt><dd>{data.archived.length}</dd></div>
-                </dl>
-              </section>
-
-              <section className="memory-core">
-                <div className="section-heading">
-                  <div><h2>核心记忆</h2><p>稳定偏好与长期约束，每次运行都会携带</p></div>
-                  <span className="memory-core__badge">常驻上下文</span>
-                </div>
-                {data.core.trim() ? (
-                  <CoreMemoryView content={data.core} />
-                ) : (
-                  <p className="memory-empty-hint">暂无核心记忆。当用户明确表达稳定偏好或长期约束后，系统会在这里保留。</p>
-                )}
-              </section>
+              {view === 'active' && (
+                <section className="memory-core">
+                  <div className="section-heading">
+                    <h2>核心记忆</h2>
+                  </div>
+                  {data.core.trim() ? (
+                    <CoreMemoryView content={data.core} />
+                  ) : (
+                    <p className="memory-empty-hint">暂无核心记忆。当用户明确表达稳定偏好或长期约束后，系统会在这里保留。</p>
+                  )}
+                </section>
+              )}
 
               <section className="memory-list-section">
                 <div className="section-heading">
                   <div>
                     <h2>{view === 'active' ? '普通记忆' : '归档记忆'}</h2>
-                    <p>{view === 'active' ? `${memories.length} 条可通过索引按需读取` : `${memories.length} 条已退出索引但仍完整保留`}</p>
+                    <p>{view === 'active' ? `已使用 ${data.active_count} / ${data.max_active || '—'} 条，按任务召回相关片段` : `${memories.length} 条已退出索引但仍完整保留`}</p>
                   </div>
                 </div>
                 {memories.length === 0 ? (
                   <EmptyState
                     title={view === 'active' ? '暂无普通记忆' : '暂无归档记忆'}
-                    hint={view === 'active' ? '有长期价值的信息会在 Run 完成后由系统整理。' : '过期或被替代的记忆会保留在这里。'}
+                    hint={view === 'active' ? '任务结束后，系统会整理值得保留的信息。' : '过期或被替代的记忆会保留在这里。'}
                     icon="memory"
                   />
                 ) : (

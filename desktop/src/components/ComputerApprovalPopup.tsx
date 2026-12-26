@@ -5,6 +5,7 @@
 */
 
 import { useCallback, useEffect, useMemo, useReducer } from 'react'
+import mark from '../../design/taskmind-mark.svg'
 
 import { approveApproval, denyApproval, listApprovals } from '../api/approvals'
 import type { ApprovalRequest } from '../api/types'
@@ -153,7 +154,7 @@ export function ApprovalFloatingCard({
   const argsText = formatArgumentsJson(approval.arguments)
   const techLine = [
     approval.tool_name,
-    approval.run_id ? `run: ${approval.run_id.slice(0, 8)}` : null,
+    approval.run_id ? `执行 ${approval.run_id.slice(0, 8)}` : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -165,7 +166,7 @@ export function ApprovalFloatingCard({
     <div className="floating-approval" data-testid="approval-floating-card">
       <header className="floating-approval__bar">
         <span className="floating-approval__brand">
-          <span className="floating-approval__dot" aria-hidden="true" />
+          <img src={mark} width="20" height="20" alt="" />
           TaskMind
         </span>
         {queuedCount > 1 ? (
@@ -265,7 +266,7 @@ export function floatingApprovalPresentation(
     case 'denied':
       return { eyebrow: '已拒绝', title: actionLabel, description: '这项电脑操作没有执行。', status: '操作已取消', tone: 'neutral' }
     case 'rpc_error':
-      return { eyebrow: '提交失败', title: actionLabel, description: '暂时无法提交你的选择，请检查 Host 连接后重试。', status: '', tone: 'danger' }
+      return { eyebrow: '提交失败', title: actionLabel, description: '暂时无法提交你的选择，请检查本地服务连接后重试。', status: '', tone: 'danger' }
     case 'pending':
       return { eyebrow: '需要你的确认', title: actionLabel, description: '', status: '', tone: 'neutral' }
   }

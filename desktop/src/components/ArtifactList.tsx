@@ -1,6 +1,7 @@
 /** 交付结果：按日期组织 Artifact，不呈现数据库表。 */
 
 import type { Artifact } from '../api/artifacts'
+import type { Run } from '../api/types'
 import ResultCard from './ResultCard'
 
 function dayLabel(iso: string): string {
@@ -14,15 +15,20 @@ function dayLabel(iso: string): string {
 export default function ArtifactList({
   artifacts,
   compact = false,
+  runs = [],
+  onOpenRun,
 }: {
   artifacts: Artifact[]
   compact?: boolean
+  runs?: Run[]
+  onOpenRun?: (id: string) => void
 }): React.JSX.Element {
   if (artifacts.length === 0) return <div className="empty-inline">暂无交付结果。</div>
   if (compact) {
     return <div className="results-list">{artifacts.map((item) => <ResultCard key={item.id} artifact={item} />)}</div>
   }
 
+  const byRun = new Map(runs.map((run) => [run.id, run]))
   const groups = new Map<string, Artifact[]>()
   for (const artifact of artifacts) {
     const label = dayLabel(artifact.created_at)
@@ -34,15 +40,26 @@ export default function ArtifactList({
         <section key={label} className="result-group">
           <h2>{label}</h2>
           <div className="results-list">
-            {items.map((item) => (
-              <div key={item.id}>
-                <ResultCard artifact={item} />
-                <div className="result-origin mono">
-                  {item.run_id ? `执行 ${item.run_id.slice(0, 8)}` : '执行记录不可用'}
-                  {item.conversation_id ? ` · 会话 ${item.conversation_id.slice(0, 8)}` : ''}
-                </div>
-              </div>
-            ))}
+            {items.map((item) => {
+              const run = item.run_id ? byRun.get(item.run_id) : undefined
+              const report = run?.verification
+              const verified = item.kind === 'file' && run?.status === 'completed' &&
+                report?.status === 'satisfied' && report.reporting !== 'plan' &&
+                report.artifact_id === item.id
+              const runId = item.run_id
+              return (
+                <article className="delivery-entry" key={item.id}>
+                  <ResultCard artifact={item} />
+                  <div className="result-origin">
+                    <strong>{verified ? '✓ 已核实副本' : '已登记'}</strong>
+                    {runId && onOpenRun
+                      ? <button type="button" onClick={() => onOpenRun(runId)}>查看执行 {runId.slice(0, 8)}</button>
+                      : <span>{runId ? `执行 ${runId.slice(0, 8)}` : '执行记录不可用'}</span>}
+                    {item.conversation_id && <span>会话 {item.conversation_id.slice(0, 8)}</span>}
+                  </div>
+                </article>
+              )
+            })}
           </div>
         </section>
       ))}

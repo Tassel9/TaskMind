@@ -1,4 +1,4 @@
-/** 扩展能力设置：安装 Skill，并用结构化表单生成 MCP JSON。 */
+/** 扩展能力设置：安装技能，并用结构化表单生成 MCP JSON。 */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -57,7 +57,7 @@ export default function ExtensionsSettings(): React.JSX.Element {
   const skillMutation = useMutation({
     mutationFn: installSkill,
     onSuccess: (skill) => {
-      toast.success(`Skill ${skill.name} 已安装`)
+      toast.success(`技能 ${skill.name} 已安装`)
       setShowAdd(false)
       refresh()
     },
@@ -76,7 +76,7 @@ export default function ExtensionsSettings(): React.JSX.Element {
       else await setSkillEnabled(action.name, action.scope, !action.enabled)
     },
     onSuccess: (_result, action) => {
-      toast.info(action.delete ? `Skill ${action.name} 已删除` : `Skill ${action.name} 已${action.enabled ? '停用' : '启用'}`)
+      toast.info(action.delete ? `技能 ${action.name} 已删除` : `技能 ${action.name} 已${action.enabled ? '停用' : '启用'}`)
       setDeleteTarget(null)
       refresh()
     },
@@ -99,26 +99,25 @@ export default function ExtensionsSettings(): React.JSX.Element {
     <div className="extensions-settings">
       <header className="extensions-header">
         <div>
-          <span className="extensions-header__eyebrow">Extensions</span>
-          <h2>扩展 TaskMind 的工作能力</h2>
-          <p>Skill 提供可复用方法，MCP Server 提供外部工具。安装操作由 Host 校验并写入。</p>
+          <h2>扩展能力</h2>
+          <p>管理可复用的技能和 MCP 外部工具。</p>
         </div>
         <div className="extensions-header__actions">
           <button className="btn" onClick={() => { setShowImporter((value) => !value); setShowAdd(false) }}>
             {showImporter ? '收起导入' : '统一导入'}
           </button>
           <button className="btn btn-primary" onClick={() => { setShowAdd((value) => !value); setShowImporter(false) }}>
-            {showAdd ? '收起' : tab === 'skills' ? '手动添加 Skill' : '手动添加 MCP'}
+            {showAdd ? '收起' : tab === 'skills' ? '手动添加技能' : '手动添加 MCP'}
           </button>
         </div>
       </header>
 
-      <div className="extensions-tabs" role="tablist" aria-label="扩展类型">
-        <button className={tab === 'skills' ? 'active' : ''} onClick={() => { setTab('skills'); setShowAdd(false) }}>
-          Skills <span>{query.data?.skills.length ?? 0}</span>
+      <div className="extensions-tabs" role="group" aria-label="扩展类型">
+        <button aria-pressed={tab === 'skills'} className={tab === 'skills' ? 'active' : ''} onClick={() => { setTab('skills'); setShowAdd(false) }}>
+          技能 <span>{query.data?.skills.length ?? 0}</span>
         </button>
-        <button className={tab === 'mcp' ? 'active' : ''} onClick={() => { setTab('mcp'); setShowAdd(false) }}>
-          MCP Servers <span>{query.data?.mcp.servers.length ?? 0}</span>
+        <button aria-pressed={tab === 'mcp'} className={tab === 'mcp' ? 'active' : ''} onClick={() => { setTab('mcp'); setShowAdd(false) }}>
+          MCP 服务 <span>{query.data?.mcp.servers.length ?? 0}</span>
         </button>
       </div>
 
@@ -126,7 +125,7 @@ export default function ExtensionsSettings(): React.JSX.Element {
         <UnifiedImportForm
           onInstalled={(result) => {
             const count = result.skills.length + result.mcp_servers.length
-            toast.success(`已导入 ${count} 个扩展${result.restart_required ? '，请核对启动权限并重启 Host' : ''}`)
+            toast.success(`已导入 ${count} 个扩展${result.restart_required ? '，请核对启动权限并重启本地服务' : ''}`)
             if (result.mcp_servers.length) setTab('mcp')
             setShowImporter(false)
             refresh()
@@ -175,8 +174,8 @@ export default function ExtensionsSettings(): React.JSX.Element {
           )}
       <ConfirmDialog
         open={deleteTarget !== null}
-        title={deleteTarget?.kind === 'skill' ? `删除 Skill ${deleteTarget.name}？` : `删除 MCP ${deleteTarget?.name ?? ''}？`}
-        message={deleteTarget?.kind === 'skill' ? '这会永久删除该 Skill 目录及其中的资源文件，无法恢复。' : '这会从 mcp.json 删除该 Server；当前连接会在 Host 重启后关闭。'}
+        title={deleteTarget?.kind === 'skill' ? `删除技能 ${deleteTarget.name}？` : `删除 MCP ${deleteTarget?.name ?? ''}？`}
+        message={deleteTarget?.kind === 'skill' ? '这会永久删除该技能目录及其中的资源文件，无法恢复。' : '将从 mcp.json 删除该服务。重启本地服务后关闭当前连接。'}
         confirmLabel="删除"
         busy={skillControlMutation.isPending || mcpControlMutation.isPending}
         onConfirm={() => {
@@ -233,7 +232,6 @@ export function UnifiedImportForm({
     <section className="extension-import">
       <div className="extension-import__intro">
         <div>
-          <span className="extensions-header__eyebrow">Import</span>
           <h3>从外部来源导入</h3>
           <p>粘贴 GitHub URL、owner/repo、<code>npx skills add</code> 命令或外部 <code>mcpServers</code> JSON。</p>
         </div>
@@ -251,7 +249,7 @@ export function UnifiedImportForm({
           />
         </label>
         <div className="extension-import__options">
-          <label><span>Skill 安装范围</span><select value={scope} onChange={(event) => { setScope(event.target.value as 'user' | 'project'); resetPreview() }}><option value="project">当前项目</option><option value="user">用户全局</option></select></label>
+          <label><span>技能安装范围</span><select value={scope} onChange={(event) => { setScope(event.target.value as 'user' | 'project'); resetPreview() }}><option value="project">当前项目</option><option value="user">用户全局</option></select></label>
           <label><span>MCP 默认权限</span><select value={permission} onChange={(event) => { setPermission(event.target.value as MCPPermission); resetPreview() }}><option value="human_approval">需要审批（推荐）</option><option value="allowed">自动允许</option><option value="forbidden">禁止调用</option></select></label>
         </div>
       </div>
@@ -259,7 +257,7 @@ export function UnifiedImportForm({
       {plan ? <ImportPlanPreview plan={plan} /> : (
         <div className="extension-import__empty">
           <strong>先生成安全预览</strong>
-          <span>TaskMind 会识别 Skill 安装命令与 MCP Server，并展示实际动作。</span>
+          <span>TaskMind 会识别技能安装命令与 MCP 服务，并展示实际动作。</span>
         </div>
       )}
       {error ? <div className="error-text extension-form__error">{error instanceof Error ? error.message : String(error)}</div> : null}
@@ -286,7 +284,7 @@ function ImportPlanPreview({ plan }: { plan: ExtensionImportPlan }): React.JSX.E
         <span>识别结果</span>
         {plan.items.map((item) => (
           <article key={`${item.kind}:${item.name}`}>
-            <span className={`extension-import__kind extension-import__kind--${item.kind}`}>{item.kind === 'skill' ? 'Skill' : 'MCP'}</span>
+            <span className={`extension-import__kind extension-import__kind--${item.kind}`}>{item.kind === 'skill' ? '技能' : 'MCP'}</span>
             <div>
               <strong>{item.name}</strong><p>{item.summary}</p><small>{item.source}</small>
               {item.preflight && <PolicyReport report={item.preflight} />}
@@ -321,7 +319,7 @@ function SkillList({
   return (
     <div className="extension-list-wrap">
       {skills.length === 0 ? (
-        <EmptyState title="尚未安装 Skill" hint="添加一个方法包，让 TaskMind 在相关任务中按需激活。" icon="memory" />
+        <EmptyState title="尚未安装技能" hint="导入或手动添加技能后，TaskMind 可以在相关任务中使用。" icon="memory" />
       ) : (
         <div className="extension-list">
           {skills.map((skill) => (
@@ -342,7 +340,7 @@ function SkillList({
       )}
       {diagnostics.length > 0 ? (
         <details className="extension-diagnostics">
-          <summary>{diagnostics.length} 个 Skill 未能加载</summary>
+          <summary>{diagnostics.length} 个技能未能加载</summary>
           {diagnostics.map((item) => <p key={`${item.scope}:${item.location}`}><strong>{item.name}</strong> · {item.reason}</p>)}
         </details>
       ) : null}
@@ -437,12 +435,12 @@ function MCPList({
     <div className="extension-list-wrap">
       <div className="mcp-config-note">
         <div><strong>配置文件</strong><span className="mono">{configPath || '尚未创建'}</span></div>
-        <p>{restartRequired ? '配置已有变更等待应用，请重启 TaskMind Host。' : '新增 Server 会生成标准 JSON；保存后重启 TaskMind Host 才会连接并注册工具。'}</p>
+        <p>{restartRequired ? '配置已有变更等待应用，请重启 TaskMind Host。' : '保存后重启 TaskMind Host 以连接服务并注册工具。'}</p>
       </div>
-      {restartRequired ? <div className="extension-restart-notice">MCP 配置与当前运行进程不同步，重启 Host 前旧连接与工具仍可能继续存在。</div> : null}
+      {restartRequired ? <div className="extension-restart-notice">MCP 配置与当前运行进程不同步，重启本地服务 前旧连接与工具仍可能继续存在。</div> : null}
       {configError ? <div className="error-text extension-error">{configError}</div> : null}
       {servers.length === 0 ? (
-        <EmptyState title="尚未添加 MCP Server" hint="通过 stdio 连接可信的本地 MCP Server。" icon="computer" />
+        <EmptyState title="尚未添加 MCP 服务" hint="通过 stdio 连接可信的本地 MCP 服务。" icon="computer" />
       ) : (
         <div className="extension-list">
           {servers.map((server) => (
@@ -536,7 +534,7 @@ export function SkillInstallForm({
   const [scope, setScope] = useState<'user' | 'project'>('project')
   const [error, setError] = useState<string | null>(null)
 
-  const preview = useMemo(() => `---\nname: ${name || 'my-skill'}\ndescription: ${description || '这个 Skill 适合解决什么任务'}\n---\n\n${instructions || '# 操作方法\n\n1. 描述执行步骤。'}`, [description, instructions, name])
+  const preview = useMemo(() => `---\nname: ${name || 'my-skill'}\ndescription: ${description || '这项技能适合解决什么任务'}\n---\n\n${instructions || '# 操作方法\n\n1. 描述执行步骤。'}`, [description, instructions, name])
   const submit = async (): Promise<void> => {
     setError(null)
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name.length > 64) {
@@ -553,15 +551,15 @@ export function SkillInstallForm({
   return (
     <section className="extension-form">
       <div className="extension-form__fields">
-        <div className="extension-form__heading"><strong>添加 Skill</strong><span>Host 会生成并校验 SKILL.md</span></div>
+        <div className="extension-form__heading"><strong>添加技能</strong><span>本地服务会生成并校验 SKILL.md</span></div>
         <label><span>名称</span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如 release-check" /></label>
-        <label><span>用途说明</span><input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="说明什么情况下应该使用这个 Skill" /></label>
+        <label><span>用途说明</span><input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="说明什么情况下应该使用这项技能" /></label>
         <label><span>安装范围</span><select value={scope} onChange={(event) => setScope(event.target.value as 'user' | 'project')}><option value="project">当前项目</option><option value="user">用户全局</option></select></label>
         <label><span>执行指令（Markdown）</span><textarea rows={9} value={instructions} onChange={(event) => setInstructions(event.target.value)} placeholder="# 操作方法&#10;&#10;1. 先确认输入…&#10;2. 执行…&#10;3. 验证结果…" /></label>
       </div>
       <div className="extension-form__preview"><span>文件预览</span><pre>{preview}</pre></div>
       {(error || serverError) ? <div className="error-text extension-form__error">{error ?? String(serverError)}</div> : null}
-      <div className="extension-form__actions"><button className="btn btn-primary" disabled={busy} onClick={() => void submit()}>{busy ? '正在安装…' : '安装 Skill'}</button><button className="btn" onClick={onCancel}>取消</button></div>
+      <div className="extension-form__actions"><button className="btn btn-primary" disabled={busy} onClick={() => void submit()}>{busy ? '正在安装…' : '安装技能'}</button><button className="btn" onClick={onCancel}>取消</button></div>
     </section>
   )
 }
@@ -623,7 +621,7 @@ export function MCPInstallForm({
     setChecked(null)
     setError(null)
     if (!/^[a-zA-Z0-9_]+$/.test(input.name)) {
-      setError('Server 名称只能包含字母、数字和下划线。')
+      setError('服务名称只能包含字母、数字和下划线。')
       return
     }
     if (!input.command || envResult.error) {
@@ -647,10 +645,10 @@ export function MCPInstallForm({
       <fieldset className="extension-form__fields mcp-fields" disabled={busy || checking}
         onChange={() => { setChecked(null); setError(null) }}>
         <div className="extension-form__heading">
-          <strong>添加 MCP Server</strong>
+          <strong>添加 MCP 服务</strong>
           <span>Windows 隔离模式支持自包含原生 .exe，禁止联网。请直接指定程序，避免 npx、uvx、Python 等启动器。</span>
         </div>
-        <label><span>Server 名称</span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如 ping" /></label>
+        <label><span>服务名称</span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如 ping" /></label>
         <label><span>启动命令</span><input value={command} onChange={(event) => setCommand(event.target.value)} placeholder="C:\Tools\ping-mcp.exe" /></label>
         <label><span>参数（每行一个）</span><textarea rows={3} value={argsText} onChange={(event) => setArgsText(event.target.value)} placeholder="--stdio" /></label>
         <label><span>工作目录（可选）</span><input value={cwd} onChange={(event) => setCwd(event.target.value)} placeholder="留空使用工作区根目录" /></label>

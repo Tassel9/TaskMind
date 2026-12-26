@@ -72,7 +72,7 @@ export default function AutomationForm({
         <div>
           <span className="automation-form__eyebrow">新建自动化</span>
           <h2>让 TaskMind 按时完成工作</h2>
-          <p>设置执行内容和触发时间，保存后会由 Host 持续调度。</p>
+          <p>设置任务内容和触发时间，保存后由本地服务按计划执行。</p>
         </div>
       </header>
 
@@ -94,7 +94,7 @@ export default function AutomationForm({
 
       <div className="automation-form__section">
         <span className="automation-form__label">触发方式</span>
-        <div className="automation-kind-picker">
+        <div className="automation-kind-picker" role="group" aria-label="触发方式">
           {([
             ['once', '单次执行', '在指定时间执行一次'],
             ['interval', '固定间隔', '按秒、分钟或小时循环'],
@@ -104,6 +104,7 @@ export default function AutomationForm({
               key={value}
               type="button"
               className={kind === value ? 'active' : ''}
+              aria-pressed={kind === value}
               onClick={() => setKind(value)}
             >
               <strong>{label}</strong><small>{hint}</small>
@@ -124,7 +125,7 @@ export default function AutomationForm({
       )}
         <label className="automation-form__field"><span>时区</span><input placeholder="Asia/Shanghai" value={timezone} onChange={(e) => setTimezone(e.target.value)} /></label>
       </div>
-      {error && <div className="error-text automation-form__error">{error}</div>}
+      {error && <div className="error-text automation-form__error" role="alert">{error}</div>}
       <div className="automation-form__actions">
         <button className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
           {busy ? '正在创建…' : '创建自动化'}

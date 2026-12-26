@@ -46,7 +46,8 @@ describe('ErrorState', () => {
     )
     expect(html).toContain('page-state--error')
     expect(html).toContain('加载失败')
-    expect(html).toContain('>Retry</button>')
+    expect(html).toContain('role="alert"')
+    expect(html).toContain('>重试</button>')
   })
 
   it('renders message without Retry button when onRetry omitted', () => {

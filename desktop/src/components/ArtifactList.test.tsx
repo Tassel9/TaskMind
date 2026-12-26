@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import type { Artifact } from '../api/artifacts'
+import type { Run } from '../api/types'
 import { ArtifactsView } from '../pages/ArtifactsPage'
 import { RunArtifactsSection } from '../pages/RunDetailPage'
 import ArtifactList from './ArtifactList'
@@ -35,6 +36,32 @@ describe('Artifact UI', () => {
     expect(html).toContain(`/artifacts/${base.id}/content`)
     expect(html).toContain('打开')
     expect(html).toContain('下载')
+  })
+
+  it('核实副本必须由相同执行的核验记录指向当前文件', () => {
+    const run: Run = {
+      id: base.run_id!, conversation_id: base.conversation_id, mode: 'normal',
+      status: 'completed', user_message: '生成报告', created_at: base.created_at,
+      updated_at: base.created_at, started_at: null, completed_at: base.created_at,
+      error: null, stop_reason: null, recovered_from_run_id: null,
+      source: null, source_id: null, scheduled_for: null, triggered_at: null,
+      verification: { status: 'satisfied', path: 'report.md', checks: [], artifact_id: base.id },
+    }
+    const html = renderToStaticMarkup(
+      <ArtifactList artifacts={[base, { ...base, id: 'extra' }]} runs={[run]} />,
+    )
+    expect(html.match(/已核实副本/g)).toHaveLength(1)
+    expect(html).toContain('已登记')
+    expect(renderToStaticMarkup(<ArtifactList artifacts={[base]} />)).not.toContain('已核实副本')
+    const detail = renderToStaticMarkup(
+      <RunArtifactsSection artifacts={[base, { ...base, id: 'extra' }]} report={run.verification} />,
+    )
+    expect(detail.split('/artifacts/' + base.id)).toHaveLength(2)
+    const unchecked = renderToStaticMarkup(
+      <RunArtifactsSection artifacts={[base]} report={{ ...run.verification!, status: 'unknown' }} />,
+    )
+    expect(unchecked).not.toContain('/artifacts/' + base.id)
+    expect(detail).toContain('/artifacts/extra/content')
   })
 
   it('URL artifact 展示打开链接', () => {

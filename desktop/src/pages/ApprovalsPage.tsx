@@ -1,12 +1,5 @@
-/** Approvals 页面（UX 样板）：Pending / History 分段，统一 PageShell + toast。
-
-- desktop 审批显示人类可读动作（如 “Type text”），技术 tool_name 放次要位置。
-- Approve / Deny 用全局 toast 反馈，替代 inline notice。
-- 加载 / 空 / 错误用统一 PageStates。
-*/
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 
 import {
   approveApproval,
@@ -14,13 +7,12 @@ import {
   listApprovals,
 } from '../api/approvals'
 import type { ApprovalRequest, ApprovalScope, ApprovalStatus } from '../api/types'
-import {
-  isDesktopApproval,
-} from '../approval/computerApproval'
+import { computerActionLabel, computerActionSummary, isDesktopApproval } from '../approval/computerApproval'
 import { PageShell } from '../components/PageShell'
-import { ExecutionDetails, RememberExecution } from '../components/ApprovalCard'
+import ApprovalCard, { ExecutionDetails, sandboxApprovalLabel } from '../components/ApprovalCard'
+import { Icon } from '../components/Icon'
 import { EmptyState, ErrorState, LoadingState } from '../components/PageStates'
-import { Badge, Button } from '../components/ui'
+import { Badge } from '../components/ui'
 import { rpcClient } from '../rpc'
 import { toast } from '../stores/toasts'
 
@@ -28,7 +20,7 @@ function formatTime(iso: string | null): string {
   if (!iso) return '-'
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
-  return date.toLocaleString()
+  return date.toLocaleString('zh-CN')
 }
 
 function formatArguments(argumentsValue: Record<string, unknown>): string {
@@ -51,16 +43,7 @@ const STATUS_LABEL: Record<ApprovalStatus, string> = {
   denied: '已拒绝',
 }
 
-const COMPUTER_ACTION_LABEL: Record<string, string> = {
-  computer_click: '点击界面元素',
-  computer_type: '输入文字',
-  computer_key: '按下按键或快捷键',
-  computer_scroll: '滚动当前窗口',
-  computer_open_app: '打开应用',
-  computer_focus_window: '聚焦窗口',
-}
-
-function ApprovalItem({
+export function ApprovalItem({
   approval,
   busy,
   onApprove,
@@ -72,74 +55,34 @@ function ApprovalItem({
   onDeny: (id: string) => void
 }): React.JSX.Element {
   const desktop = isDesktopApproval(approval)
-  const title = desktop
-    ? (COMPUTER_ACTION_LABEL[approval.tool_name] ?? '操作这台 Mac')
-    : approval.tool_name
+  const title = desktop ? computerActionLabel(approval) : sandboxApprovalLabel(approval)
+  const summary = desktop ? computerActionSummary(approval) : null
+  const pending = approval.status === 'pending'
+
+  if (pending && !desktop) {
+    return <ApprovalCard approval={approval} busy={busy} onApprove={onApprove} onDeny={onDeny} />
+  }
 
   return (
-    <div className="approval-card">
-      <div className="approval-card__heading">
-        <div className="approval-card__icon">
-          <span className="approval-card__icon-label">
-            {desktop ? 'Ctrl' : '›'}
-          </span>
+    <article className="decision-entry">
+      <Icon name={desktop ? 'computer' : 'approvals'} size={18} />
+      <div>
+        <div className="decision-entry__title">
+          <strong>{title}</strong>
+          <Badge tone={STATUS_TONE[approval.status]}>{STATUS_LABEL[approval.status]}</Badge>
         </div>
-        <div className="approval-card__content">
-          <div className="approval-card__title-row">
-            <strong className="approval-card__title">{title}</strong>
-            <Badge tone={STATUS_TONE[approval.status]}>{STATUS_LABEL[approval.status]}</Badge>
-          </div>
+        {pending ? <p>请在独立浮窗核对目标并决定是否允许本次电脑操作。</p> : null}
+        <details>
+          <summary>查看详情</summary>
+          {approval.reason && <p>{approval.reason}</p>}
+          {summary && pending && <pre>{summary}</pre>}
+          <p>工具 · {approval.tool_name}{approval.run_id && `　执行 · ${approval.run_id.slice(0, 8)}`}</p>
           <ExecutionDetails approval={approval} />
-          <details className="approval-card__details" open={!!approval.execution_info && approval.status === 'pending'}>
-            <summary>查看详情</summary>
-            <div className="approval-card__detail-body">
-              {approval.reason ? (
-                <div className="approval-card__reason">{approval.reason}</div>
-              ) : null}
-              <div className="approval-card__meta">
-                {desktop ? (
-                  <span className="text-muted">工具：{approval.tool_name}</span>
-                ) : null}
-                {approval.run_id ? (
-                  <span className="text-muted">
-                    Run：{approval.run_id.slice(0, 8)}
-                  </span>
-                ) : null}
-                <span className="text-muted">{formatTime(approval.created_at)}</span>
-              </div>
-              {!approval.execution_info || approval.status === 'pending' ? (
-                <div className="approval-card__arguments">
-                  <span>调用参数</span>
-                  <pre>{formatArguments(approval.arguments)}</pre>
-                </div>
-              ) : null}
-            </div>
-          </details>
-        </div>
+          {!approval.execution_info && !pending && <pre>{formatArguments(approval.arguments)}</pre>}
+        </details>
       </div>
-
-      {approval.status === 'pending' ? (
-        <div className="approval-card__actions">
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={busy}
-            onClick={() => onApprove(approval.id)}
-          >
-            {approval.execution_info ? '允许这一次' : '批准'}
-          </Button>
-          <RememberExecution approval={approval} busy={busy} onApprove={onApprove} />
-          <Button
-            variant="danger"
-            size="sm"
-            disabled={busy}
-            onClick={() => onDeny(approval.id)}
-          >
-            拒绝
-          </Button>
-        </div>
-      ) : null}
-    </div>
+      <time>{formatTime(approval.resolved_at ?? approval.created_at)}</time>
+    </article>
   )
 }
 
@@ -162,19 +105,20 @@ export default function ApprovalsPage(): React.JSX.Element {
     .filter((approval) => approval.status !== 'pending')
     .slice(0, 20)
 
-  // 收到 approval.required / approval.resolved 通知时立即刷新。
-  useEffect(() => {
-    const refresh = (): void => {
-      void queryClient.invalidateQueries({ queryKey: ['approvals'] })
-      void queryClient.invalidateQueries({ queryKey: ['runs'] })
+  const refresh = useCallback(() => {
+    for (const key of ['approvals', 'sidebar-approvals', 'chat-approvals', 'runs']) {
+      void queryClient.invalidateQueries({ queryKey: [key] })
     }
+  }, [queryClient])
+
+  useEffect(() => {
     const offRequired = rpcClient.on('approval.required', refresh)
     const offResolved = rpcClient.on('approval.resolved', refresh)
     return () => {
       offRequired()
       offResolved()
     }
-  }, [queryClient])
+  }, [refresh])
 
   const resolveMutation = useMutation({
     mutationFn: (action: { id: string; decision: 'approve' | 'deny'; scope?: ApprovalScope }) =>
@@ -184,11 +128,10 @@ export default function ApprovalsPage(): React.JSX.Element {
     onSuccess: (approval, action) => {
       toast.success(
         action.decision === 'approve'
-          ? `已批准 ${approval.tool_name}`
-          : `已拒绝 ${approval.tool_name}`,
+          ? `已批准${sandboxApprovalLabel(approval)}`
+          : `已拒绝${sandboxApprovalLabel(approval)}`,
       )
-      void queryClient.invalidateQueries({ queryKey: ['approvals'] })
-      void queryClient.invalidateQueries({ queryKey: ['runs'] })
+      refresh()
     },
     onError: (err: unknown) => {
       toast.error(err instanceof Error ? err.message : String(err))
@@ -198,8 +141,7 @@ export default function ApprovalsPage(): React.JSX.Element {
   return (
     <PageShell
       title="审批"
-      subtitle="审查敏感操作；电脑操作仍会在独立浮窗中请求授权。"
-      maxWidth={1360}
+      subtitle="核对工具、目标文件和权限范围。电脑操作在独立浮窗中确认。"
     >
       <section className="approvals-section">
         <h2 className="approvals-section__title">
@@ -219,7 +161,7 @@ export default function ApprovalsPage(): React.JSX.Element {
         ) : pending.length === 0 ? (
           <EmptyState
             title="暂无待处理审批"
-            hint="沙箱操作会显示在这里；电脑操作会打开桌面浮窗。"
+            hint="需要确认的操作会出现在这里。"
             icon="approvals"
           />
         ) : (
@@ -243,7 +185,9 @@ export default function ApprovalsPage(): React.JSX.Element {
 
       <section className="approvals-section">
         <h2 className="approvals-section__title">最近记录</h2>
-        {history.length === 0 ? (
+        {historyQuery.isPending ? <LoadingState /> : historyQuery.isError ? (
+          <ErrorState message={historyQuery.error.message} onRetry={() => void historyQuery.refetch()} />
+        ) : history.length === 0 ? (
           <div className="approval-history-empty">
             暂无最近审批记录。
           </div>

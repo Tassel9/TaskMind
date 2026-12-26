@@ -6,9 +6,9 @@ import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { Button } from './ui'
 
-export function LoadingState({ label = 'Loading…' }: { label?: string }): ReactElement {
+export function LoadingState({ label = '正在加载…' }: { label?: string }): ReactElement {
   return (
-    <div className="page-state">
+    <div className="page-state" role="status">
       <span className="spinner" />
       <span className="page-state__label">{label}</span>
     </div>
@@ -48,13 +48,14 @@ export function ErrorState({
   onRetry?: () => void
 }): ReactElement {
   return (
-    <div className="page-state page-state--error">
+    <div className="page-state page-state--error" role="alert">
+      <Icon name="alert" size={22} />
       <div className="page-state__title">{message}</div>
       {hint ? <div className="page-state__hint">{hint}</div> : null}
       {onRetry ? (
         <div className="page-state__action">
           <Button variant="ghost" size="sm" onClick={onRetry}>
-            Retry
+            重试
           </Button>
         </div>
       ) : null}

@@ -50,7 +50,7 @@ describe('MemoryCard', () => {
       { label: '长期约束', content: '代码注释使用中文。' },
     ])
     const html = renderToStaticMarkup(<CoreMemoryView content={core} />)
-    expect(html).toContain('始终随身携带')
+    expect(html).toContain('每次运行自动带入')
     expect(html).toContain('用户希望始终使用中文')
     expect(html).not.toContain('Managed Core Entries')
     expect(html).not.toContain('user.preference.language')
