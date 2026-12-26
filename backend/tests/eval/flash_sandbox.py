@@ -149,6 +149,7 @@ async def run_case(registry, root, case):
             ShellCommandTool(work, sandbox_supervisor=SandboxSupervisor(work))
         )
         instruction = (
+            "工作区已有 input.txt，内容正确，无需创建或修改输入文件。"
             "用一次 run_shell_command 调用，command 必须精确为 "
             "type input.txt > report.txt，"
             "input_files 仅含 input.txt，output_file 为 report.txt，不指定工作目录。"
