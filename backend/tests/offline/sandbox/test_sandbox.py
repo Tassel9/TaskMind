@@ -132,7 +132,8 @@ def test_explicit_host_mode_is_visible_in_launch_spec(tmp_path: Path) -> None:
 def test_default_backend_rejects_native_isolation_without_fallback(
     tmp_path, filesystem
 ):
-    with pytest.raises(SandboxUnavailableError, match="拒绝降级执行"):
+    failure = SandboxPolicyError if sys.platform == "win32" else SandboxUnavailableError
+    with pytest.raises(failure, match="denied networking|拒绝降级执行"):
         SandboxSupervisor(tmp_path).prepare_launch(
             command=sys.executable,
             args=(),
@@ -140,3 +141,28 @@ def test_default_backend_rejects_native_isolation_without_fallback(
             cwd=None,
             config=SandboxConfig(filesystem=filesystem),
         )
+
+
+async def test_product_tools_without_supervisor_refuse(tmp_path):
+    from app.mcp.client import StdioMCPClient
+    from app.mcp.models import MCPServerConfig
+    from app.tools.builtin.shell import ShellCommandTool
+
+    with pytest.raises(SandboxUnavailableError):
+        await ShellCommandTool(tmp_path).execute({"command": "echo no"})
+    client = StdioMCPClient(MCPServerConfig(name="missing", command=sys.executable))
+    with pytest.raises(SandboxUnavailableError):
+        client._prepare_launch({})
+
+
+def test_unsupported_network_and_domain_policy(tmp_path):
+    if sys.platform != "win32":
+        pytest.skip("Windows policy")
+    for config in (
+        SandboxConfig(network="denied", allowed_domains=("example.org",)),
+        SandboxConfig(network="denied", readable_roots=(".",)),
+    ):
+        with pytest.raises(SandboxPolicyError):
+            SandboxSupervisor(tmp_path).prepare_launch(
+                command=sys.executable, args=(), env={}, cwd=None, config=config
+            )

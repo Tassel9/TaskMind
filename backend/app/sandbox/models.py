@@ -31,6 +31,7 @@ class SandboxConfig(BaseModel):
 
     filesystem: SandboxFilesystemMode = SandboxFilesystemMode.WORKSPACE_WRITE
     network: SandboxNetworkMode = SandboxNetworkMode.UNRESTRICTED
+    input_files: tuple[str, ...] = ()
     readable_roots: tuple[str, ...] = ()
     writable_roots: tuple[str, ...] = ()
     allowed_domains: tuple[str, ...] = ()

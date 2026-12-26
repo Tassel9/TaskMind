@@ -13,7 +13,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult
 
-from app.sandbox import SandboxLaunchSpec, SandboxSupervisor
+from app.sandbox import SandboxLaunchSpec, SandboxSupervisor, SandboxUnavailableError
+from app.sandbox.windows import BACKEND, activate
 
 from .errors import MCPConnectionError, MCPToolCallError, MCPToolDiscoveryError
 from .models import MCPRemoteTool, MCPServerConfig
@@ -65,7 +66,19 @@ class StdioMCPClient:
         stack = AsyncExitStack()
         try:
             environment = _resolve_environment(self.config)
-            launch = self._prepare_launch(environment)
+            spec = self._prepare_launch(environment)
+            if spec.backend == BACKEND and self.config.env:
+                raise SandboxUnavailableError(
+                    "isolated MCP cannot inject custom environment"
+                )
+            assert self.sandbox_supervisor is not None
+            launch = stack.enter_context(
+                activate(
+                    spec,
+                    self.sandbox_supervisor.workspace_root,
+                    self.config.sandbox.input_files,
+                )
+            )
             async with asyncio.timeout(self.config.startup_timeout_seconds):
                 streams = await stack.enter_async_context(
                     stdio_client(
@@ -79,11 +92,13 @@ class StdioMCPClient:
                 )
                 session = await stack.enter_async_context(ClientSession(*streams))
                 await session.initialize()
+        except asyncio.CancelledError:
+            await _close_quietly(stack)
+            raise
         except Exception as exc:
             await _close_quietly(stack)
             raise MCPConnectionError(
-                f"MCP Server '{self.config.name}' 启动失败: "
-                f"{type(exc).__name__}: {exc}"
+                f"MCP Server '{self.config.name}' 启动失败: {type(exc).__name__}: {exc}"
             ) from exc
         self._stack = stack
         self._session = session
@@ -140,16 +155,7 @@ class StdioMCPClient:
 
     def _prepare_launch(self, environment: dict[str, str]) -> SandboxLaunchSpec:
         if self.sandbox_supervisor is None:
-            # 单元测试或显式底层调用可不注入 Supervisor；产品装配始终注入。
-            cwd = self.config.cwd or os.getcwd()
-            return SandboxLaunchSpec(
-                command=self.config.command,
-                args=self.config.args,
-                cwd=cwd,
-                env=environment,
-                backend="host_unmanaged",
-                sandboxed=False,
-            )
+            raise SandboxUnavailableError("MCP requires a sandbox supervisor")
         return self.sandbox_supervisor.prepare_launch(
             command=self.config.command,
             args=self.config.args,
@@ -160,9 +166,7 @@ class StdioMCPClient:
 
     def _require_session(self) -> ClientSession:
         if self._session is None:
-            raise MCPConnectionError(
-                f"MCP Server '{self.config.name}' 尚未连接"
-            )
+            raise MCPConnectionError(f"MCP Server '{self.config.name}' 尚未连接")
         return self._session
 
 

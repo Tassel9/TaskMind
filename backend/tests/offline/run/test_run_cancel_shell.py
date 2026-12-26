@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shlex
 from collections.abc import Sequence
 from pathlib import Path
@@ -32,6 +33,7 @@ from app.models.types import (
     ToolCall,
 )
 from app.run import RunManager, RunStatus, SQLiteRunStore
+from app.sandbox import HostSandboxBackend, SandboxSupervisor
 from app.tools.approval import AutoApproveGate
 from app.tools.builtin.shell import ShellCommandTool
 from app.tools.registry import ToolRegistry
@@ -115,7 +117,7 @@ async def _pgrep_matches(pattern: str) -> bool:
 async def test_shell_tool_cancel_terminates_process_group(tmp_path: Path) -> None:
     marker = tmp_path / "shell-started"
     quoted = shlex.quote(str(marker))
-    tool = ShellCommandTool(workspace_root=tmp_path)
+    tool = _test_shell(tmp_path)
     task = asyncio.create_task(
         tool.execute(
             {
@@ -165,7 +167,7 @@ async def test_runmanager_cancel_shell_run_leaves_no_process(
         ]
     )
     tools = ToolRegistry()
-    tools.register(ShellCommandTool(workspace_root=tmp_path))
+    tools.register(_test_shell(tmp_path))
 
     database = tmp_path / "taskmind.db"
     run_store = SQLiteRunStore(database)
@@ -197,3 +199,20 @@ async def test_runmanager_cancel_shell_run_leaves_no_process(
 
     await asyncio.sleep(0.2)
     assert await _pgrep_matches("sleep 300") is False
+
+
+def _test_shell(path):
+    # POSIX command semantics tests use an explicitly injected trusted fixture.
+    backend = None if os.name == "nt" else HostSandboxBackend()
+    return ShellCommandTool(
+        path,
+        sandbox_supervisor=SandboxSupervisor(
+            path,
+            native_backend=backend,
+        ),
+    )
+
+
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="POSIX only. Windows tests use native Job Objects."
+)

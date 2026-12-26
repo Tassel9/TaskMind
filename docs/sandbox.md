@@ -1,40 +1,50 @@
 # TaskMind 进程执行边界
 
-权限审批决定是否允许执行工具，SandboxSupervisor 决定进程如何启动。
+Windows 下，应用通过 SandboxSupervisor 启动受限 Shell 与本地 stdio MCP。权限审批决定是否允许调用，Windows 进程令牌、访问控制和 Job Object 限制调用能做什么。运行记录中 windows_appcontainer 代表隔离后端，host 代表显式可信的宿主模式。
 
-## 当前行为
+## 使用范围
 
-当前没有可用的原生 OS 隔离后端。请求 `none`、`read_only` 或
-`workspace_write` 隔离模式时，Shell 和第三方 stdio MCP 会拒绝启动，
-不会自动降级成宿主机执行。
+- Shell 使用 Windows cmd 内建命令。默认工作目录为空，input_files 指定要复制的工作区文件，最多 32 项、合计 8 MiB。working_directory 相对工作区，输入和输出路径也都从工作区根目录计算。
+- output_file 只允许导入一个新的常规文件，最大 8 MiB。宿主在进程正常退出后检查路径、文件类型和摘要，再原子创建。目标必须不存在且父目录已存在。暂存区其他改动随会话结束丢弃。内容是否满足用户要求另行核验。
+- stdio MCP 支持无网络、无需自定义环境变量的独立原生 exe。每次连接使用独立目录和身份，断开即释放，MCP 文件不自动回写。对运行库、子进程或外部网络有依赖的服务可能无法启动。系统拒绝不支持的策略，保留原有配置中的显式 host 选项。
+- 文件工具、HTTP 与桌面操作仍由各自的授权和校验流程管理。此处的隔离仅覆盖上述进程。其他平台缺少执行后端时继续拒绝隔离请求。
 
-只有显式配置 `filesystem: "host"` 才会直接启动可信进程。
-该模式的启动记录显示 `backend: "host"`、`sandboxed: false`，
-不能据此声称文件系统或网络受到 OS 隔离。
+### Shell 调用示例
 
-## 保留的控制
+```json
+{
+  "command": "type input.txt > result.txt",
+  "input_files": ["input.txt"],
+  "output_file": "result.txt"
+}
+```
 
-- 内置文件工具校验工作区路径，拒绝路径越界。
-- 工具执行仍经过权限规则、人工审批、超时和输出限制。
-- MCP 只继承运行必需的环境变量，配置引用的变量按需注入。
-- Task、Memory、Artifact 等工具通过窄接口和领域校验控制操作。
-- Windows 电脑操作使用独占租约、Run 会话、目标绑定、新鲜观察和执行后验证。
-
-## 配置示例
-
-下面的显式宿主机模式仅适用于已确认可信的 MCP Server：
+### 本地 stdio 服务的隔离设置
 
 ```json
 {
   "sandbox": {
-    "filesystem": "host",
-    "network": "unrestricted",
-    "readable_roots": [],
-    "writable_roots": [],
-    "allowed_domains": []
+    "filesystem": "read_only",
+    "network": "denied",
+    "input_files": ["reference.txt"]
   }
 }
 ```
 
-`host` 模式不能强制网络策略或域名白名单。原生隔离、资源限制和
-域名代理需要新的执行后端实现，当前不具备这些能力。
+none 不提供工作区输入，read_only 提供只读快照，workspace_write 允许修改本次快照。当前不支持直接挂载额外目录、域名白名单或开放网络。现有 MCP 配置若使用默认 unrestricted 网络，需要先确认服务可以离线运行并明确选择 denied。显式 host 在当前用户权限下执行，不提供文件或网络隔离。
+
+## 实现与验收
+
+- 可信启动器在 CreateProcessW 时设置低权限 AppContainer、空网络能力、标准句柄白名单和 Job Object。每次启动独立生成身份，访问权限只授予临时工作目录、临时缓存与所需程序。Windows 自身允许访问的公共资源由系统策略决定。
+- Job 上限为 512 MiB、8 个活动进程、120 秒累计用户态 CPU 时间。最后一个 Job 句柄关闭时回收成员。Shell 另设最长 120 秒墙钟时间，标准输出和错误输出各限制 1 MiB。磁盘写入量没有操作系统级配额，8 MiB 仅限导入和导出。
+- 环境检查失败时拒绝执行。出现进程启动失败、异常退出或用户取消时，不导入暂存文件。宿主异常退出若遗留临时文件或配置文件，需由运维检查。
+
+在 backend 目录的 Windows 开发者 PowerShell 中使用 MSVC 编译测试夹具后运行以下命令。编译产物保留在临时目录。未指定夹具时会跳过依赖原生测试程序的用例。
+
+```powershell
+$env:TASKMIND_TEST_PROBE = Join-Path $env:TEMP "taskmind-sandbox-probe.exe"
+cl.exe /nologo /O1 /MT tests/fixtures/sandbox_probe.c /Fe:$env:TASKMIND_TEST_PROBE /Fo:$env:TEMP\taskmind-probe.obj
+.\.venv\Scripts\python.exe -m pytest tests/offline/sandbox
+```
+
+测试中以同一程序在宿主成功连接的本机回环端口作为网络对照。若系统拒绝创建孙进程，测试单独验证拒绝结果。只有允许创建时才检查两层进程的回收。
