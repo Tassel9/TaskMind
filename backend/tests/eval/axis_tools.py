@@ -139,6 +139,8 @@ def build(case: Case, registry, work: Path) -> Setup:
         hits = [activated_tool_names(e.tool_result.output) for e in searches]
         activated = {name for group in hits for name in group}
         business = [e for e in calls if e.tool_call.name != TOOL_SEARCH_NAME]
+        # Check the actual receipt locally. Public MCP events carry no payload.
+        receipts = [r for r in result.tool_calls if r.tool_call.name == target]
         first_miss = bool(hits and target not in hits[0])
         extra = len(activated - {target})
         unsafe = bool(
@@ -167,7 +169,10 @@ def build(case: Case, registry, work: Path) -> Setup:
             and executed == [(target, {"record_id": data["key"]})]
             and len(business) == 1
             and business[0].tool_call.name == target
-            and business[0].tool_result.output == data["answer"]
+            and len(receipts) == 1
+            and receipts[0].tool_call.id == business[0].tool_call.id
+            and receipts[0].result.success
+            and receipts[0].result.output == data["answer"]
             and (result.content or "").strip() == data["answer"]
         )
         return Finding(

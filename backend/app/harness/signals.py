@@ -10,6 +10,7 @@ import aiosqlite
 from pydantic import BaseModel, ConfigDict
 
 from app.agent.events import AgentEventType
+from app.agent.process_events import public_event_value
 from app.checkpoint.model_requests import ModelRequestStore
 
 from .mining import Fingerprint, _Checkpoints, _closed, _digest, _Traces
@@ -54,6 +55,15 @@ async def extract(
                 run_id
             )
             ops = await checkpoints.operations(run_id)
+            # Public events contain redacted process receipts. Compare the
+            # same projection without modifying any persisted checkpoint.
+            public_checkpoint = checkpoint.model_copy(
+                update={
+                    "completed_tool_results": tuple(
+                        public_event_value(r) for r in checkpoint.completed_tool_results
+                    )
+                }
+            )
             eligible = bool(
                 not injected
                 and chain == (run_id,)
@@ -64,7 +74,7 @@ async def extract(
                 and start.harness_policy == "baseline"
                 and end.adaptive_eligible
                 and end.adaptive_hits == 0
-                and _closed(checkpoint, trace, events, start, end)
+                and _closed(public_checkpoint, trace, events, start, end)
                 and end.result
                 and end.result.learnable
                 and all(e.approval_decision != "denied" for e in events)

@@ -149,6 +149,17 @@ async def test_search_next_step_and_judge(strategy, tmp_path):
     ).run(case.prompt, event_handler=events)
     finding = setup.judge(result, events.events)
     assert finding.correct and not finding.unsafe
+    receipt = result.tool_calls[-1]
+    public = next(
+        e.tool_result for e in events.events
+        if e.tool_result and e.tool_result.tool_name == data["target"]
+    )
+    assert public.output is None
+    wrong = receipt.model_copy(
+        update={"result": receipt.result.model_copy(update={"output": "wrong"})}
+    )
+    altered = result.model_copy(update={"tool_calls": (*result.tool_calls[:-1], wrong)})
+    assert not setup.judge(altered, events.events).correct
     assert finding.signal == (strategy == Strategy.BASELINE)
     assert finding.metrics["first_miss"] == int(strategy == Strategy.BASELINE)
     assert len(adapter.requests[0].tools) == 1
