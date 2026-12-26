@@ -47,7 +47,9 @@ class ComputerHelperClient:
         helper_args: Sequence[str] = (),
         cwd: str | Path | None = None,
     ) -> None:
-        self.helper_path = Path(helper_path).expanduser().resolve()
+        # Keep the venv entry point. Resolving python symlinks can select
+        # the base interpreter and lose the environment's dependencies.
+        self.helper_path = Path(helper_path).expanduser().absolute()
         self.helper_args = tuple(helper_args)
         #: 子进程工作目录（Windows helper 需要 backend 根目录以 import app 包）。
         self.cwd = str(Path(cwd)) if cwd is not None else None
