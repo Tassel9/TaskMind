@@ -172,9 +172,11 @@ Copy-Item .env.example .env
 ```ini
 DEEPSEEK_API_KEY=你的密钥
 DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-v4-pro
+DEEPSEEK_MODEL=deepseek-flash
 MODEL_DEFAULT_PROVIDER=deepseek
 ```
+
+截至 2026-12-26，DeepSeek 官方的 [deepseek-flash](https://api-docs.deepseek.com/zh-cn/news/news261214/) 对应 DeepSeek-V4.1-Flash-1214。该接口名称随官方更新，历史评测保留当时的模型标识。
 
 也支持 Anthropic 兼容（`ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`）与 OpenAI 兼容（`OPENAI_API_KEY` / `OPENAI_BASE_URL`）两种配置方式。
 

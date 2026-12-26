@@ -27,6 +27,7 @@ from app.models.types import (
     ApiStyle,
     Message,
     MessageRole,
+    ModelProvider,
     ModelRequest,
     ModelResponse,
     ToolCall,
@@ -57,7 +58,11 @@ def test_lookup_known_provider_and_model() -> None:
 
 
 def test_deepseek_builtin_matches_current_official_capacity() -> None:
-    cap = _default_registry().lookup("deepseek", "deepseek-v4-flash")
+    settings = ModelSettings(_env_file=None, DEEPSEEK_API_KEY="unit-test")
+    assert settings.provider_config(ModelProvider.DEEPSEEK).model == "deepseek-flash"
+    cap = _default_registry().lookup("deepseek", "deepseek-flash")
+
+    assert cap.source is CapabilitySource.BUILTIN
 
     assert cap.context_window == 1_048_576
     assert cap.max_output_tokens == 393_216

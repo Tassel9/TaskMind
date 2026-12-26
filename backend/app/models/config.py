@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .errors import ProviderNotConfiguredError
@@ -64,13 +71,24 @@ class ModelSettings(BaseSettings):
     qwen_api_style: ApiStyle = ApiStyle.CHAT_COMPLETIONS
 
     deepseek_api_key: SecretStr | None = None
-    deepseek_model: str = "deepseek-v4-flash"
+    deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_api_style: ApiStyle = ApiStyle.CHAT_COMPLETIONS
 
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = "claude-sonnet-4-6"
     anthropic_base_url: str | None = None
+
+    @model_validator(mode="after")
+    def canonical_deepseek_flash(self) -> ModelSettings:
+        # The official API retired V4 Flash. Private endpoints own their names.
+        if (
+            self.deepseek_base_url.rstrip("/")
+            in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
+            and self.deepseek_model == "deepseek-v4-flash"
+        ):
+            self.deepseek_model = "deepseek-flash"
+        return self
 
     def provider_config(
         self,

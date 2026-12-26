@@ -711,22 +711,49 @@ async def test_anthropic_stream_emits_deltas_and_returns_complete_message() -> N
     assert response.usage.total_tokens == 8
 
 
-def test_settings_are_lazy_and_accept_dashscope_key_alias() -> None:
-    settings = ModelSettings(
+@pytest.fixture
+def qwen_only(monkeypatch: pytest.MonkeyPatch) -> ModelSettings:
+    # _env_file=None still inherits local provider credentials from the process.
+    for key in (
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "QWEN_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    return ModelSettings(
         _env_file=None,
         DASHSCOPE_API_KEY="qwen-key",
     )
 
+
+def test_settings_are_lazy_and_accept_dashscope_key_alias(
+    qwen_only: ModelSettings,
+) -> None:
+    settings = qwen_only
     assert settings.configured_providers() == (ModelProvider.QWEN,)
     assert settings.provider_config(ModelProvider.QWEN).api_key_value() == "qwen-key"
     with pytest.raises(ProviderNotConfiguredError):
         settings.provider_config(ModelProvider.OPENAI)
 
 
-def test_chat_auto_selects_the_only_configured_provider() -> None:
-    settings = ModelSettings(
-        _env_file=None,
-        DASHSCOPE_API_KEY="qwen-key",
-    )
+def test_chat_auto_selects_the_only_configured_provider(
+    qwen_only: ModelSettings,
+) -> None:
+    assert select_provider(qwen_only, None) is ModelProvider.QWEN
 
-    assert select_provider(settings, None) is ModelProvider.QWEN
+
+@pytest.mark.parametrize(
+    ("endpoint", "expected"),
+    [
+        ("https://api.deepseek.com", "deepseek-flash"),
+        ("https://api.deepseek.com/v1/", "deepseek-flash"),
+        ("https://local.example/v1", "deepseek-v4-flash"),
+    ],
+)
+def test_retired_flash_alias_respects_endpoint(monkeypatch, endpoint, expected):
+    monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-v4-flash")
+    monkeypatch.setenv("DEEPSEEK_BASE_URL", endpoint)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test")
+    settings = ModelSettings(_env_file=None)
+    assert settings.provider_config(ModelProvider.DEEPSEEK).model == expected
