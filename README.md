@@ -9,6 +9,7 @@
     <img src="https://img.shields.io/badge/Extensions-MCP_%2B_Skills-383838?style=flat-square&amp;labelColor=606060" alt="MCP 和 Skills">
   </p>
   <p>
+    <a href="#项目亮点">项目亮点</a> ·
     <a href="#快速开始">快速开始</a> ·
     <a href="#第一个任务">第一个任务</a> ·
     <a href="#运行机制">运行机制</a> ·
@@ -18,6 +19,16 @@
 </div>
 
 TaskMind 是运行在 Windows 上的本地 Agent Harness。你可以用桌面端或命令行交代任务，查看每一步调用了什么工具，决定哪些操作可以执行。中断后，从检查点继续。交付文件时，可以回读内容、重算表格合计，并核对发布副本。
+
+## 项目亮点
+
+- 实现基于**动态 Token Budget 的分层压缩**，先精简工具输出，再将早期对话整理为结构化摘要，保留任务目标与关键状态。公共前缀稳定时延后压缩，在 [3 组长历史配对测试](#长上下文中的前缀复用)中，后续主模型调用的输入缓存命中率从 **48.2% 提升至 88.7%**。
+- 构建 **Core / Ordinary Memory 分层记忆**，核心偏好常驻，普通记忆按需跨会话召回。通过 Post-Run Reflection 自动提取和更新记忆，结合容量维护归档旧记录，用跨进程文件锁和 [Revision 校验](backend/tests/offline/memory/test_memory_concurrency.py)避免并发更新相互覆盖。
+- 设计 **Run–Task–Checkpoint 断点恢复机制**，跨 Run 跟踪任务进度，通过 SQLite 事务去重并发恢复请求，按操作回执核对未决写入。[故障注入测试](https://github.com/Tassel9/TaskMind/issues/2)中，文件写入和发布分别在生效后被强制中断，恢复后各操作累计只执行 **1 次**。
+- 搭建**动态 Harness**，从执行轨迹识别重复读取、无关工具加载和交付偏差，生成候选策略并进行配对评测与独立复核。在 [6 份合成台账](#长文件中保留用户点名的记录)上，保留目标行使整文件回读从 **12 次降至 0 次**，两组均答对 **12/12**，模型总 Token 减少 **74.42%**。
+- 实现**子 Agent 并发隔离**，用 `ContextVar` 隔离执行链，通过 SQLite 事务为同一父任务下的子 Agent 分配共享调用额度。[并发测试](backend/tests/offline/run/test_shared_budget.py#L93-L137)中，整链限额为 4 次时，3 个子 Agent 同时申请，2 个获准调用，父任务保留最后一次调用完成汇总。
+
+## 工作区预览
 
 ![TaskMind 工作区，左侧是置顶和最近会话，中央输入区提供普通与规划模式](docs/images/taskmind-workspace.png)
 
@@ -194,6 +205,12 @@ description: 用户要求核对销售汇总报告时，逐项检查输入版本�
 
 ## 评测结果
 
+### 长上下文中的前缀复用
+
+在长历史和 4 轮顺序依赖的文件读取任务中，对比达到软阈值后立即压缩与前缀稳定时延后压缩。DeepSeek V4 Pro 的 3 组配对测试中，两组均通过 3/3。排除首次请求后，按输入 Token 加权的缓存命中率从 **48.2% 提升至 88.7%**，全程可计费 Token 估计值从 56,291 降至 39,998，减少 **28.9%**。[前缀复用 A/B 报告](backend/tests/eval_legacy/reports/prefix_cache_ab/20260930_v4pro_3pairs/report.md)
+
+此前两轮 DeepSeek V4 Flash 综合回归覆盖 68 个场景。有缓存明细的样本分别为 54 个和 165 个，按样本平均的缓存命中率从 [**68.0%**](backend/tests/eval_legacy/reports/comprehensive/20260823_091702_628798/report.md) 提升至 [**75.5%**](backend/tests/eval_legacy/reports/comprehensive/20260823_112858_055392/report.md)。
+
 ### 长文件中保留用户点名的记录
 
 旧的工具输出被压缩时，头尾预览可能丢掉文件中部的目标行。候选策略 `record_preview_v1` 在原有预算内保留唯一匹配的整行。用 DeepSeek V4.1 Flash 1214 对 6 份合成台账做配对测试，每份每组运行两次，两组都能回读原文件。
@@ -208,7 +225,13 @@ description: 用户要求核对销售汇总报告时，逐项检查输入版本�
 
 两组均答对全部问题。在这组任务里，省去整文件回读使模型总 Token **减少 74.42%**。[配对记录](https://github.com/Tassel9/TaskMind/issues/12) · [验收代码](backend/tests/eval/axis_context.py)
 
-自适应策略默认关闭。系统从历史轨迹提出候选，经配对评测、独立复核后进入人工审核。其他候选覆盖工具选择、CSV 交付和双来源只读拆解。拆解需要宿主显式绑定两份授权材料，两个只读子运行共享父任务预算。[启用、复测与回退](docs/adaptive-harness.md)
+### 子 Agent 并发预算与只读隔离
+
+**并发预算。** 在[离线回归](backend/tests/offline/run/test_shared_budget.py)中，父任务先调用一次模型，再由 3 个子 Agent 并发申请额度。执行链总上限分别为 2、3、4 次时，获准调用的子 Agent 分别为 0、1、2 个，父任务均保留最后一次调用。取消后，迟到的模型回执计入原运行，其中的工具调用不会执行。
+
+**双来源查证。** 宿主绑定两份授权材料，两个只读子 Agent 串行查证，各自只接收问题和一份快照，工具集为空。宿主校验行号并从原文回填引用，父任务比对结论。用 DeepSeek V4.1 Flash 1214 对 6 个合成任务做配对测试，每个任务每组运行两遍。与父任务直接查证相比，引用、数值与关系均正确的次数从 **8/12 提升至 11/12**，父端单次输入峰值的中位数从 3,201 降至 661.5 Token。整链请求从 24 次增至 48 次，耗时中位数从 1,239 ms 增至 2,418 ms。[双来源配对记录](https://github.com/Tassel9/TaskMind/issues/14)
+
+保留目标行、工具选择、双来源查证和 CSV 交付等自适应策略默认关闭。[启用、复测与回退](docs/adaptive-harness.md)
 
 ### 历史评测
 
