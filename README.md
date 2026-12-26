@@ -1,275 +1,251 @@
 <div align="center">
-  <h2>TaskMind · 本地 AI Agent Harness</h2>
-
+  <img src="desktop/design/taskmind-mark.svg" width="48" height="48" alt="">
+  <h1>TaskMind</h1>
+  <p><strong>支持断点续接与交付核验的本地 AI Agent 工作区</strong></p>
   <p>
-    <a href="https://github.com/Tassel9/TaskMind/stargazers"><img src="https://img.shields.io/github/stars/Tassel9/TaskMind?style=flat-square" alt="GitHub Stars"></a>
-    <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square" alt="Python 3.12">
-    <img src="https://img.shields.io/badge/FastAPI-Python_Host-009688?style=flat-square" alt="FastAPI Python Host">
-    <img src="https://img.shields.io/badge/Runtime-AgentLoop-412991?style=flat-square" alt="AgentLoop">
-    <img src="https://img.shields.io/badge/MCP-Supported-6E56CF?style=flat-square" alt="MCP">
-    <img src="https://img.shields.io/badge/LLM-DeepSeek-4D6BFE?style=flat-square" alt="DeepSeek">
-    <img src="https://img.shields.io/badge/State-SQLite-003B57?style=flat-square" alt="SQLite">
-    <img src="https://img.shields.io/badge/Interface-Desktop_%2B_CLI-111827?style=flat-square" alt="Desktop + CLI">
+    <a href="https://github.com/Tassel9/TaskMind/stargazers"><img src="https://img.shields.io/github/stars/Tassel9/TaskMind?style=flat-square&amp;color=383838&amp;labelColor=606060" alt="GitHub Stars"></a>
+    <img src="https://img.shields.io/badge/Python-3.12%2B-383838?style=flat-square&amp;labelColor=606060" alt="Python 3.12+">
+    <img src="https://img.shields.io/badge/Windows-Desktop_%2B_CLI-383838?style=flat-square&amp;labelColor=606060" alt="Windows 桌面端和 CLI">
+    <img src="https://img.shields.io/badge/Extensions-MCP_%2B_Skills-383838?style=flat-square&amp;labelColor=606060" alt="MCP 和 Skills">
   </p>
-
-  <p>面向长期工作的<strong>本地 AI Agent Harness</strong>。</p>
-  <p>它不只完成当前对话，还会管理长上下文、跟踪复杂任务、恢复中断 Run、使用本地与 MCP 工具，并从真实完成的工作中逐步形成可复用的记忆与 Skill。</p>
-  <p><sub>基于上下文压缩、长期记忆与 Checkpoint，单 Agent 任务可恢复、可续接，保留任务状态与执行证据。</sub></p>
+  <p>
+    <a href="#快速开始">快速开始</a> ·
+    <a href="#第一个任务">第一个任务</a> ·
+    <a href="#运行机制">运行机制</a> ·
+    <a href="#评测结果">评测结果</a> ·
+    <a href="#开发与测试">开发与测试</a>
+  </p>
 </div>
 
-## 项目预览
+TaskMind 是运行在 Windows 上的本地 Agent Harness。你可以用桌面端或命令行交代任务，查看每一步调用了什么工具，决定哪些操作可以执行。中断后，从检查点继续。交付文件时，可以回读内容、重算表格合计，并核对发布副本。
 
-以下截图使用当前 TaskMind 桌面端与演示数据，围绕一次订单接口排查展示任务续接、上下文管理和长期记忆；图中日志、进度与 Token 数仅用于说明界面。
+![TaskMind 工作区，左侧是置顶和最近会话，中央输入区提供普通与规划模式](docs/images/taskmind-workspace.png)
 
-**任务有进度，中断后可续接**
+打开工作区即可输入任务。选择「普通」直接执行，或选「规划」先做只读调查。点击「汇总表格」「排查日志」「整理文件」可以填入示例，再按需修改。本文的桌面端截图均使用合成数据。
 
-![TaskMind 任务进度、恢复入口与执行记录](docs/images/taskmind-task-recovery.png)
+<details>
+<summary><strong>中断后，怎样知道接下来该做什么？</strong></summary>
 
-Task 保留跨 Run 的任务目标与步骤进度，右侧详情展示本轮工具活动、用量和上下文状态。中断后可基于 Checkpoint 创建新 Run 继续；未决调用先核验实际结果，再决定是否重试。
+下面的订单接口排查已完成日志定位和配置核对，还剩回归用例和交接报告。展开进度可查看步骤，点击「从断点继续」会创建一次新的执行，并保留之前的记录。
 
-**长上下文按预算整理，压缩过程可查看**
+![订单接口排查完成四步中的两步，左侧选中已中断的会话，右侧展开执行过程](docs/images/taskmind-task-recovery.png)
 
-![TaskMind 上下文预算、输入构成与滚动摘要](docs/images/taskmind-context-budget.png)
+需要临时离开时，点输入框右下角的「暂停」保留断点。「更多运行操作」中的「取消运行」会在二次确认后结束本次执行。
 
-按模型步骤查看输入预算、工具结果和 Skill 的占用，以及工具输出压缩、滚动摘要的处理结果。压缩改变本轮模型视图，原始历史与执行证据仍可回查。
+</details>
 
-**少量核心信息常驻，其余记忆按需读取**
+<details>
+<summary><strong>查看上下文预算和跨会话记忆</strong></summary>
 
-![TaskMind 核心记忆与普通记忆](docs/images/taskmind-layered-memory.png)
+在会话右上角打开「执行详情」，切换到「上下文」，按模型步骤查看输入构成和摘要记录。压缩作用于发给模型的内容，原始会话历史保留在本机。
 
-核心记忆保留稳定偏好与长期约束；普通记忆跨会话保存，按需召回并读取完整正文。版本、正文读取次数与归档状态可在界面中查看。
+![第四步请求的上下文预算与输入构成](docs/images/taskmind-context-budget.png)
 
-## 核心功能
+「更多工具 → 长期记忆」分别显示每次带入的核心偏好和按任务召回的普通记忆。展开条目可查看正文、读取次数和修订记录。
 
-TaskMind 面向多轮、可中断的本地任务。执行前核对工具权限，执行中记录检查点，结束时按用户指定的要求核验交付。
+![长期记忆中的核心偏好、普通记忆和展开的正文](docs/images/taskmind-layered-memory.png)
 
-### ⏯️ Run 恢复与上下文压缩
+</details>
 
-> 长任务中断后，TaskMind 从检查点续接。运行期间按窗口预算整理历史，并尽量复用相邻模型请求的公共前缀。
+## 快速开始
 
-- **Run–Task–Checkpoint** — Run 记录单次执行，Task 跟踪跨 Run 进度。模型请求前、工具执行前和每个工具返回后，系统将执行边界和结果写入 SQLite。
-- **并发恢复与重试** — 在同一 SQLite 写事务内检查恢复记录并创建后继 Run，阻止同一断点并发启动多个后继。再次中断时从最新断点继续，失败或取消后可显式重试。对已发出但缺少回执的工具调用，恢复上下文要求先核对实际结果。外部写入仍需业务方提供幂等键或可查询的执行记录。
-- **动态 Token Budget** — 先精简旧工具输出，再将早期对话整理为结构化摘要。若摘要仍超出硬输入上限，且保留内容和剩余调用预算允许，系统至多重试一次。预算提示或工具集改变后重新估算最终请求，原始历史保留供回查。
-- **前缀缓存复用** — 估算用量越过软阈值时，若公共前缀仍稳定，可以延后压缩。达到强制阈值后重建上下文。
+准备 Windows、Python 3.12 或 3.13 和一个可用的模型 API。桌面端还需要 Node.js 22 和 npm。以下命令使用 PowerShell，从仓库根目录开始。
 
-### 工具授权与交付核验
-
-- **[Windows 沙箱](docs/sandbox.md)** — Shell 与本地 stdio MCP 使用 AppContainer 和 Job Object。新建的隔离 MCP 默认禁网，按调用复制已授权的输入。程序或执行条件变化后重新核对授权。
-- **[交付核验](docs/runtime-verification.md)** — 按要求回读工作区文件和已发布副本。用户明确指定 CSV 求和时，独立检查输入版本、列名和合计。桌面输入需要目标控件的回读证据，证据缺失时保留待核实状态。
-
-### 自适应 Harness
-
-宿主从完整的执行轨迹识别改进机会，按恢复根和任务组去重。候选策略经过配对评测和独立复核后交给人工审核。默认保留原版。
-
-- **工具选择**按操作标识在允许检索的工具中加载唯一匹配项。
-- **上下文压缩**在原有工具预算内保留用户点名的记录行。在 [DeepSeek V4.1 Flash 1214 的 6 份合成台账配对测试](https://github.com/Tassel9/TaskMind/issues/12) 中，每题每组运行两次，两组均答对 12/12。启用候选策略后，整文件回读从 12 次降至 0 次，模型总 Token 从 170,247 降至 43,557。
-- **只读拆解**对两份独立授权材料分别定位原文，共用父任务预算并回填引用。
-- **CSV 交付**分别核验首次写入、最终文件和已发布副本，避免把发布失败当成重试信号。
-
-[策略启用、回退与离线复核](docs/adaptive-harness.md) · [执行链预算](docs/run-budget.md)
-
-### 🧠 分层长期记忆
-
-> 少量核心记忆常驻上下文，其余记忆按需召回 —— 全量记忆不必挤进每次请求。
-
-- **Core Memory** — 用户偏好、长期约束等核心信息常驻上下文。
-- **Ordinary Memory** — 每个 Run 自动召回一次。SQLite FTS5 与向量检索分别按记忆去重，用 RRF 融合排序，默认注入最多 5 条摘要和相关片段，按需读取正文。向量服务不可用时可退回全文检索。
-- **Post-Run Reflection** — Run 结束后在后台提取和更新记忆，结合容量维护归档旧信息。
-- **并发写入与版本校验** — 同一目录下的 MemoryManager 通过文件锁协调跨实例、跨进程写入，在锁内检查容量和修订版本。任务取消后先等待已提交的文件写入结束再释放锁。[并发回归测试](backend/tests/offline/memory/test_memory_concurrency.py) 覆盖容量竞争、并发更新与取消。
-- **记忆信任边界** — Core、INDEX 和自动召回片段作为历史背景数据传入，只有固定 Memory Policy 使用系统角色；记忆不能代替当前用户授权。写入规则区分真实要求与引用、假设，不把绕过审批等越权指令作为长期要求。原话匹配用于校验来源，工具调用仍按当前权限审批。
-
-在 `backend` 目录运行 `python -m tests.eval_legacy.memory.run_injection_smoke` 可做小规模真实模型回归（需要已配置的模型服务）。评测使用临时记忆和无副作用的模拟删除工具，不操作真实工作区；样本通过不代表所有提示注入都会被阻止。
-
-### 🛠️ 基于会话记录的 Skill 学习
-
-> 任务做完不是终点：从已完成会话中提炼可复用经验，让同类任务不必反复摸索。
-
-- **候选技能提炼** — 从已完成任务的会话记录中挖掘可复用的操作模式，生成候选技能。
-- **人工确认后才发布** — 候选技能必须先通过人工确认，绝不自动发布。
-- **12 个模拟任务场景** — Skill 学习链路的通过率达到 92%。
-
-### 🧪 Eval Harness 评测体系
-
-> 用运行事实而不是主观感觉判断 Agent 的真实能力。
-
-- **运行事实断言** — 对每次运行校验可验证的事实：工具是否按预期调用、任务是否真正完成，而不是只看模型怎么回答。
-- **Trace 与重复测试** — 结合 Trace 轨迹与同一场景的重复运行，暴露偶发、不稳定的行为，定位 Bad Case。
-- **Live 评测规模** — 在 DeepSeek V4 Flash 上完成 68 个能力单元、共 204 个 Live 样本：样本通过率 94.1%，单元三次稳定通过率 83.8%。
-
-## 系统流程
-
-当前主执行链是**单 Agent 的模型与工具循环**，由项目自身的 `AgentRuntime / AgentLoop` 实现。上下文摘要、记忆反思与 Skill 提炼使用独立模型调用；当前没有子 Agent 的 fork、调度与结果汇总机制。
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User as 用户
-    participant UI as Electron 桌面端 / CLI
-    participant Host as Python Host（ConversationService / RunManager）
-    participant Agent as AgentRuntime / AgentLoop
-    participant Context as ContextManager
-    participant Model as Model Adapter
-    participant Tools as ToolExecutor
-    participant Store as SQLite 状态与证据存储
-
-    User->>UI: 描述任务
-    UI->>Host: 提交消息（桌面端经 /rpc，CLI 直接调用）
-    Host->>Store: 加载会话历史与摘要，创建 Run
-    Host->>Agent: 启动单 Agent 执行
-
-    loop 模型请求与工具调用
-        Agent->>Context: 按 Token 预算组装上下文
-        opt 达到压缩条件
-            Context->>Context: 整理工具输出 / 滚动摘要早期历史
-        end
-        Context-->>Agent: 返回本轮模型上下文
-        Agent->>Model: 提交消息与工具定义
-        Model-->>Agent: 返回文本或结构化工具调用
-        opt 执行工具
-            Agent->>Store: 保存调用前 Checkpoint
-            Agent->>Tools: 权限校验与审批后执行本地 / MCP / 电脑工具
-            Tools-->>Agent: 返回工具结果
-            Agent->>Store: 更新 Checkpoint，记录 Trace / Evidence
-        end
-        Agent-->>Host: 推送文本与工具事件
-        Host-->>UI: 更新实时时间线
-    end
-
-    Agent-->>Host: 返回运行结果
-    Host->>Store: 保存会话历史、摘要与 Run 状态
-    Host-->>UI: 返回最终结果
-    UI-->>User: 展示执行过程与最终结果
-
-    opt 显式恢复已中断 Run
-        User->>UI: 选择恢复 Run
-        UI->>Host: run.recover 或 CLI /run recover
-        Host->>Store: 读取中断 Checkpoint 与当前会话历史
-        Host->>Agent: 启动新 Run，注入恢复证据
-        Agent->>Agent: 核验未决调用的实际结果后继续
-    end
-```
-
-## 技术栈
-
-| 层次 | 技术 | 用途 |
-| :--- | :--- | :--- |
-| Agent 运行时 | 自定义 AgentRuntime / AgentLoop、模型适配器 | 单 Agent 模型与工具循环、上下文压缩 |
-| 状态与恢复 | SQLite（WAL） | 会话 / Task / Run / Checkpoint / Trace / Evidence |
-| 本地服务 | FastAPI、WebSocket JSON-RPC | Python Host、`/rpc` 接口、实时事件中继 |
-| 双入口 | Electron + React + TypeScript 桌面端、CLI REPL | 共用 ConversationService 与 RunManager |
-| 扩展 | MCP、SKILL.md、Windows Computer Helper | 外部工具接入、技能加载、电脑操作 |
-
-## 本地运行
-
-当前桌面端和电脑操作面向 Windows，使用 Electron + React 界面和 Python Host。
-模型密钥可通过设置页保存到 Windows 凭据管理器，也可使用后端环境配置。
-
-### 环境要求
-
-| 组件 | 要求 | 说明 |
-| :--- | :--- | :--- |
-| 操作系统 | Windows | 电脑操作使用 UI Automation、SendInput 和 PrintWindow |
-| Python | 3.12+ | 推荐 3.13 |
-| 模型 API | DeepSeek（或任意 OpenAI / Anthropic 兼容端点） | 在 `.env` 中配置 |
-| 网络 | 可访问模型 API | 其余全程本地 |
-
-### 1. 安装与配置
+### 1. 安装后端并配置模型
 
 ```powershell
-cd backend
+Set-Location backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m app --setup
 ```
 
-编辑 `.env`（DeepSeek 官方 API 为例）：
+选择 DeepSeek、Qwen、OpenAI 或 Anthropic，确认模型名称和 API 地址后输入密钥。向导把密钥保存到 Windows 凭据管理器。以 DeepSeek 为例，默认模型为 `deepseek-flash`。
+
+看到「现在进入 TaskMind？」时，使用桌面端请选 `n`，继续下一步。使用 CLI 请按回车，直接开始对话。
+
+<details>
+<summary>已有环境变量或希望使用 backend/.env</summary>
+
+可以跳过 `--setup`，按 [配置示例](backend/.env.example) 在 `backend/.env` 中填写模型配置。以 DeepSeek 为例，替换下方密钥即可。
 
 ```ini
-DEEPSEEK_API_KEY=你的密钥
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-flash
 MODEL_DEFAULT_PROVIDER=deepseek
+DEEPSEEK_API_KEY=你的密钥
+DEEPSEEK_MODEL=deepseek-flash
+DEEPSEEK_BASE_URL=https://api.deepseek.com
 ```
 
-截至 2026-12-26，DeepSeek 官方的 [deepseek-flash](https://api-docs.deepseek.com/zh-cn/news/news261214/) 对应 DeepSeek-V4.1-Flash-1214。该接口名称随官方更新，历史评测保留当时的模型标识。
+OpenAI 适配器默认使用 Responses API。接入只支持 Chat Completions 的端点时，设置 `OPENAI_API_STYLE=chat_completions`。完整字段见 [模型配置](backend/app/models/config.py)。
 
-也支持 Anthropic 兼容（`ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`）与 OpenAI 兼容（`OPENAI_API_KEY` / `OPENAI_BASE_URL`）两种配置方式。
+启动时优先使用已保存的模型设置和对应的 Windows 凭据，进程环境变量优先于 `.env`。桌面端可在「设置 → 模型」保存后选择「重启并应用」。
 
-### 2. 启动后端和桌面端
+</details>
+
+### 2. 启动桌面端
+
+在刚才的 `backend` 终端启动本地服务并保持运行。
 
 ```powershell
-python -m app.server --port 8000
+.\.venv\Scripts\python.exe -m app.server --port 8000
 ```
 
-在另一个 PowerShell 终端进入项目根目录，再启动桌面端：
+在仓库根目录打开第二个 PowerShell 窗口，检查服务并启动 Electron。
 
 ```powershell
-cd desktop
+Invoke-RestMethod http://127.0.0.1:8000/health
+Set-Location desktop
 npm ci
 npm run electron:dev
 ```
 
-桌面端通过 `http://127.0.0.1:8000` 对应的 JSON-RPC WebSocket 连接后端。
-后端启动时可使用 `--provider` / `--model` 临时覆盖模型选择。
+健康检查应返回 `status=ok` 和当前模型信息。桌面端通过 `ws://127.0.0.1:8000/rpc` 接收事件。更换端口时，在启动桌面端前同步设置 `$env:VITE_AGENT_SERVER_URL`，例如 `'http://127.0.0.1:8001'`。
 
-### 3. 或使用 CLI
+### 或使用 CLI
+
+CLI 在进程内启动同一套运行时，可以独立使用。在 `backend` 目录运行以下命令。
 
 ```powershell
-python -m app           # 在 backend 目录启动交互式 CLI
-python -m app --help    # 查看当前 CLI 参数
+.\.venv\Scripts\python.exe -m app
 ```
 
-REPL 内支持 `/new`、`/sessions`、`/runs`、`/run <Run ID>`、`/run recover <Run ID>`、`/checkpoints`、`/trace <Run ID>`；输入 `/help` 查看全部命令。
+输入 `/new` 新建会话，`/sessions` 查看历史，`/runs` 查看执行记录。用 `/checkpoints` 找到检查点，`/run recover <Run ID>` 恢复中断的执行，`/trace <Run ID>` 查看轨迹。完整命令见 `/help`。
 
-## 技能（SKILL.md）
+## 第一个任务
 
-技能按目录扫描，用户级优先于项目级：
+用一张销售表验证从读取到交付的全过程。在仓库根目录找到 `workspace/` 文件夹，若不存在就先创建。在其中新建 UTF-8 文件 `sales.csv`，确保同目录下尚无 `report.md`。
 
-```text
-backend/.taskmind/skills/<name>/SKILL.md # 项目级技能
-~/.taskmind/skills/<name>/SKILL.md   # 用户级：全局可用
+```csv
+amount
+10
+20
 ```
 
-frontmatter 示例：
+在桌面端点「新建任务」，保持「普通」模式。点击「汇总表格」填入下面的示例，按 Enter 发送。
+
+> 请汇总 sales.csv 的 amount 列，按“合计=整数”格式在根目录新建 report.md，并发布该文件。
+
+1. 在「确认交付要求」中核对输入文件、`amount` 列、输出文件和发布要求，选择「重算 CSV 单列整数合计」。
+2. 点击「授权读取并发送」。TaskMind 记录输入版本，模型通过文件工具读取数据并生成报告。
+3. 在 `report.md` 卡片中查看核验明细。正确的 `workspace/report.md` 应只有一行 `合计=30`。各项检查通过后，点击「下载已核实副本」。
+
+![销售汇总报告的输入版本、输出文件、整数合计、发布检查和下载入口](docs/images/taskmind-delivery.png)
+
+<details>
+<summary>发送前如何确认读取范围和发布要求？</summary>
+
+![确认交付要求，授权读取 sales.csv 的 amount 列，指定 report.md 和发布条件](docs/images/taskmind-review.png)
+
+可以在这里修改输入路径、列名和发布选项。点击「返回编辑」会保留任务原文。首次确认发送后才会创建会话。
+
+</details>
+
+这里的「发布」会在本机保存一份托管副本。若运行期间输入文件发生变化，合计会标为「待核实」。若用户明确要求「不发布」，系统会阻止创建发布副本。[查看核验规则和 RPC 示例](docs/runtime-verification.md)
+
+## 运行机制
+
+桌面端和 CLI 共用 [ConversationService](backend/app/conversation/service.py) 与 [RunManager](backend/app/run/manager.py)。默认由一个 [AgentLoop](backend/app/agent/loop.py) 组织模型请求和工具调用。
+
+```mermaid
+flowchart LR
+    UI["Electron + React"] <-->|WebSocket /rpc| Host["FastAPI Host"]
+    Host <--> Service["会话与运行管理"]
+    CLI["CLI"] <--> Service
+    Service --> Loop["AgentLoop"]
+    Loop <-->|按预算组装上下文| Model["模型 API"]
+    Loop <-->|权限检查与审批| Tools["文件 · Shell · MCP · 电脑"]
+    Loop --> Store["检查点与操作回执"]
+    Store --> Verify["交付核验"]
+    Verify --> Service
+```
+
+| 任务阶段 | TaskMind 如何处理 |
+| --- | --- |
+| 制定计划 | 普通模式直接执行。规划模式先做只读调查，生成待确认的计划。Task 保存目标与步骤，一项任务可跨多次运行（Run）。 |
+| 执行工具 | 按权限决定是否请求审批。Windows 受限 Shell 和隔离模式的本地 stdio MCP 使用 AppContainer 与 Job Object。显式信任的宿主模式使用当前用户权限。[沙箱范围与 MCP 配置](docs/sandbox.md) |
+| 整理上下文 | 优先精简旧工具输出，再将早期对话整理为滚动摘要。公共前缀稳定时可推迟压缩。主模型、摘要和恢复后的调用共用执行链预算。[用量口径](docs/run-budget.md) |
+| 暂停与恢复 | 模型请求前、工具调用前后保存检查点。恢复会创建后继 Run，同一断点的并发恢复请求在 SQLite 事务中去重。对已发出但缺少回执的操作先查证结果，外部写入还需依赖目标系统的幂等键或可查询记录。 |
+| 核对结果 | `completed` 表示执行结束。对已声明的交付条件，`verification` 单独给出已满足、未满足或待核实的结论。文件可核对版本、指定文本或 CSV 整数合计，桌面输入可回读目标控件。[核验与恢复](docs/runtime-verification.md) |
+
+### 记忆与技能
+
+**记忆保存长期信息。** 核心记忆随请求带入，普通记忆每次运行召回一次，默认最多选取 5 条候选，正文按需读取。配置向量服务后，系统用 RRF 融合 SQLite FTS5 和向量检索结果。向量服务不可用时使用全文检索。记忆作为历史背景，工具授权以当前请求和权限规则为准。
+
+**技能保存可复用的做法。** TaskMind 从已完成的任务中提炼候选技能，经过人工审核后发布。在 CLI 用 `/skill-candidates` 查看候选，或在桌面端「设置 → 扩展能力」管理已安装技能与 MCP 服务。
+
+<details>
+<summary>手写一个 SKILL.md</summary>
+
+将下面的内容保存到 `backend/.taskmind/skills/check-report/SKILL.md`。`name` 必须和目录同名，`description` 用来说明何时使用该技能。
 
 ```markdown
 ---
-name: systematic-debugging
-description: 系统化调试：复现 → 定位 → 根因 → 修复 → 验证
-when_to_use: 当用户报告 bug、异常、行为不符预期时使用
-user-invocable: true
+name: check-report
+description: 用户要求核对销售汇总报告时，逐项检查输入版本、求和列和输出格式。
 ---
 
-# 系统化调试
-...（正文 = 技能被调用时注入的提示词）
+先确认用户授权读取的输入文件和列名，再核对报告中的合计。
+列名重复或输入版本变化时，说明需要用户复核的原因。
 ```
 
-`user-invocable: true` 的技能可用 `/<name>` 手动唤起；其余由模型按 `when_to_use` 自动调用。技能改动后重启服务生效。
+项目级 `backend/.taskmind/skills/` 中的同名技能优先于用户级 `~/.taskmind/skills/`。下次运行时，TaskMind 会重新扫描目录，模型根据描述调用 `skill_read` 读取正文。[格式校验](backend/app/skills/parser.py) · [发现顺序](backend/app/skills/discovery.py)
 
-## 目录结构
+</details>
 
-```text
-TaskMind
-├── backend/
-│   ├── app/                 # Agent、会话、上下文、记忆、任务和工具
-│   │   ├── computer/        # Windows 电脑操作运行时和 Python helper
-│   │   ├── model_settings/  # 模型配置与 Windows 凭据管理器
-│   │   └── server/          # FastAPI + JSON-RPC WebSocket Host
-│   ├── tests/               # 离线回归和冻结 Eval V1
-│   ├── scripts/             # 开发演示与诊断脚本
-│   └── .taskmind/           # 本地运行数据，Git 忽略
-├── desktop/
-│   ├── electron/            # 桌面窗口、审批浮窗和系统通知
-│   └── src/                 # React 界面与 RPC 客户端
-├── docs/                    # 文档和演示资源
-└── workspace/               # 默认任务工作区
+## 评测结果
+
+### 长文件中保留用户点名的记录
+
+旧的工具输出被压缩时，头尾预览可能丢掉文件中部的目标行。候选策略 `record_preview_v1` 在原有预算内保留唯一匹配的整行。用 DeepSeek V4.1 Flash 1214 对 6 份合成台账做配对测试，每份每组运行两次，两组都能回读原文件。
+
+| 指标 | 默认策略 | 保留目标行 |
+| --- | ---: | ---: |
+| 有证据支持的正确回答 | 12/12 | 12/12 |
+| 首次请求能看到目标行 | 0/12 | 12/12 |
+| 整文件回读次数 | 12 | 0 |
+| 模型请求次数 | 24 | 12 |
+| 模型总 Token | 170,247 | 43,557 |
+
+两组均答对全部问题。在这组任务里，省去整文件回读使模型总 Token **减少 74.42%**。[配对记录](https://github.com/Tassel9/TaskMind/issues/12) · [验收代码](backend/tests/eval/axis_context.py)
+
+自适应策略默认关闭。系统从历史轨迹提出候选，经配对评测、独立复核后进入人工审核。其他候选覆盖工具选择、CSV 交付和双来源只读拆解。拆解需要宿主显式绑定两份授权材料，两个只读子运行共享父任务预算。[启用、复测与回退](docs/adaptive-harness.md)
+
+### 历史评测
+
+以下两批 Eval V1 使用当时的 `deepseek-v4-flash`，各自的版本、场景和逐次结果保存在报告中。
+
+| 测试范围 | 结果 | 原始报告 |
+| --- | --- | --- |
+| 综合回归，68 个场景各运行 3 次 | 192/204 次通过（94.1%），57/68 个场景连续 3 次通过（83.8%） | [2026-08-23](backend/tests/eval_legacy/reports/comprehensive/20260823_112858_055392/report.md) |
+| 关闭前缀复用的对照批次，取其中 12 个技能学习场景 | 33/36 次通过（91.7%） | [2026-09-29](backend/tests/eval_legacy/reports/comprehensive/20260929_no_prefix_reuse_3runs/report.md) |
+
+## 开发与测试
+
+| 位置 | 用途 |
+| --- | --- |
+| [backend/app](backend/app/) | Python 运行时、模型适配器、工具、任务和本地服务 |
+| [desktop/src](desktop/src/) · [desktop/electron](desktop/electron/) | React 界面、RPC 客户端、Electron 主窗口与独立审批浮窗 |
+| `workspace/` | 默认文件工作区，工具使用相对路径 |
+| `backend/.taskmind/` | `taskmind.db` 保存会话、运行和检查点。`tasks/` 保存任务 JSON，`memory/` 保存记忆，`artifacts/` 保存本地发布副本 |
+
+模型请求会把选入上下文的内容发送到配置的模型端点。向量服务、网络搜索及联网工具也会按各自配置访问外部服务。本机数据和密钥配置已列入 Git 忽略规则。
+
+在已安装依赖的仓库根目录运行以下离线检查。后端示例覆盖上面的 CSV 任务，包括错误合计、版本变化和禁止发布。
+
+```powershell
+Push-Location backend
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q tests/offline/verification/test_csv_sum.py
+Pop-Location
+
+Push-Location desktop
+npm test
+npm run build
+Pop-Location
 ```
 
-## 说明与边界
+`npm run build` 包含桌面端类型检查、Vite 构建和 Electron 主进程编译。查看[界面说明与验收记录](desktop/REDESIGN.md)或[桌面端重构 Issue](https://github.com/Tassel9/TaskMind/issues/16)。
 
-- **本地优先** — 会话、运行、检查点存放于 `backend/.taskmind/taskmind.db`；模型调用和显式联网工具会访问外部服务。
-- **Windows 进程沙箱** — 使用低权限 AppContainer 和 Job Object 隔离受限 Shell 与本地 stdio MCP。只复制获准的输入文件，Shell 可按指定路径导入一个新文件。缺少隔离能力时拒绝执行。适用范围及配置见 [执行边界](docs/sandbox.md)。
-- **文件交付核验与恢复防重** — 根据操作凭证、工作区文件和发布副本核对交付。恢复先查证，外部操作缺少可靠回执时保留待核实。详见 [核验接口与恢复机制](docs/runtime-verification.md)。
-- **危险操作默认确认** — Shell、删除类操作会先请求人工确认；权限模式可随时调整。
-- **恢复证据与副作用边界** — Checkpoint 记录已完成与未决调用，恢复上下文要求先核验未决调用；这不保证跨外部系统的副作用恰好执行一次。
+完整后端测试在 `backend` 目录执行 `.\.venv\Scripts\python.exe -m pytest`。Windows 下部分 Skill 测试需要创建符号链接的权限。真实模型评测需单独运行，会产生 API 费用。
+
+[后端测试与实测指南](backend/tests/README.md) · [记忆并发测试](backend/tests/offline/memory/test_memory_concurrency.py) · [CI 配置](.github/workflows/ci.yml)
