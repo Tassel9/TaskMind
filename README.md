@@ -28,7 +28,7 @@ TaskMind 是运行在 Windows 上的本地 Agent Harness。你可以用桌面端
 
 下面的订单接口排查已完成日志定位和配置核对，还剩回归用例和交接报告。展开进度可查看步骤，点击「从断点继续」会创建一次新的执行，并保留之前的记录。
 
-![订单接口排查完成四步中的两步，左侧选中已中断的会话，右侧展开执行过程](docs/images/taskmind-task-recovery.png)
+![订单接口排查完成四步中的两步，左侧选中已中断的会话，右侧展开执行过程](docs/images/taskmind-workspace-recovery.png)
 
 需要临时离开时，点输入框右下角的「暂停」保留断点。「更多运行操作」中的「取消运行」会在二次确认后结束本次执行。
 
@@ -39,11 +39,11 @@ TaskMind 是运行在 Windows 上的本地 Agent Harness。你可以用桌面端
 
 在会话右上角打开「执行详情」，切换到「上下文」，按模型步骤查看输入构成和摘要记录。压缩作用于发给模型的内容，原始会话历史保留在本机。
 
-![第四步请求的上下文预算与输入构成](docs/images/taskmind-context-budget.png)
+![第四步请求的上下文预算与输入构成](docs/images/taskmind-workspace-context.png)
 
 「更多工具 → 长期记忆」分别显示每次带入的核心偏好和按任务召回的普通记忆。展开条目可查看正文、读取次数和修订记录。
 
-![长期记忆中的核心偏好、普通记忆和展开的正文](docs/images/taskmind-layered-memory.png)
+![长期记忆中的核心偏好、普通记忆和展开的正文](docs/images/taskmind-workspace-memory.png)
 
 </details>
 
