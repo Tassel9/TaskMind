@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from app.run_scope import ensure_active
 from app.sandbox import SandboxFilesystemMode, SandboxSupervisor
 from app.sandbox.authorization import ExecutionInfo
 from app.sandbox.preflight import preflight_mcp
@@ -50,11 +51,15 @@ class _IsolatedCalls:
             return None
         return execution_for(self._config, self._supervisor, arguments, tool=name)
 
-    async def _invoke(self, name: str, arguments: dict[str, Any]) -> str:
+    async def _invoke(
+        self, name: str, arguments: dict[str, Any], check_active: Callable[[], None]
+    ) -> str:
         # The SDK's AnyIO contexts must enter and exit in the same task.
+        check_active()
         client = self._factory(self._config)
         try:
             await client.start()
+            check_active()
             launch = getattr(client, "launch_spec", None)
             if not launch or launch.backend != BACKEND or not launch.sandboxed:
                 raise MCPConnectionError("isolated MCP session unavailable")
@@ -66,9 +71,22 @@ class _IsolatedCalls:
             await client.close()
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
+        # Deliver any pending cancellation before taking the baseline. A caller
+        # may have handled an earlier cancellation without calling uncancel().
+        await asyncio.sleep(0)
         if self._closed:
             raise MCPConnectionError("MCP manager closed")
-        call = asyncio.create_task(self._invoke(name, arguments))
+        caller = asyncio.current_task()
+        assert caller is not None
+        prior_cancellations = caller.cancelling()
+
+        def check_active() -> None:
+            # The shielded SDK task can resume before its caller reaches _stop.
+            ensure_active()
+            if self._closed or caller.cancelling() > prior_cancellations:
+                raise asyncio.CancelledError
+
+        call = asyncio.create_task(self._invoke(name, arguments, check_active))
         self._active.add(call)
         try:
             return await asyncio.shield(call)

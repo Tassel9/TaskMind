@@ -18,6 +18,7 @@ from app.mcp import (
     StdioMCPClient,
 )
 from app.models.types import ToolCall
+from app.run_scope import RunScope, current_run_scope
 from app.sandbox import SandboxConfig, SandboxSupervisor
 from app.sandbox.windows import BACKEND
 from app.tools import ToolExecutor, ToolRegistry
@@ -166,6 +167,80 @@ async def test_dispose_on_stop(stop):
             await task
     assert len(sessions) == 2 and all(s.closed == 1 for s in sessions)
     await manager.close(registry)
+
+
+@pytest.mark.parametrize("stop", ["caller", "ancestor"])
+async def test_cancellation_as_handshake_finishes_prevents_dispatch(stop):
+    ready = asyncio.Event()
+    resume = asyncio.Event()
+
+    class Handshake(Session):
+        async def start(self):
+            await super().start()
+            if self.ordinal:  # Discovery has already completed.
+                ready.set()
+                await resume.wait()
+
+    manager, registry, sessions = await setup(config(), Handshake)
+    ancestor = RunScope(parent=None, started=True)
+
+    async def invoke():
+        if stop == "ancestor":
+            current_run_scope.set(RunScope(parent=ancestor, started=True))
+        return await registry.get(NAME).execute({})
+
+    caller = asyncio.create_task(invoke())
+    try:
+        await asyncio.wait_for(ready.wait(), 2)
+        # Queue the SDK task first so it resumes before the caller can run _stop.
+        resume.set()
+        if stop == "caller":
+            caller.cancel()
+        else:
+            ancestor.stopped = True
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        assert sessions[-1].calls == 0 and sessions[-1].closed == 1
+    finally:
+        await manager.close(registry)
+
+
+async def test_stopped_scope_does_not_start_isolated_client():
+    manager, registry, sessions = await setup(config())
+    token = current_run_scope.set(RunScope(parent=None, stopped=True))
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await registry.get(NAME).execute({})
+        assert len(sessions) == 1  # Discovery only.
+    finally:
+        current_run_scope.reset(token)
+        await manager.close(registry)
+
+
+@pytest.mark.parametrize("handled", [False, True])
+async def test_pending_and_handled_cancellation_before_new_call(handled):
+    manager, registry, sessions = await setup(config())
+
+    async def invoke():
+        caller = asyncio.current_task()
+        caller.cancel()
+        if handled:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.sleep(0)
+        assert caller.cancelling() == 1
+        return await registry.get(NAME).execute({})
+
+    try:
+        task = asyncio.create_task(invoke())
+        if handled:
+            assert await task == "1"
+            assert sessions[-1].calls == 1 and sessions[-1].closed == 1
+        else:
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert len(sessions) == 1
+    finally:
+        await manager.close(registry)
 
 
 async def test_discovery_cancellation_closes_connection():
