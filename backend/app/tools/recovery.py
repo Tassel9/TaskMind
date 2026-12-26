@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from app.models.types import ToolResult
 
 from .base import BaseTool
+from .builtin.shell import ShellCommandTool
 from .builtin.write_file import WriteFileTool, text_digest
 from .hooks import ToolExecutionContext
 from .registry import ToolRegistry
@@ -129,7 +130,7 @@ async def reconcile_operations(
         tool = registry.get(operation.tool_name)
         if isinstance(tool, ArtifactPublishTool):
             root = tool.service.workspace_root
-        elif isinstance(tool, WriteFileTool):
+        elif isinstance(tool, (WriteFileTool, ShellCommandTool)):
             root = tool.workspace_root
         else:
             continue
@@ -152,7 +153,7 @@ async def _read_receipt(
     from app.artifact.tools import ArtifactPublishTool
 
     output = None
-    if isinstance(tool, WriteFileTool) and operation.relative_path:
+    if isinstance(tool, (WriteFileTool, ShellCommandTool)) and operation.relative_path:
         current = await asyncio.to_thread(
             snapshot_file,
             tool.workspace_root,

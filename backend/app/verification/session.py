@@ -17,6 +17,7 @@ from app.artifact import (
     snapshot_file,
 )
 from app.models.types import AgentMode
+from app.tools.builtin.shell import ShellCommandTool
 from app.tools.builtin.write_file import WriteFileTool
 
 from .models import (
@@ -126,6 +127,17 @@ class DeliverySession:
             root = (
                 writer.workspace_root if root in (None, writer.workspace_root) else None
             )
+        if "run_shell_command" in registry.names():
+            shell = registry.get("run_shell_command")
+            if isinstance(shell, ShellCommandTool):
+                if (
+                    root is None
+                    and not service
+                    and not isinstance(writer, WriteFileTool)
+                ):
+                    root = shell.workspace_root
+                elif root != shell.workspace_root:
+                    root = None
         if frozen is None:
             # 旧版本中断记录缺少当时初态，恢复时不能把现状当作初态。
             initial, snapshot = (
@@ -153,10 +165,21 @@ class DeliverySession:
             send_requirement=send_requirement,
         )
 
+    def constrain_import(self, context: ToolExecutionContext) -> None:
+        req = self.frozen.requirement
+        context.metadata["expected_path"] = self.root / req.path if self.root else None
+        if req.exact_content is not None:
+            context.metadata["expected_sha256"] = hashlib.sha256(
+                req.exact_content.encode()
+            ).hexdigest()
+
     def record_write(self, context: ToolExecutionContext, success: bool) -> None:
         """无 Checkpoint 的嵌入式运行也须匹配真实工具产生的写入凭证。"""
 
-        if context.run_id != self.run_id or context.tool_call.name != "write_file":
+        if context.run_id != self.run_id or context.tool_call.name not in (
+            "write_file",
+            "run_shell_command",
+        ):
             return
         if not success:
             self.failed_write = True
@@ -207,7 +230,11 @@ class DeliverySession:
         if self.checkpoints:
             run_ids = await self.checkpoints.chain_run_ids(self.run_id)
             for operation in await self.checkpoints.operations(self.run_id):
-                if operation.tool_name not in {"write_file", "artifact_publish"}:
+                if operation.tool_name not in {
+                    "write_file",
+                    "artifact_publish",
+                    "run_shell_command",
+                }:
                     continue
                 if not operation.relative_path or Path(operation.relative_path) != Path(
                     req.path
@@ -217,7 +244,7 @@ class DeliverySession:
                 if operation.state == "unknown":
                     add("operation", UNKNOWN, "操作已派发，结果待核实")
                 if (
-                    operation.tool_name == "write_file"
+                    operation.tool_name in {"write_file", "run_shell_command"}
                     and operation.state == "confirmed"
                     and operation.workspace
                     and workspace_id(operation.workspace) == self.frozen.workspace_id

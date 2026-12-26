@@ -25,6 +25,7 @@ from app.sandbox import (
 from app.sandbox.windows import BACKEND, activate, checked_file, collect_output
 
 from ..base import BaseTool
+from ..hooks import ToolExecutionContext
 from ._workspace import resolve_workspace_path, workspace_root_path
 
 MAX_SHELL_TIMEOUT_SECONDS = 120.0
@@ -88,7 +89,21 @@ class ShellCommandTool(BaseTool):
             permission=ToolPermission.HUMAN_APPROVAL,
         )
 
+    @property
+    def workspace_root(self) -> Path:
+        return self._workspace_root
+
     async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        return await self._run(arguments, {})
+
+    async def execute_with_context(
+        self, arguments: dict[str, Any], context: ToolExecutionContext
+    ) -> dict[str, Any]:
+        return await self._run(arguments, context.metadata)
+
+    async def _run(
+        self, arguments: dict[str, Any], metadata: dict[str, Any]
+    ) -> dict[str, Any]:
         command = arguments.get("command")
         if not isinstance(command, str) or not command.strip():
             raise ValueError("'command' must be a non-empty string")
@@ -118,7 +133,9 @@ class ShellCommandTool(BaseTool):
         if output is not None:
             if not isinstance(output, str) or not output:
                 raise ValueError("output_file must be a relative path")
-            checked_file(self._workspace_root, output, new=True)
+            target = checked_file(self._workspace_root, output, new=True)
+            if "expected_path" in metadata and target != metadata["expected_path"]:
+                raise SandboxPolicyError("output outside frozen delivery goal")
         executable = (
             str(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe")
             if os.name == "nt"
@@ -172,10 +189,11 @@ class ShellCommandTool(BaseTool):
                 await asyncio.gather(*readers, return_exceptions=True)
                 await process.communicate()
             if output and not timed_out and process.returncode == 0:
-                transferred = collect_output(
+                transferred = await collect_output(
                     Path(launch.cwd) / "work",
                     self._workspace_root,
                     output,
+                    metadata,
                 )
 
         encoding = "mbcs" if os.name == "nt" else "utf-8"

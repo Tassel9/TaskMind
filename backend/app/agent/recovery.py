@@ -11,8 +11,7 @@ from .result import AgentResult
 async def finalize_recovery(
     store: SQLiteCheckpointStore, result: AgentResult
 ) -> AgentResult:
-    operations = await store.operations(result.run_id)
-    unresolved = any(operation.state == "unknown" for operation in operations)
+    unresolved = await store.has_unresolved_operations(result.run_id)
     refused = any(
         (record.result.error or "").startswith(
             ("recovery_unverified:", "recovery_unsupported:")

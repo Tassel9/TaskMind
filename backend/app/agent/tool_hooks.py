@@ -29,11 +29,20 @@ class AgentEventHook(ToolHook):
 
     async def before_execute(self, context: ToolExecutionContext) -> None:
         session = current_delivery.get()
+        if (
+            session
+            and session.enforce
+            and context.tool_call.name == "run_shell_command"
+        ):
+            session.constrain_import(context)
         await self._emitter.emit(
             AgentEventType.TOOL_STARTED,
             step=context.step,
-            tool_call=(public_call(context.tool_call)
-                       if session and session.enforce else context.tool_call),
+            tool_call=(
+                public_call(context.tool_call)
+                if session and session.enforce
+                else context.tool_call
+            ),
         )
 
     async def on_approval_required(
@@ -74,8 +83,11 @@ class AgentEventHook(ToolHook):
         await self._emitter.emit(
             AgentEventType.TOOL_COMPLETED,
             step=context.step,
-            tool_call=(public_call(context.tool_call)
-                       if session and session.enforce else context.tool_call),
+            tool_call=(
+                public_call(context.tool_call)
+                if session and session.enforce
+                else context.tool_call
+            ),
             tool_result=result,
         )
 

@@ -140,6 +140,51 @@ class SQLiteCheckpointStore:
             )
             return tuple(ToolOperation.from_row(row) for row in await cursor.fetchall())
 
+    async def has_unresolved_operations(self, run_id: str) -> bool:
+        """旧库没有逐项派发记录，恢复时还须沿原始链核对未决批次。"""
+        async with self._connect() as database:
+            cursor = await database.execute(
+                """SELECT s.root_run_id, s.legacy, EXISTS (
+                       SELECT 1 FROM tool_operations o
+                       WHERE o.root_run_id = s.root_run_id AND o.state = 'unknown'
+                   ) AS unresolved
+                   FROM run_operation_scopes s WHERE s.run_id = ?""",
+                (run_id,),
+            )
+            scope = await cursor.fetchone()
+            if scope is None or scope["unresolved"]:
+                return True
+            if not scope["legacy"]:
+                return False
+
+            # 旧库可能在升级前已恢复多次。新链的根是升级时的最后一次中断，
+            # 其祖先仍可能留有未决操作。独立使用 CheckpointStore 时没有 runs。
+            cursor = await database.execute("PRAGMA table_info(runs)")
+            columns = {row["name"] for row in await cursor.fetchall()}
+            if "recovered_from_run_id" in columns:
+                cursor = await database.execute(
+                    """WITH RECURSIVE ancestors(run_id) AS (
+                           SELECT ?
+                           UNION
+                           SELECT r.recovered_from_run_id FROM runs r
+                           JOIN ancestors a ON a.run_id = r.run_id
+                           WHERE r.recovered_from_run_id IS NOT NULL
+                       )
+                       SELECT c.pending_tool_calls_json FROM run_checkpoints c
+                       JOIN ancestors a ON a.run_id = c.run_id""",
+                    (scope["root_run_id"],),
+                )
+            else:
+                cursor = await database.execute(
+                    """SELECT pending_tool_calls_json FROM run_checkpoints
+                       WHERE run_id = ?""",
+                    (scope["root_run_id"],),
+                )
+            return any(
+                json.loads(row["pending_tool_calls_json"])
+                for row in await cursor.fetchall()
+            )
+
     async def claim_operation(self, **identity: Any) -> tuple[ToolOperation, bool]:
         """事务提交后才允许调用方启动工具。"""
         async with self._connect() as database:
@@ -147,6 +192,24 @@ class SQLiteCheckpointStore:
             claim = await claim_dispatch(database, **identity)
             await database.commit()
             return claim
+
+    async def stage_import(
+        self, operation_id: str, workspace: str, path: str, digest: str, version: str
+    ) -> None:
+        """Bind the import receipt before linking the file."""
+        async with self._connect() as db:
+            cursor = await db.execute(
+                """UPDATE tool_operations SET workspace = ?, relative_path = ?,
+                   target_digest = ?, target_version = ?
+                   WHERE operation_id = ? AND state = 'unknown'
+                     AND tool_name = 'run_shell_command' AND target_version IS NULL
+                     AND run_id IN (SELECT run_id FROM run_checkpoints
+                                    WHERE status = 'running')""",
+                (workspace, path, digest, version, operation_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("import operation is no longer active")
+            await db.commit()
 
     async def stage_write(self, operation_id: str, version: str) -> None:
         """在同目录原子替换之前保存临时文件的标识，供强退后只读核实。"""

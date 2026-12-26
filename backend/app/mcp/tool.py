@@ -7,7 +7,7 @@ from typing import Any
 from app.models.types import ToolDefinition, ToolPermission
 from app.tools.base import BaseTool
 
-from .client import MCPClientProtocol
+from .client import MCPToolConnection
 from .models import MCPRemoteTool
 
 
@@ -20,7 +20,7 @@ class MCPToolAdapter(BaseTool):
         server_name: str,
         registered_name: str,
         remote_tool: MCPRemoteTool,
-        client: MCPClientProtocol,
+        client: MCPToolConnection,
         permission: ToolPermission,
     ) -> None:
         self.server_name = server_name

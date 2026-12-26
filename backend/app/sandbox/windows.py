@@ -11,6 +11,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
+from typing import Any
 
 from .backends import SandboxBackend
 from .errors import SandboxPolicyError
@@ -62,22 +63,47 @@ def checked_file(root: Path, name: str, *, new: bool = False) -> Path:
     return current
 
 
-def collect_output(work: Path, root: Path, name: str) -> dict[str, str]:
+async def collect_output(
+    work: Path,
+    root: Path,
+    name: str,
+    metadata: dict[str, Any],
+) -> dict[str, str]:
     """After job shutdown, import one approved new file without replacement."""
+    from app.artifact.service import file_version
+
     source = checked_file(work, name)
     if source.stat().st_size > _MAX_BYTES:
         raise SandboxPolicyError("output exceeds sandbox transfer limit")
     data = source.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
+    if metadata.get("expected_sha256", digest) != digest:
+        raise SandboxPolicyError("output does not match the requested bytes")
     target = checked_file(root, name, new=True)
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".taskmind-") as folder:
         tmp = Path(folder) / "verified"
         tmp.write_bytes(data)
         if hashlib.sha256(tmp.read_bytes()).hexdigest() != digest:
             raise SandboxPolicyError("output verification failed")
-        # Atomic create; unlike replace(), a concurrent creator wins without data loss.
+        relative = target.relative_to(root).as_posix()
+        version = file_version(tmp.stat(), digest)
+        store = metadata.get("operation_store")
+        if store:
+            await store.stage_import(
+                metadata["operation_id"], str(root), relative, digest, version
+            )
+        # Check again after the transaction and never replace a competing file.
+        checked_file(root, name, new=True)
+        if file_version(tmp.stat(), digest) != version:
+            raise SandboxPolicyError("staged file changed")
         os.link(tmp, target)
-    return {"path": target.relative_to(root).as_posix(), "sha256": digest}
+    metadata.update(
+        workspace=str(root),
+        relative_path=relative,
+        target_digest=digest,
+        target_version=version,
+    )
+    return {"path": relative, "sha256": digest, "version": version}
 
 
 class WindowsSandboxBackend(SandboxBackend):

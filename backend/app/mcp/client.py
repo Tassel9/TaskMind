@@ -31,16 +31,20 @@ _SAFE_INHERITED_ENVIRONMENT = (
 )
 
 
-class MCPClientProtocol(Protocol):
+class MCPToolConnection(Protocol):
+    """A persistent host session or a factory for isolated calls."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> str: ...
+
+    async def close(self) -> None: ...
+
+
+class MCPClientProtocol(MCPToolConnection, Protocol):
     """管理器依赖的最小客户端接口，便于离线替换。"""
 
     async def start(self) -> None: ...
 
     async def list_tools(self) -> tuple[MCPRemoteTool, ...]: ...
-
-    async def call_tool(self, name: str, arguments: dict[str, Any]) -> str: ...
-
-    async def close(self) -> None: ...
 
 
 class StdioMCPClient:

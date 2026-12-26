@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Callable, Sequence
+from typing import Any
 
-from app.sandbox import SandboxSupervisor
+from app.sandbox import SandboxFilesystemMode, SandboxSupervisor
+from app.sandbox.windows import BACKEND
 from app.tools.registry import ToolRegistry
 
-from .client import MCPClientProtocol, StdioMCPClient
-from .errors import MCPConfigurationError
+from .client import MCPClientProtocol, MCPToolConnection, StdioMCPClient
+from .errors import MCPConfigurationError, MCPConnectionError
 from .models import (
     MCPServerConfig,
     MCPServerState,
@@ -19,6 +22,66 @@ from .tool import MCPToolAdapter
 
 MCPClientFactory = Callable[[MCPServerConfig], MCPClientProtocol]
 _INVALID_TOOL_NAME = re.compile(r"[^a-zA-Z0-9_]+")
+
+
+class _IsolatedCalls:
+    """One private process and input snapshot per authorized dispatch."""
+
+    def __init__(self, config: MCPServerConfig, factory: MCPClientFactory) -> None:
+        self._config = config.model_copy(deep=True)
+        self._factory = factory
+        self._active: set[asyncio.Task[str]] = set()
+        self._closing: set[asyncio.Task[str]] = set()
+        self._closed = False
+
+    async def _invoke(self, name: str, arguments: dict[str, Any]) -> str:
+        # The SDK's AnyIO contexts must enter and exit in the same task.
+        client = self._factory(self._config)
+        try:
+            await client.start()
+            launch = getattr(client, "launch_spec", None)
+            if not launch or launch.backend != BACKEND or not launch.sandboxed:
+                raise MCPConnectionError("isolated MCP session unavailable")
+            return await client.call_tool(name, arguments)
+        finally:
+            owner = asyncio.current_task()
+            assert owner is not None
+            self._closing.add(owner)
+            await client.close()
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
+        if self._closed:
+            raise MCPConnectionError("MCP manager closed")
+        call = asyncio.create_task(self._invoke(name, arguments))
+        self._active.add(call)
+        try:
+            return await asyncio.shield(call)
+        except asyncio.CancelledError:
+            await self._stop((call,))
+            raise
+        finally:
+            self._active.discard(call)
+            self._closing.discard(call)
+
+    async def _stop(self, calls: tuple[asyncio.Task[str], ...]) -> None:
+        for call in calls:
+            if call not in self._closing and not call.cancelling():
+                call.cancel()
+        # A second cancellation (e.g. shutdown racing a timeout) must not
+        # interrupt SDK cleanup or release the caller before cleanup completes.
+        stopped = asyncio.gather(*calls, return_exceptions=True)
+        cancelled = False
+        while not stopped.done():
+            try:
+                await asyncio.shield(stopped)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def close(self) -> None:
+        self._closed = True
+        await self._stop(tuple(self._active))
 
 
 class MCPClientManager:
@@ -41,7 +104,7 @@ class MCPClientManager:
                 sandbox_supervisor=sandbox_supervisor,
             )
         )
-        self._clients: dict[str, MCPClientProtocol] = {}
+        self._clients: dict[str, MCPToolConnection] = {}
         self._registered_names: dict[str, tuple[str, ...]] = {}
         self._states = {
             config.name: MCPServerStatus(
@@ -68,41 +131,64 @@ class MCPClientManager:
         if config.name in self._clients:
             return
         self._set_status(config.name, MCPServerState.STARTING)
-        client = self._client_factory(config)
+        # Discovery runs before tool authorization. Do not transfer private
+        # inputs until the executor dispatches a specific approved call.
+        discovery = config
+        if (
+            config.sandbox.filesystem is SandboxFilesystemMode.NONE
+            and config.sandbox.input_files
+        ):
+            self._set_status(
+                config.name,
+                MCPServerState.FAILED,
+                error="filesystem=none does not allow input_files",
+            )
+            return
+        if config.sandbox.filesystem is not SandboxFilesystemMode.HOST:
+            discovery = config.model_copy(
+                update={
+                    "sandbox": config.sandbox.model_copy(update={"input_files": ()})
+                }
+            )
+        client = self._client_factory(discovery)
+        connection: MCPToolConnection = client
         registered: list[str] = []
         try:
             await client.start()
             remote_tools = await client.list_tools()
-            adapters = _build_adapters(config, client, remote_tools)
+            launch = getattr(client, "launch_spec", None)
+            if launch and launch.backend == BACKEND:
+                connection = _IsolatedCalls(config, self._client_factory)
+                await client.close()
+            adapters = _build_adapters(config, connection, remote_tools)
             for adapter in adapters:
                 # MCP 工具默认延迟暴露，避免每一步都发送全部远端 Schema。
                 registry.register(adapter, deferred=True)
                 registered.append(adapter.definition.name)
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
             for name in reversed(registered):
                 registry.unregister(name)
             try:
-                await client.close()
+                await connection.close()
             except Exception:
                 pass
+            if isinstance(exc, asyncio.CancelledError):
+                self._set_status(config.name, MCPServerState.STOPPED)
+                raise
             self._set_status(
                 config.name,
                 MCPServerState.FAILED,
                 error=f"{type(exc).__name__}: {exc}",
             )
             return
-        self._clients[config.name] = client
+        self._clients[config.name] = connection
         self._registered_names[config.name] = tuple(registered)
         self._set_status(
             config.name,
             MCPServerState.RUNNING,
             tool_names=tuple(registered),
-            sandboxed=getattr(getattr(client, "launch_spec", None), "sandboxed", None),
-            sandbox_backend=getattr(
-                getattr(client, "launch_spec", None),
-                "backend",
-                None,
-            ),
+            sandboxed=getattr(launch, "sandboxed", None),
+            sandbox_backend=getattr(launch, "backend", None),
         )
 
     async def close(self, registry: ToolRegistry | None = None) -> None:
@@ -166,7 +252,7 @@ def mcp_tool_name(server_name: str, remote_name: str) -> str:
 
 def _build_adapters(
     config: MCPServerConfig,
-    client: MCPClientProtocol,
+    client: MCPToolConnection,
     remote_tools: Sequence,
 ) -> tuple[MCPToolAdapter, ...]:
     adapters: list[MCPToolAdapter] = []
