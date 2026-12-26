@@ -21,6 +21,8 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.context.tokens import default_token_estimator
 
+from ._file_io import run_file_write
+
 logger = logging.getLogger("taskmind.memory.core")
 
 DEFAULT_MAX_CORE_TOKENS = 2_000
@@ -140,7 +142,7 @@ class CoreMemoryManager:
             raise ValueError(
                 f"core memory exceeds token limit: {estimated} > {self.max_tokens}"
             )
-        await asyncio.to_thread(self._write_atomic, migrated)
+        await run_file_write(self._write_atomic, migrated)
         logger.info("Migrated legacy Core Memory format path=%s", self.path)
 
     async def load(self) -> str:
@@ -170,7 +172,7 @@ class CoreMemoryManager:
             raise ValueError(
                 f"core memory exceeds token limit: {estimated} > {self.max_tokens}"
             )
-        await asyncio.to_thread(self._write_atomic, normalized + "\n")
+        await run_file_write(self._write_atomic, normalized + "\n")
 
     async def upsert(
         self,
@@ -205,7 +207,7 @@ class CoreMemoryManager:
             raise ValueError(
                 f"core memory exceeds token limit: {estimated} > {self.max_tokens}"
             )
-        await asyncio.to_thread(self._write_atomic, rendered)
+        await run_file_write(self._write_atomic, rendered)
         return entry, created
 
     async def remove(self, key: str) -> CoreMemoryEntry:
@@ -230,7 +232,7 @@ class CoreMemoryManager:
             raise ValueError(
                 f"core memory exceeds token limit: {estimated} > {self.max_tokens}"
             )
-        await asyncio.to_thread(self._write_atomic, rendered)
+        await run_file_write(self._write_atomic, rendered)
         return removed
 
     def _estimate_tokens(self, content: str) -> int:

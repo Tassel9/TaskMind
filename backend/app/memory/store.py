@@ -22,6 +22,7 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ._file_io import run_file_write
 from .models import (
     MemoryRecord,
     MemoryStatus,
@@ -57,7 +58,7 @@ class MemoryStore:
 
         await asyncio.to_thread(self.active_dir.mkdir, parents=True, exist_ok=True)
         await asyncio.to_thread(self.archive_dir.mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread(self._repair_interrupted_archives)
+        await run_file_write(self._repair_interrupted_archives)
 
     async def create(
         self,
@@ -167,12 +168,15 @@ class MemoryStore:
         target = self.archive_dir / f"{record.id}.md"
         # 先原子更新源文件状态，再在同一文件系统中原子移动；正常路径不会留下
         # active/archive 双份记录。若第二步失败，尽力恢复原 active 文件。
-        await asyncio.to_thread(self._write_bytes, updated.render_markdown(), source)
-        try:
-            await asyncio.to_thread(os.replace, source, target)
-        except BaseException:
-            await asyncio.to_thread(self._write_bytes, record.render_markdown(), source)
-            raise
+        def move_to_archive() -> None:
+            self._write_bytes(updated.render_markdown(), source)
+            try:
+                os.replace(source, target)
+            except OSError:
+                self._write_bytes(record.render_markdown(), source)
+                raise
+
+        await run_file_write(move_to_archive)
         return updated
 
     async def list_active(self) -> tuple[MemoryRecord, ...]:
@@ -232,7 +236,7 @@ class MemoryStore:
         if record.status is not MemoryStatus.ACTIVE:
             raise ValueError("inactive memory cannot be written to active directory")
         target = self.active_dir / f"{record.id}.md"
-        await asyncio.to_thread(self._write_bytes, record.render_markdown(), target)
+        await run_file_write(self._write_bytes, record.render_markdown(), target)
 
     def _write_bytes(self, content: str, target: Path) -> None:
         encoded = content.encode("utf-8")
