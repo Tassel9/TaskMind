@@ -14,6 +14,7 @@ from app.checkpoint import (
 )
 from app.context import ContextManager, ConversationSummaryState
 from app.harness.policy import Policy, configured_policy
+from app.harness.strategies import Strategy, activate, configured
 from app.memory import (
     MemoryMaintenanceReflector,
     MemoryManager,
@@ -108,6 +109,7 @@ class AgentRuntime:
         verification_mode: str = "enforce",
         task_verification_mode: str | None = None,
         harness_policy: Policy | str | None = None,
+        adaptive_strategy: Strategy | str | None = None,
     ) -> None:
         modes = {"observe", "enforce"}
         if (
@@ -116,6 +118,9 @@ class AgentRuntime:
         ):
             raise ValueError("verification mode must be observe or enforce")
         self._verify = verification_mode == "enforce"
+        self._strategy = (
+            configured() if adaptive_strategy is None else Strategy(adaptive_strategy)
+        )
         self._verify_tasks = (task_verification_mode or verification_mode) == "enforce"
         self._tool_registry = tool_registry
         self._task_context_provider = task_context_provider
@@ -274,18 +279,27 @@ class AgentRuntime:
                     self._checkpoint_store.model_requests
                     if self._checkpoint_store else None,
                 )
-                async with scope.activate(recovering=recovery_checkpoint is not None):
-                    result = await self._loop.run(
-                        run_id,
-                        user_input,
-                        history=history,
-                        conversation_id=conversation_id,
-                        emitter=emitter,
-                        summary_state=summary_state,
-                        recovery_checkpoint=recovery_checkpoint,
-                        mode=mode,
-                        budget_scope=scope,
-                    )
+                eligible = (
+                    mode == AgentMode.NORMAL and self._verify and not delivery
+                    and not recovery_checkpoint and scope.parent is None
+                )
+                strategy = self._strategy if eligible else Strategy.BASELINE
+                query = user_input if eligible else ""
+                with activate(strategy, query=query) as attempt:
+                    async with scope.activate(
+                        recovering=recovery_checkpoint is not None
+                    ):
+                        result = await self._loop.run(
+                            run_id,
+                            user_input,
+                            history=history,
+                            conversation_id=conversation_id,
+                            emitter=emitter,
+                            summary_state=summary_state,
+                            recovery_checkpoint=recovery_checkpoint,
+                            mode=mode,
+                            budget_scope=scope,
+                        )
                 if delivery:
                     result = await finalize_delivery(delivery, result, len(history))
                 elif recovery_checkpoint and self._checkpoint_store:
@@ -336,6 +350,11 @@ class AgentRuntime:
                 message=result.final_message,
                 usage=result.usage,
                 run_budget_unknown_requests=scope.unknown,
+                adaptive_hits=attempt.hits,
+                adaptive_eligible=eligible,
+                adaptive_signals=(
+                    tuple(sorted(attempt.observations)) if eligible else ()
+                ),
                 stop_reason=result.stop_reason,
                 error=result.error,
                 result=result,

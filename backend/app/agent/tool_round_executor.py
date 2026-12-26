@@ -81,6 +81,7 @@ class ToolRoundExecutor:
         records: list[ToolCallRecord] = []
         result_messages: list[Message] = []
         pending_activations: set[str] = set()
+        search_scope = skill_tool_scope
         plan_task_created = False
         plan_task_id: str | None = None
 
@@ -119,6 +120,7 @@ class ToolRoundExecutor:
                 tool_call=tool_call,
                 metadata={
                     "active_skill_names": context_session.active_skill_names,
+                    "skill_tool_scope": search_scope,
                     "operation_store": self._checkpoint_store,
                 },
                 mode=mode,
@@ -132,7 +134,11 @@ class ToolRoundExecutor:
                 activated_tools=activated_tools,
                 computer_halted=computer_halted,
                 computer_input=computer_input,
-                skill_tool_scope=skill_tool_scope,
+                skill_tool_scope=(
+                    search_scope
+                    if tool_call.name == TOOL_SEARCH_NAME
+                    else skill_tool_scope
+                ),
             )
             guard_decision = computer_guard.record(tool_call, result)
             if guard_decision.feedback:
@@ -181,6 +187,10 @@ class ToolRoundExecutor:
                     name
                     for name in activated_tool_names(result.output)
                     if self._registry.is_deferred(name)
+                    and self._registry.is_allowed_for_mode(
+                        name, mode, allowed_tools=search_scope
+                    )
+                    and self._registry.get(name).definition.permission.model_visible()
                 )
             if tool_call.name == SKILL_READ_TOOL_NAME and result.success:
                 await context_session.activate_skill(
@@ -188,6 +198,14 @@ class ToolRoundExecutor:
                     emitter=emitter,
                     step=step,
                 )
+                # A batch can activate several skills together. Only discovery
+                # needs the updated intersection before the next model step.
+                scope = context_session.active_skill_tool_scope
+                if scope is not None:
+                    search_scope = (
+                        scope if search_scope is None else search_scope & scope
+                    )
+                    pending_activations.intersection_update(search_scope)
 
         return ToolRoundOutcome(
             records=tuple(records),

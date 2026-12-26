@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from app.harness.strategies import selected, version
+
 from .events import AgentEvent, AgentEventHandler, AgentEventType
 
 
@@ -31,6 +33,11 @@ class EventEmitter:
         event_type: AgentEventType,
         **payload: Any,
     ) -> None:
+        if event_type == AgentEventType.AGENT_STARTED:
+            strategy = selected()
+            payload.update(
+                adaptive_strategy=strategy.value, adaptive_version=version(strategy)
+            )
         event = AgentEvent(
             run_id=self._run_id,
             conversation_id=self._conversation_id,

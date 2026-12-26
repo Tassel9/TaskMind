@@ -62,6 +62,11 @@ class AgentEvent(BaseModel):
     model: str | None = None
     harness_policy: str | None = None
     harness_fingerprint: str | None = None
+    adaptive_strategy: str | None = None
+    adaptive_version: str | None = None
+    adaptive_hits: int | None = Field(default=None, ge=0)
+    adaptive_signals: tuple[str, ...] = ()
+    adaptive_eligible: bool = False
     delta: str | None = None
     reasoning_delta: str | None = None
     message: Message | None = None
