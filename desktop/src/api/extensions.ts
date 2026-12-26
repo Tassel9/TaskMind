@@ -25,10 +25,34 @@ export type MCPSandboxNetwork = 'denied' | 'unrestricted'
 export interface MCPSandboxConfig {
   filesystem: MCPSandboxFilesystem
   network: MCPSandboxNetwork
+  input_files: string[]
   readable_roots: string[]
   writable_roots: string[]
   allowed_domains: string[]
 }
+
+export interface MCPPreflight {
+  supported: boolean
+  backend: string
+  workspace: string
+  filesystem: MCPSandboxFilesystem
+  network: MCPSandboxNetwork
+  input_files: string[]
+  supported_filesystems: MCPSandboxFilesystem[]
+  supported_networks: MCPSandboxNetwork[]
+  reasons: string[]
+  suggestions: string[]
+}
+
+export interface MCPHostIdentity {
+  program: string
+  program_sha256: string
+  working_directory: string
+  workspace: string
+  signature: string
+  confirmed: boolean
+}
+
 export type MCPServerState =
   | 'stopped'
   | 'starting'
@@ -39,12 +63,17 @@ export type MCPServerState =
 export interface ManagedMCPServer {
   name: string
   command: string
-  args: string[]
+  argument_count: number
   cwd: string | null
   enabled: boolean
   permission: MCPPermission
   env_names: string[]
   sandbox: MCPSandboxConfig
+  preflight: MCPPreflight
+  host: MCPHostIdentity | null
+  offline_revision: string | null
+  handshake_ok: boolean | null
+  last_call_ok: boolean | null
   sandboxed: boolean | null
   sandbox_backend: string | null
   state: MCPServerState
@@ -72,6 +101,7 @@ export interface InstallSkillInput {
 
 export interface AddMCPServerInput {
   name: string
+  transport?: 'stdio'
   command: string
   args: string[]
   env: Record<string, string>
@@ -96,7 +126,9 @@ export interface ExtensionImportPlanItem {
   summary: string
   scope?: 'user' | 'project'
   command?: string
-  args?: string[]
+  argument_count?: number
+  preflight?: MCPPreflight
+  sandbox?: MCPSandboxConfig
   cwd?: string | null
   env_names?: string[]
   permission?: MCPPermission
@@ -166,6 +198,18 @@ export async function deleteSkill(
   enabled: boolean,
 ): Promise<void> {
   await rpcClient.call(RpcMethods.skillDelete, { name, scope, enabled })
+}
+
+export async function preflightMCPServer(input: AddMCPServerInput): Promise<MCPPreflight> {
+  return rpcClient.call<MCPPreflight>(RpcMethods.mcpPreflight, { ...input })
+}
+
+export async function setMCPServerOffline(name: string, revision: string): Promise<void> {
+  await rpcClient.call(RpcMethods.mcpSetOffline, { name, revision, confirmed: true })
+}
+
+export async function confirmMCPHost(name: string, signature: string): Promise<void> {
+  await rpcClient.call(RpcMethods.mcpConfirmHost, { name, signature, confirmed: true })
 }
 
 export async function addMCPServer(

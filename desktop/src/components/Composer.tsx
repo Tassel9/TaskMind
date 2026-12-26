@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
-import type { AgentMode } from '../api/types'
+import type { AgentMode, DeliveryRequirement } from '../api/types'
+import { suggestDelivery, type DeliveryDraft } from '../agent/deliveryDraft'
 import CommandPalette, { type ComposerCommand } from './CommandPalette'
+import DeliveryDialog from './DeliveryDialog'
 import { Icon } from './Icon'
 
 export type { ComposerCommand }
@@ -14,7 +16,7 @@ export interface ComposerProps {
   onStop?: () => void
   mode?: AgentMode
   onModeChange?: (mode: AgentMode) => void
-  onSend: (content: string) => Promise<void>
+  onSend: (content: string, delivery?: DeliveryRequirement) => Promise<void>
   value?: string
   onValueChange?: (value: string) => void
   /** 轻量 Command palette 项（CtrlK）。 */
@@ -35,21 +37,23 @@ export default function Composer({
 }: ComposerProps): React.JSX.Element {
   const [internalValue, setInternalValue] = useState('')
   const [commandOpen, setCommandOpen] = useState(false)
+  const [review, setReview] = useState<DeliveryDraft | null>(null)
+  const retry = useRef<{ content: string; draft: DeliveryDraft } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const draft = value ?? internalValue
   const busy = disabled || sending
-  const canSend = draft.trim() !== '' && !busy
+  const canSend = draft.trim() !== '' && !busy && !running
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.ctrlKey && event.key.toLowerCase() === 'k') {
+      if (!review && event.ctrlKey && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setCommandOpen((open) => !open)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [review])
 
   const setDraft = (next: string): void => {
     if (value === undefined) setInternalValue(next)
@@ -63,15 +67,32 @@ export default function Composer({
     textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`
   }, [draft])
 
-  const submit = async (): Promise<void> => {
+  const openReview = (manual: boolean): boolean => {
     const content = draft.trim()
-    if (!content || busy) return
+    const saved = retry.current
+    const suggestion = saved?.content === content
+      ? { prompt: true, draft: saved.draft }
+      : suggestDelivery(content)
+    if (!manual && !suggestion.prompt) return false
+    setReview(suggestion.draft)
+    return true
+  }
+
+  const submit = async (confirmed?: DeliveryDraft, delivery?: DeliveryRequirement): Promise<void> => {
+    const content = draft.trim()
+    if (!canSend) return
+    if (mode === 'normal' && !confirmed && openReview(false)) return
+    retry.current = null
+    setReview(null)
     setDraft('')
     try {
-      await onSend(content)
+      await onSend(content, delivery)
     } catch {
-      // 发送失败时恢复草稿，避免用户输入丢失。
+      // 会话切换后组件已卸载，旧请求不能修改新会话草稿。
+      if (!textareaRef.current) return
       setDraft(content)
+      // 断线时先让用户看见运行记录，只有再次点击发送才重新确认读取范围。
+      if (confirmed && delivery) retry.current = { content, draft: confirmed }
     }
   }
 
@@ -82,9 +103,12 @@ export default function Composer({
           ref={textareaRef}
           className="composer__input"
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            retry.current = null
+            setDraft(event.target.value)
+          }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
               void submit()
             }
@@ -114,6 +138,16 @@ export default function Composer({
               </button>
             ))}
           </div>
+          {mode === 'normal' && !running ? (
+            <button
+              type="button" className="composer__delivery"
+              disabled={!canSend}
+              onClick={() => openReview(true)}
+              title="填写消息后可设置文件、发布和内容要求"
+            >
+              <Icon name="runs" size={14} />交付核验
+            </button>
+          ) : null}
           {running ? (
             <button
               type="button"
@@ -138,6 +172,13 @@ export default function Composer({
           )}
         </div>
       </div>
+      {review && canSend && mode === 'normal' ? (
+        <DeliveryDialog
+          initial={review}
+          onCancel={() => setReview(null)}
+          onSend={(edited, delivery) => void submit(edited, delivery)}
+        />
+      ) : null}
       <CommandPalette
         open={Boolean(commands?.length) && commandOpen}
         commands={commands ?? []}

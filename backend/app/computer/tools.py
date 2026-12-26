@@ -152,8 +152,9 @@ class ComputerTypeTool(BaseTool):
                 "element_ref 必须是 editable=true 的 text_area/text_field/combo_box，"
                 "不要选择 splitter/scroll_bar 等仅数值可写控件。省略时只会自动使用"
                 "唯一的 focused+editable 文本输入元素，否则安全拒绝。"
-                "返回 delivery_status 和 verification_status；"
-                "unverified 表示事件已投递但仍须再次 observe，不能宣称界面已完成。"
+                "明确设置 mode，修改整项用 replace，末尾追加用 append。"
+                "只有 verification_status=verified 才能确认值匹配。"
+                "unverified 或 mismatch 时停止输入并告知用户核实，禁止重试。"
             ),
             parameters={
                 "type": "object",
@@ -161,6 +162,14 @@ class ComputerTypeTool(BaseTool):
                     "text": {
                         "type": "string",
                         "description": "要输入的文本。",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["replace", "append", "insert"],
+                        "description": (
+                            "覆盖原值用 replace，末尾追加用 append。"
+                            "旧请求默认按光标输入 insert。"
+                        ),
                     },
                     "element_ref": {
                         "type": "string",
@@ -192,13 +201,19 @@ class ComputerTypeTool(BaseTool):
         if not isinstance(text, str):
             raise ValueError("'text' must be a string")
         element_ref = _optional_element_ref(arguments.get("element_ref"))
-        result = await self._runtime.type(text, element_ref=element_ref)
-        if not result.success:
-            raise RuntimeError(
-                "input_effect_mismatch: event was delivered but the editable "
-                "element value did not change"
+        mode = arguments.get("mode", "insert")
+        if mode not in ("insert", "replace", "append"):
+            raise ValueError("unsupported text input mode")
+        if mode == "insert":
+            result = await self._runtime.type(text, element_ref=element_ref)
+        else:
+            result = await self._runtime.type(
+                text, element_ref=element_ref, mode=mode
             )
-        return result.model_dump(mode="json")
+        # 回执记录执行和效果两种状态，错值也需进入操作日志，避免被当作可重试。
+        payload = result.model_dump(mode="json")
+        payload["metadata"].pop("text", None)
+        return payload
 
 
 class ComputerKeyTool(BaseTool):

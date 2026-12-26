@@ -16,6 +16,7 @@ from app.conversation import DEFAULT_DATABASE_PATH
 from app.models.types import Message, MessageRole, ToolCall, ToolResult
 from app.verification import FrozenDelivery
 
+from .model_requests import MODEL_REQUEST_SCHEMA, ModelRequestStore
 from .models import CheckpointPhase, CheckpointStatus, RunCheckpoint
 from .operations import OPERATION_SCHEMA, ToolOperation, bind_scope, claim_dispatch
 
@@ -52,11 +53,14 @@ class SQLiteCheckpointStore:
 
     def __init__(self, database_path: str | Path = DEFAULT_DATABASE_PATH) -> None:
         self.database_path = Path(database_path).expanduser().resolve()
+        self.model_requests = ModelRequestStore(self._connect)
 
     async def initialize(self) -> None:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as database:
-            await database.executescript(_SCHEMA + OPERATION_SCHEMA)
+            await database.executescript(
+                _SCHEMA + OPERATION_SCHEMA + MODEL_REQUEST_SCHEMA
+            )
             await database.execute("BEGIN IMMEDIATE")
             cursor = await database.execute("PRAGMA table_info(run_checkpoints)")
             if "delivery_json" not in {row["name"] for row in await cursor.fetchall()}:

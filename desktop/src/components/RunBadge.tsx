@@ -22,7 +22,7 @@ export default function RunBadge({ status, verification }: {
   const labels: Record<RunStatus, string> = {
     pending: '准备中',
     running: '运行中',
-    completed: '已完成',
+    completed: '运行已完成 · 未启用核验',
     failed: '失败',
     cancelled: '已取消',
     interrupted: '已中断',

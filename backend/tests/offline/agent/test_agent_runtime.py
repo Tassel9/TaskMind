@@ -2560,6 +2560,133 @@ def _defer_budget_policy() -> ContextBudgetPolicy:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("max_calls", "hard_tokens", "enabled", "summaries", "stop"),
+    [
+        (3, 100, True, 2, AgentStopReason.FINAL_ANSWER),
+        (2, 100, True, 1, AgentStopReason.CONTEXT_ERROR),
+        (3, 10, True, 1, AgentStopReason.RUN_BUDGET),
+        (1, 10, False, 2, AgentStopReason.FINAL_ANSWER),
+    ],
+)
+async def test_runtime_budget_guards_summary_retry(
+    max_calls: int,
+    hard_tokens: int,
+    enabled: bool,
+    summaries: int,
+    stop: AgentStopReason,
+) -> None:
+    """首次摘要缩短了历史但仍超窗。重试与主模型共用 Run 的用量预算。"""
+
+    class ShrinkingSummarizer(CountingFixedSummarizer):
+        async def summarize(self, *args, **kwargs) -> SummaryGenerationResult:
+            generated = await super().summarize(*args, **kwargs)
+            if self.calls > 1:
+                return generated
+            return SummaryGenerationResult(
+                summary=RollingConversationSummary(
+                    completed_work=tuple(str(i) + "x" * 70 for i in range(7)),
+                ),
+                usage=generated.usage,
+            )
+
+    registry, adapter = fake_registry([model_response(content="完成")])
+    capabilities = ModelCapabilityRegistry()
+    capabilities.register_override(
+        "fake", "fake-model", context_window=700, max_output_tokens=100
+    )
+    summarizer = ShrinkingSummarizer()
+    context_manager = ContextManager(
+        estimator=DeterministicTokenEstimator(),
+        registry=capabilities,
+        budget_policy=ContextBudgetPolicy(safety_margin_tokens=0),
+        conversation_reducer=ConversationReducer(
+            summarizer, keep_recent_conversation_blocks=1
+        ),
+    )
+    runtime = AgentRuntime(
+        registry,
+        ToolRegistry(),
+        provider="fake",
+        max_output_tokens=100,
+        context_manager=context_manager,
+        run_budget_config=RunBudgetConfig(
+            _env_file=None,
+            enabled=enabled,
+            warning_tokens=6,
+            finalization_tokens=8,
+            hard_tokens=hard_tokens,
+            hard_model_calls=max_calls,
+        ),
+    )
+    history = (
+        Message(role=MessageRole.USER, content="a" * 800),
+        Message(role=MessageRole.ASSISTANT, content="b" * 800),
+        Message(role=MessageRole.USER, content="最后的约束"),
+        Message(role=MessageRole.ASSISTANT, content="收到"),
+    )
+    result = await runtime.run("继续", history=history)
+    assert result.stop_reason is stop
+    assert summarizer.calls == summaries
+    assert result.usage.total_tokens == summaries * 10
+    assert len(adapter.requests) == int(stop is AgentStopReason.FINAL_ANSWER)
+    if adapter.requests:
+        assert history[-2] in adapter.requests[0].messages
+        assert result.messages[: len(history)] == history
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finalizing", [False, True])
+async def test_runtime_checks_actual_request_after_summary_crosses_budget_line(
+    finalizing: bool,
+) -> None:
+    """给原摘要只留 5 个字符，附加预算提示后应在发起主模型调用前停止。"""
+
+    registry, adapter = fake_registry([model_response(content="不应发送此请求")])
+    history = (
+        Message(role=MessageRole.USER, content="a" * 800),
+        Message(role=MessageRole.ASSISTANT, content="b" * 800),
+    )
+    estimator = DeterministicTokenEstimator()
+    question = Message(role=MessageRole.USER, content="继续")
+    summary = RollingConversationSummary(current_objective="保留当前目标")
+    room = estimator.estimate_request((summary.to_message(), question)) + 5
+    capabilities = ModelCapabilityRegistry()
+    capabilities.register_override(
+        "fake", "fake-model", context_window=room + 100, max_output_tokens=100
+    )
+    summarizer = CountingFixedSummarizer()
+    events = InMemoryEventHandler()
+    result = await AgentRuntime(
+        registry,
+        ToolRegistry(),
+        provider="fake",
+        max_output_tokens=100,
+        context_manager=ContextManager(
+            estimator=estimator,
+            registry=capabilities,
+            budget_policy=ContextBudgetPolicy(safety_margin_tokens=0),
+            conversation_reducer=ConversationReducer(
+                summarizer, keep_recent_conversation_blocks=0
+            ),
+        ),
+        run_budget_config=RunBudgetConfig(
+            _env_file=None,
+            warning_tokens=5,
+            finalization_tokens=8 if finalizing else 20,
+            hard_tokens=100,
+        ),
+    ).run("继续", history=history, event_handler=events)
+    assert not adapter.requests
+    assert summarizer.calls == 1
+    assert result.stop_reason is AgentStopReason.CONTEXT_ERROR
+    event = next(e for e in events.events if e.type is AgentEventType.MODEL_STARTED)
+    assert event.input_budget == room
+    assert event.estimated_input_tokens > room
+    assert event.exceeds_input_budget
+
+
+@pytest.mark.asyncio
 async def test_runtime_defers_soft_compaction_while_prefix_reusable() -> None:
     """越软线但前缀可复用时不压缩；越强制线才回到 canonical 重建。"""
 

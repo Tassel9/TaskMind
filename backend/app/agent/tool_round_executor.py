@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.checkpoint import SQLiteCheckpointStore
+from app.computer import ComputerTypeTool
 from app.models.types import AgentMode, Message, MessageRole, ToolCall, ToolResult
 from app.skills import SKILL_READ_TOOL_NAME
 from app.tools.catalog import TOOL_SEARCH_NAME, activated_tool_names
@@ -16,9 +17,9 @@ from .computer_guard import ComputerStagnationGuard
 from .context_session import RuntimeContextSession
 from .errors import RepeatedToolCallError
 from .event_stream import EventEmitter
+from .input_verification import ComputerInputChecks, public_input
 from .result import ToolCallRecord
 from .runtime_helpers import (
-    computer_verification_status,
     plan_task_id_from_output,
     tool_call_signature,
 )
@@ -34,7 +35,6 @@ class ToolRoundOutcome:
     previous_signature: str | None
     repeated_count: int
     computer_halted: bool
-    computer_verification_pending: bool
     plan_task_created: bool
     plan_task_id: str | None
     repeated_error: RepeatedToolCallError | None = None
@@ -69,7 +69,7 @@ class ToolRoundExecutor:
         context_session: RuntimeContextSession,
         computer_guard: ComputerStagnationGuard,
         computer_halted: bool,
-        computer_verification_pending: bool,
+        computer_input: ComputerInputChecks,
         previous_signature: str | None,
         repeated_count: int,
         emitter: EventEmitter,
@@ -81,6 +81,7 @@ class ToolRoundExecutor:
         records: list[ToolCallRecord] = []
         result_messages: list[Message] = []
         pending_activations: set[str] = set()
+        search_scope = skill_tool_scope
         plan_task_created = False
         plan_task_id: str | None = None
 
@@ -88,7 +89,7 @@ class ToolRoundExecutor:
             await self._checkpoint_store.before_tools(
                 run_id,
                 step=step,
-                tool_calls=tool_calls,
+                tool_calls=tuple(public_input(c) for c in tool_calls),
             )
 
         for tool_call in tool_calls:
@@ -106,7 +107,6 @@ class ToolRoundExecutor:
                     previous_signature=previous_signature,
                     repeated_count=repeated_count,
                     computer_halted=computer_halted,
-                    computer_verification_pending=computer_verification_pending,
                     plan_task_created=plan_task_created,
                     plan_task_id=plan_task_id,
                     repeated_error=RepeatedToolCallError(tool_call.name),
@@ -120,6 +120,7 @@ class ToolRoundExecutor:
                 tool_call=tool_call,
                 metadata={
                     "active_skill_names": context_session.active_skill_names,
+                    "skill_tool_scope": search_scope,
                     "operation_store": self._checkpoint_store,
                 },
                 mode=mode,
@@ -132,7 +133,12 @@ class ToolRoundExecutor:
                 closing_can_deliver=closing_can_deliver,
                 activated_tools=activated_tools,
                 computer_halted=computer_halted,
-                skill_tool_scope=skill_tool_scope,
+                computer_input=computer_input,
+                skill_tool_scope=(
+                    search_scope
+                    if tool_call.name == TOOL_SEARCH_NAME
+                    else skill_tool_scope
+                ),
             )
             guard_decision = computer_guard.record(tool_call, result)
             if guard_decision.feedback:
@@ -163,27 +169,28 @@ class ToolRoundExecutor:
             records.append(
                 ToolCallRecord(
                     round_index=round_index,
-                    tool_call=tool_call,
+                    tool_call=public_input(tool_call),
                     result=result,
                 )
             )
             result_messages.append(self._result_message(result))
 
-            if tool_call.name == "computer_type" and result.success:
-                computer_verification_pending = (
-                    computer_verification_status(result.output) == "unverified"
-                )
-            elif (
-                tool_call.name == "computer_observe"
-                and result.success
-                and computer_verification_pending
+            # 注册表里的同名扩展不能签发宿主的桌面回读凭证。
+            if tool_call.name == "computer_observe" or (
+                tool_call.name == "computer_type"
+                and tool_call.name in self._registry.names()
+                and isinstance(self._registry.get(tool_call.name), ComputerTypeTool)
             ):
-                computer_verification_pending = False
+                computer_input.record(tool_call, result)
             if tool_call.name == TOOL_SEARCH_NAME and result.success:
                 pending_activations.update(
                     name
                     for name in activated_tool_names(result.output)
                     if self._registry.is_deferred(name)
+                    and self._registry.is_allowed_for_mode(
+                        name, mode, allowed_tools=search_scope
+                    )
+                    and self._registry.get(name).definition.permission.model_visible()
                 )
             if tool_call.name == SKILL_READ_TOOL_NAME and result.success:
                 await context_session.activate_skill(
@@ -191,6 +198,14 @@ class ToolRoundExecutor:
                     emitter=emitter,
                     step=step,
                 )
+                # A batch can activate several skills together. Only discovery
+                # needs the updated intersection before the next model step.
+                scope = context_session.active_skill_tool_scope
+                if scope is not None:
+                    search_scope = (
+                        scope if search_scope is None else search_scope & scope
+                    )
+                    pending_activations.intersection_update(search_scope)
 
         return ToolRoundOutcome(
             records=tuple(records),
@@ -199,7 +214,6 @@ class ToolRoundExecutor:
             previous_signature=previous_signature,
             repeated_count=repeated_count,
             computer_halted=computer_halted,
-            computer_verification_pending=computer_verification_pending,
             plan_task_created=plan_task_created,
             plan_task_id=plan_task_id,
         )
@@ -214,11 +228,12 @@ class ToolRoundExecutor:
         closing_can_deliver: bool,
         activated_tools: set[str],
         computer_halted: bool,
+        computer_input: ComputerInputChecks,
         skill_tool_scope: frozenset[str] | None = None,
     ) -> ToolResult:
         """执行一次工具调用，并在执行层落实模式、Skill 与 Closing 边界。"""
 
-        rejection = self._rejection_reason(
+        rejection = computer_input.rejection(tool_call) or self._rejection_reason(
             tool_call,
             mode=mode,
             closing_can_deliver=closing_can_deliver,

@@ -11,11 +11,14 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import replace
 from time import perf_counter
 from typing import Any
 
-from app.models.types import ToolCall, ToolResult
+from app.models.types import ToolCall, ToolPermission, ToolResult
+from app.run_scope import ensure_active
+from app.sandbox.authorization import ExecutionInfo, digest, dispatch_scope
 
 from .approval import ApprovalDecision, ApprovalGate, DenyAllGate
 from .base import BaseTool, ToolNotApplied
@@ -109,20 +112,40 @@ class ToolExecutor:
         context: ToolExecutionContext | None = None,
         hooks: Sequence[ToolHook] = (),
     ) -> ToolResult:
+        ensure_active()
         started_at = perf_counter()
         started_iso = _now_iso()
 
         tool = self._lookup_tool(tool_call)
         arguments = _safe_arguments(tool_call.arguments)
         base_context = context or ToolExecutionContext(tool_call=tool_call)
+        definition = tool.definition if tool is not None else None
+        if definition and hasattr(tool, "execution_info"):
+            definition = definition.model_copy(deep=True)
         execution_context = replace(
             base_context,
             tool_call=tool_call,
-            tool_definition=tool.definition if tool is not None else None,
+            tool_definition=definition,
             arguments=arguments,
-            metadata={**base_context.metadata, "started_at": started_iso},
+            metadata={
+                **base_context.metadata,
+                "started_at": started_iso,
+                "execution_info": None,
+            },
         )
         hook_runner = ToolHookRunner(*self._hooks, *hooks)
+        execution = None
+        if definition and definition.permission is not ToolPermission.FORBIDDEN:
+            try:
+                execution = await _execution_info(tool, arguments)
+            except Exception as exc:
+                result = self._failure(
+                    tool_call,
+                    f"Cannot verify execution before approval: {type(exc).__name__}",
+                    started_at,
+                )
+                return await self._complete(execution_context, result, hook_runner)
+            execution_context.metadata["execution_info"] = execution
         permission_check = await hook_runner.before_execute(execution_context)
 
         if tool is None:
@@ -133,6 +156,7 @@ class ToolExecutor:
             )
             return await self._complete(execution_context, result, hook_runner)
 
+        ensure_active()
         denied_reason = await self._authorize(
             execution_context,
             hook_runner,
@@ -142,11 +166,18 @@ class ToolExecutor:
             result = self._failure(tool_call, denied_reason, started_at)
             return await self._complete(execution_context, result, hook_runner)
 
+        ensure_active()
         result = await self._dispatch(
             tool,
             tool_call,
             execution_context,
             started_at,
+            execution,
+            approved_by_user=(
+                permission_check is not None
+                and permission_check.approval_request is not None
+                and permission_check.matched_rule is None
+            ),
         )
         metadata = execution_context.metadata
         if metadata.get("operation_acquired") and (
@@ -155,6 +186,7 @@ class ToolExecutor:
             await metadata["operation_store"].resolve_operation(
                 metadata["operation_id"], result
             )
+        ensure_active()
         return await self._complete(execution_context, result, hook_runner)
 
     def _lookup_tool(self, tool_call: ToolCall) -> BaseTool | None:
@@ -214,9 +246,15 @@ class ToolExecutor:
         tool_call: ToolCall,
         context: ToolExecutionContext,
         started_at: float,
+        execution: ExecutionInfo | None,
+        *,
+        approved_by_user: bool,
     ) -> ToolResult:
         try:
             arguments = _parse_arguments(tool_call.arguments)
+            if execution is not None:
+                # The caller and approval observers may still hold mutable JSON.
+                arguments = deepcopy(arguments)
         except (TypeError, ValueError) as exc:
             return self._failure(
                 tool_call,
@@ -237,9 +275,42 @@ class ToolExecutor:
                 tool_call, f"Dispatch refused: {type(exc).__name__}: {exc}", started_at
             )
 
+        if execution is not None or hasattr(tool, "execution_info"):
+            # claim_operation may have yielded. Recompute just before dispatch,
+            # then bind this exact authorization to the launcher and snapshot.
+            try:
+                if (
+                    execution is not None
+                    and not await self._permission_hook.permits_dispatch(
+                        context, arguments, execution, approved_by_user=approved_by_user
+                    )
+                ):
+                    context.metadata["operation_no_effect"] = True
+                    return self._failure(
+                        tool_call,
+                        "Dispatch refused: permission changed after approval.",
+                        started_at,
+                    )
+                current = await _execution_info(tool, arguments)
+                if (
+                    current != execution
+                    or self._lookup_tool(tool_call) is not tool
+                    or tool.definition != context.tool_definition
+                ):
+                    raise ValueError("execution changed")
+            except Exception:
+                context.metadata["operation_no_effect"] = True
+                return self._failure(
+                    tool_call,
+                    "Dispatch refused: execution changed after approval.",
+                    started_at,
+                )
+
         try:
-            async with asyncio.timeout(self._timeout_seconds):
-                output = await tool.execute_with_context(arguments, context)
+            ensure_active()
+            with dispatch_scope(execution, context.metadata.get("operation_id")):
+                async with asyncio.timeout(self._timeout_seconds):
+                    output = await tool.execute_with_context(arguments, context)
         except ToolNotApplied as exc:
             context.metadata["operation_no_effect"] = True
             return self._failure(tool_call, f"Tool not applied: {exc}", started_at)
@@ -327,6 +398,22 @@ class ToolExecutor:
 
         await hook_runner.after_execute(context, result)
         return result
+
+
+async def _execution_info(
+    tool: BaseTool | None, arguments: dict[str, Any]
+) -> ExecutionInfo | None:
+    describe = getattr(tool, "execution_info", None)
+    if describe is None:
+        return None
+    # Preparing the description reads the executable and named input files.
+    info = await asyncio.to_thread(describe, deepcopy(arguments))
+    if info is not None and (
+        not isinstance(info, ExecutionInfo)
+        or info.arguments_sha256 != digest(arguments)
+    ):
+        raise ValueError("invalid process description")
+    return info
 
 
 def _parse_arguments(arguments: dict[str, Any] | str) -> dict[str, Any]:

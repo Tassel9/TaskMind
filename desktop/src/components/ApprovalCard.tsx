@@ -1,7 +1,7 @@
 /** 统一审批卡片视觉：Chat 与 ApprovalsPage 均可复用。 */
 
 import type { ReactElement } from 'react'
-import type { ApprovalRequest } from '../api/types'
+import type { ApprovalRequest, ApprovalScope } from '../api/types'
 import {
   computerActionDescription,
   computerActionLabel,
@@ -13,7 +13,7 @@ import { Button } from './ui'
 export interface ApprovalCardProps {
   approval: ApprovalRequest
   busy?: boolean
-  onApprove: (id: string) => void
+  onApprove: (id: string, scope?: ApprovalScope) => void
   onDeny: (id: string) => void
 }
 
@@ -22,10 +22,14 @@ function sandboxApprovalLabel(approval: ApprovalRequest): string {
     return '执行终端命令'
   }
   if (approval.tool_name === 'http_request') return '访问外部网络'
+  if (approval.execution_info) return approval.tool_name
   return '执行敏感操作'
 }
 
 function sandboxApprovalDescription(approval: ApprovalRequest): string {
+  if (approval.execution_info) {
+    return '请核对程序、文件范围和调用参数。记住的授权只在本会话内对完全相同的操作生效。'
+  }
   if (['run_shell_command', 'run_command'].includes(approval.tool_name)) {
     return 'TaskMind 需要在本地终端执行以下命令。请确认命令内容和影响后再允许。'
   }
@@ -35,12 +39,68 @@ function sandboxApprovalDescription(approval: ApprovalRequest): string {
   return '这项操作可能修改本地环境或访问外部资源，请确认后再继续。'
 }
 
+const fileModes: Record<string, string> = {
+  none: '不提供工作区文件',
+  read_only: '只读临时副本',
+  workspace_write: '可修改临时副本',
+  host: '按本机用户权限访问文件',
+}
+
+export function ExecutionDetails({ approval }: { approval: ApprovalRequest }): ReactElement | null {
+  const info = approval.execution_info
+  if (!info) return null
+  return (
+    <section className="approval-card__command" aria-label="执行信息">
+      <strong>{info.sandboxed ? '隔离执行' : '在本机用户权限下执行'} · {info.backend}</strong>
+      <div>{fileModes[info.filesystem] ?? info.filesystem} · {info.network === 'denied' ? '禁止联网' : '网络不受限'}</div>
+      <code>程序 {info.program} · SHA-256 {info.program_sha256.slice(0, 12)}</code>
+      <code>工作区 {info.workspace}</code>
+      <code>工作目录 {info.working_directory}</code>
+      {info.sandboxed && (
+        <>
+          <div>点名输入 {info.input_files.length} 个</div>
+          {info.input_files.map((file) => (
+            <code key={file.path}>{file.path} · {file.size} B · SHA-256 {file.sha256.slice(0, 12)}</code>
+          ))}
+          <div>{info.output_file ? <>导入新文件 <code>{info.output_file}</code></> : '不回写工作区'}</div>
+        </>
+      )}
+      <details className="approval-card__details">
+        <summary>查看版本与摘要 · {info.policy_version}</summary>
+        <code>程序 SHA-256 {info.program_sha256}</code>
+        <div><code>调用参数 SHA-256 {info.arguments_sha256}</code></div>
+        <code>启动配置 SHA-256 {info.launch_sha256}</code>
+        <div><code>权限配置 SHA-256 {info.configuration_sha256}</code></div>
+        {info.input_files.map((file) => (
+          <div key={file.path}><code>{file.path} SHA-256 {file.sha256}</code></div>
+        ))}
+      </details>
+    </section>
+  )
+}
+
+export function RememberExecution({
+  approval, busy, onApprove,
+}: Omit<ApprovalCardProps, 'onDeny'>): ReactElement | null {
+  if (!approval.execution_info || !approval.conversation_id || approval.status !== 'pending') return null
+  return (
+    <Button
+      size="sm"
+      disabled={busy}
+      title="程序、调用参数、输入版本、输出目标和权限相同时自动允许"
+      onClick={() => onApprove(approval.id, 'conversation')}
+    >
+      本会话允许相同操作
+    </Button>
+  )
+}
+
 function commandPreview(approval: ApprovalRequest): string | null {
   if (!['run_shell_command', 'run_command'].includes(approval.tool_name)) {
     return null
   }
   const command = approval.arguments?.command
-  return typeof command === 'string' && command.trim() ? command.trim() : null
+  return typeof command === 'string' && command.trim() ? command : null
 }
 
 export default function ApprovalCard({
@@ -75,6 +135,7 @@ export default function ApprovalCard({
           <div className="approval-card__desc">{description}</div>
         </div>
       </div>
+      <ExecutionDetails approval={approval} />
       {command ? (
         <div className="approval-card__command">
           <span>即将执行</span>
@@ -85,8 +146,8 @@ export default function ApprovalCard({
         <div className="approval-card__reason">{approval.reason}</div>
       ) : null}
       {argsText ? (
-        <details className="approval-card__details">
-          <summary>查看技术详情</summary>
+        <details className="approval-card__details" open={!!approval.execution_info && !command}>
+          <summary>{approval.execution_info ? '调用参数' : '查看技术详情'}</summary>
           <div className="approval-card__tech">工具：{approval.tool_name}</div>
           <pre>{argsText}</pre>
         </details>
@@ -100,13 +161,14 @@ export default function ApprovalCard({
         >
           拒绝
         </Button>
+        <RememberExecution approval={approval} busy={busy} onApprove={onApprove} />
         <Button
           variant="primary"
           size="sm"
           disabled={busy}
           onClick={() => onApprove(approval.id)}
         >
-          允许执行
+          {approval.execution_info ? '允许这一次' : '允许执行'}
         </Button>
       </div>
     </div>

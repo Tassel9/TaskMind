@@ -2,7 +2,7 @@
 
 import { rpcClient } from '../rpc'
 import { RpcMethods } from '../rpc/methods'
-import type { ApprovalRequest, ApprovalStatus } from './types'
+import type { ApprovalRequest, ApprovalScope, ApprovalStatus } from './types'
 
 export async function listApprovals(
   status?: ApprovalStatus,
@@ -23,10 +23,13 @@ export async function getApproval(id: string): Promise<ApprovalRequest> {
   return data.approval
 }
 
-export async function approveApproval(id: string): Promise<ApprovalRequest> {
+export async function approveApproval(
+  id: string,
+  scope: ApprovalScope = 'once',
+): Promise<ApprovalRequest> {
   const data = await rpcClient.call<{ approval: ApprovalRequest }>(
     RpcMethods.approvalApprove,
-    { approval_id: id },
+    scope === 'once' ? { approval_id: id } : { approval_id: id, scope },
   )
   return data.approval
 }

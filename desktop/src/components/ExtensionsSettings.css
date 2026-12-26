@@ -1,0 +1,43 @@
+.extension-form .mcp-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.mcp-policy,
+.mcp-confirm {
+  display: grid;
+  gap: 4px;
+  margin: 7px 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.mcp-confirm {
+  max-height: 55vh;
+  overflow: auto;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.mcp-confirm code {
+  white-space: normal;
+  font: 11px/1.5 var(--font-mono);
+}
+
+.extension-form__preview.mcp-preview {
+  align-content: start;
+  grid-template-rows: auto auto;
+}
+
+.mcp-preview pre {
+  overflow-wrap: anywhere;
+}
+
+.extensions-settings .extension-row--mcp .extension-import__warning {
+  margin: 8px 0;
+  font-size: 11px;
+}

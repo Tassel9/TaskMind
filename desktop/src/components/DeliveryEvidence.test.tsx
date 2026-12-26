@@ -16,6 +16,30 @@ const report: VerificationReport = {
 }
 
 describe('交付核验', () => {
+  it('旧运行没有核验报告时标注未启用核验', () => {
+    const html = renderToStaticMarkup(<RunBadge status="completed" />)
+    expect(html).toContain('未启用核验')
+    expect(html).not.toContain('交付已核实')
+  })
+
+  it('文件和桌面核验分别展示，不可读控件保持待核实', () => {
+    const html = renderToStaticMarkup(<DeliveryEvidence report={{
+      ...report,
+      status: 'unknown',
+      checks: [
+        { name: 'file', status: 'satisfied', detail: '已回读工作区文件' },
+        { name: 'computer_type', status: 'unknown', detail: '无法确认目标控件身份' },
+        { name: 'scope', status: 'unknown', detail: '其他内容需复核' },
+      ],
+    }} />)
+    expect(html).toContain('输出文件')
+    expect(html).toContain('已满足')
+    expect(html).toContain('桌面输入')
+    expect(html).toContain('人工复核')
+    expect(html).toContain('交付待核实')
+    expect(html).not.toContain('/artifacts/')
+  })
+
   it('仅将符合要求的最终副本标为可下载，另报额外副本', () => {
     const html = renderToStaticMarkup(<DeliveryEvidence report={{
       ...report,

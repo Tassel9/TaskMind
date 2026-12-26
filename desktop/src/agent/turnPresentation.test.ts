@@ -59,7 +59,7 @@ describe('buildTurnView: tool timeline', () => {
     ])
     expect(view.tools).toHaveLength(1)
     expect(view.tools[0].state).toBe('done')
-    expect(view.tools[0].label).toBe('已输入 “测试”')
+    expect(view.tools[0].label).toBe('目标字段待核实')
     expect(view.toolCount).toBe(1)
     expect(view.durationMs).toBe(10_000)
   })
@@ -122,6 +122,52 @@ describe('buildTurnView: approval', () => {
 })
 
 describe('buildTurnView: verification', () => {
+  it('新窗口和新观察无法把未核实的输入改为已验证', () => {
+    const events = [
+      event({ type: 'tool_started', tool_call: toolCall('input', 'computer_type', {}) }),
+      event({ type: 'tool_completed', tool_result: {
+        tool_call_id: 'input', tool_name: 'computer_type', success: true, error: null,
+        output: '{"verification_status":"unverified"}', duration_ms: 10,
+      } }),
+      event({ type: 'tool_started', tool_call: toolCall('obs', 'computer_observe', {}) }),
+      event({ type: 'tool_completed', tool_result: {
+        tool_call_id: 'obs', tool_name: 'computer_observe', success: true, error: null,
+        output: '{"frontmost_verified":true}', duration_ms: 20,
+      } }),
+    ]
+    expect(buildTurnView(events).tools[0].verification).toBe('unverified')
+    expect(buildComputerContext(events, null).verification).toBe('等待验证')
+  })
+
+  it('同一控件错值展示不匹配，单独的 verified 字符串缺少目标回读', () => {
+    const mismatch = JSON.stringify({
+      observation_id: 'original', delivery_status: 'delivered', verification_status: 'mismatch',
+      metadata: { element_ref: 'e2', evidence: { mode: 'replace', same_target: true, value_matches: false } },
+    })
+    expect(toolDoneLabel('computer_type', { mode: 'replace', element_ref: 'e2' }, true, mismatch))
+      .toBe('目标字段值不匹配')
+    expect(toolDoneLabel('computer_type', {}, true, '{"verification_status":"verified"}'))
+      .toBe('目标字段待核实')
+  })
+  it.each([
+    ['e3', 'replace'], [undefined, 'replace'], ['e2', 'append'],
+  ])('回执控件或模式不一致时保留待核实 %s %s', (element_ref, mode) => {
+    const args = { element_ref: 'e2', mode: 'replace' }
+    const output = JSON.stringify({
+      success: true, observation_id: 'original', delivery_status: 'delivered',
+      verification_status: 'verified',
+      metadata: { element_ref, evidence: { mode, same_target: true, value_matches: true } },
+    })
+    const events = [
+      event({ type: 'tool_started', tool_call: toolCall('input', 'computer_type', args) }),
+      event({ type: 'tool_completed', tool_result: {
+        tool_call_id: 'input', tool_name: 'computer_type', success: true, error: null,
+        output, duration_ms: 10,
+      } }),
+    ]
+    expect(buildTurnView(events).tools[0].label).toBe('目标字段待核实')
+    expect(buildComputerContext(events, null).verification).toBe('等待验证')
+  })
   it('unverified computer 操作标记 unverified', () => {
     const view = buildTurnView([
       event({ type: 'tool_started', tool_call: toolCall('t1', 'computer_click', {}) }),
@@ -258,7 +304,7 @@ describe('label helpers', () => {
   })
 
   it('toolDoneLabel 完成/失败', () => {
-    expect(toolDoneLabel('computer_type', { text: 'x' }, true)).toBe('已输入 “x”')
+    expect(toolDoneLabel('computer_type', { text: 'x' }, true)).toBe('目标字段待核实')
     expect(toolDoneLabel('computer_type', { text: 'x' }, false)).toBe('输入失败')
   })
 })
@@ -287,7 +333,11 @@ describe('buildComputerContext', () => {
           tool_call_id: 't1',
           tool_name: 'computer_type',
           success: true,
-          output: '{"verification_status":"verified","execution_mode":"background_ax"}',
+          output: JSON.stringify({
+            success: true, observation_id: 'original', delivery_status: 'delivered',
+            verification_status: 'verified', execution_mode: 'background_ax',
+            metadata: { element_ref: 'e1', evidence: { mode: 'insert', same_target: true, value_matches: true } },
+          }),
           error: null,
           duration_ms: 20,
         },
@@ -307,7 +357,7 @@ describe('buildComputerContext', () => {
     })
     expect(context.target).toBe('Notepad')
     expect(context.window).toBe('Untitled')
-    expect(context.lastAction).toBe('已输入 “ TaskMind”')
+    expect(context.lastAction).toBe('已核对目标字段')
     expect(context.verification).toBe('已验证')
     expect(context.executionMode).toBe('background ax')
   })

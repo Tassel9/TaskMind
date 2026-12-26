@@ -13,6 +13,7 @@ from app.context import (
     ContextSummarizer,
     ConversationReducer,
     ConversationSummaryState,
+    ModelCapabilityRegistry,
     ModelContextSummarizer,
     RollingConversationSummary,
     SQLiteConversationSummaryStore,
@@ -531,6 +532,7 @@ async def test_invalid_model_summary_retries_once_and_counts_usage() -> None:
     assert result.summary_state is not None
     assert result.summary_state.summary.current_objective == "短目标"
     assert result.summary_usage.total_tokens == 30
+    assert result.summary_usage.model_calls == 2
     assert len(adapter.requests) == 2
     assert "唯一重试机会" in (adapter.requests[1].messages[0].content or "")
     schema_text = adapter.requests[0].messages[1].content or ""
@@ -567,3 +569,140 @@ async def test_summary_that_does_not_reduce_retries_once() -> None:
         "generated summary did not reduce the request context"
     )
     assert result.summary_usage.total_tokens == 25
+    assert result.summary_usage.model_calls == 2
+
+
+class _LengthEstimator:
+    def estimate_request(self, messages, **kwargs) -> int:
+        return _estimate(tuple(messages))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("headroom", "retry_length", "selected_length", "calls"),
+    [
+        (10, 10, 80, 1),  # 超软目标，已在硬预算内
+        (0, 10, 80, 1),  # 恰好达到硬上限
+        (-50, 10, 10, 2),  # 第二次可以放下
+        (-50, 60, 60, 2),  # 两次都超，保留较短的一次
+        (-50, 120, 80, 2),  # 重试更长
+        (-50, None, 80, 2),  # 重试无效，保留第一份及两次用量
+        (-100, 10, 80, 1),  # 固定内容能放下，空摘要模板也放不下
+        (-400, 10, 80, 1),  # 保留消息本身超限
+    ],
+)
+async def test_summary_retry_obeys_hard_input_budget(
+    headroom: int, retry_length: int | None, selected_length: int, calls: int
+) -> None:
+    def summary(length: int) -> RollingConversationSummary:
+        return RollingConversationSummary(
+            current_objective="a" * length, user_constraints=("Python",)
+        )
+
+    history = (*_history(5), *_tool_round("latest"))
+    current = Message(role=MessageRole.USER, content="保留本轮约束，仅使用 Python")
+    original = (*history, current)
+    original_copy = tuple(message.model_copy(deep=True) for message in original)
+    retained = (*history[-4:], current)
+    first = (history[0], summary(80).to_message(), *retained)
+    budget = _estimate(first) + headroom
+    capabilities = ModelCapabilityRegistry()
+    capabilities.register_override(
+        "fake", "fake-model", context_window=budget + 612, max_output_tokens=512
+    )
+    config = ProviderConfig(
+        provider="fake",
+        model="fake-model",
+        api_key=SecretStr("offline-key"),
+        api_style=ApiStyle.CHAT_COMPLETIONS,
+    )
+    adapter = SummaryModelAdapter(
+        config,
+        contents=[
+            summary(80).model_dump_json(),
+            summary(retry_length).model_dump_json() if retry_length else None,
+        ],
+    )
+    registry = ModelAdapterRegistry(ModelSettings(_env_file=None))
+    registry.register("fake", lambda _: adapter, config=config)
+    manager = ContextManager(
+        estimator=_LengthEstimator(),
+        registry=capabilities,
+        context_settings=ContextSettings(
+            _env_file=None, context_safety_margin_tokens=100
+        ),
+        conversation_reducer=ConversationReducer(
+            ModelContextSummarizer(registry, provider="fake"),
+            keep_recent_conversation_blocks=1,
+        ),
+    )
+    decision = await manager.prepare(
+        original, history_count=len(history), provider="fake", model="fake-model"
+    )
+
+    expected = (history[0], summary(selected_length).to_message(), *retained)
+    assert original == original_copy
+    assert decision.messages == expected
+    assert decision.input_budget == budget
+    assert decision.exceeds_input_budget is (_estimate(expected) > budget)
+    assert not decision.reached_target
+    assert decision.summary_state is not None
+    assert decision.summary_state.covered_message_count == len(history) - 4
+    assert len(adapter.requests) == decision.summary_usage.model_calls == calls
+    assert decision.summary_usage.total_tokens == 15 * calls
+    if calls == 2:
+        assert str(budget) in adapter.requests[1].messages[0].content
+        assert adapter.requests[0].messages[1] == adapter.requests[1].messages[1]
+    if retry_length is None:
+        assert "empty content" in decision.summary_error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["over_budget", "no_reduction", "invalid"])
+async def test_run_limit_blocks_summary_retry(outcome: str) -> None:
+    history = _history(5)
+    current = (Message(role=MessageRole.USER, content="继续"),)
+    prepared = (*history, *current)
+    config = ProviderConfig(
+        provider="fake",
+        model="fake-model",
+        api_key=SecretStr("offline-key"),
+        api_style=ApiStyle.CHAT_COMPLETIONS,
+    )
+    summary = RollingConversationSummary(
+        current_objective="a" * 150,
+        completed_work=(
+            tuple(str(i) + "b" * 75 for i in range(8))
+            if outcome == "no_reduction"
+            else ()
+        ),
+    )
+    adapter = SummaryModelAdapter(
+        config, contents=[summary.model_dump_json() if outcome != "invalid" else None]
+    )
+    registry = ModelAdapterRegistry(ModelSettings(_env_file=None))
+    registry.register("fake", lambda _: adapter, config=config)
+    result = await ConversationReducer(
+        ModelContextSummarizer(registry, provider="fake"),
+        keep_recent_conversation_blocks=1,
+    ).reduce(
+        raw_history=history,
+        prepared_messages=prepared,
+        current_messages=current,
+        previous_state=None,
+        initial_estimated_input_tokens=_estimate(prepared),
+        target_tokens=200,
+        input_budget=520,
+        estimate=_estimate,
+        can_retry_summary=lambda usage: usage.model_calls < 1,
+    )
+
+    assert len(adapter.requests) == result.summary_usage.model_calls == 1
+    assert result.summary_usage.total_tokens == 15
+    assert result.estimated_input_tokens > 520
+    if outcome == "over_budget":
+        assert result.summary_state is not None
+        assert result.messages[-3:] == prepared[-3:]
+    else:
+        assert result.summary_state is None
+        assert result.messages == prepared

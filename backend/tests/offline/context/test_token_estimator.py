@@ -199,6 +199,7 @@ class _EmptyContextManager(ContextManager):
         max_output_tokens=None,
         history_count=None,
         summary_state=None,
+        can_retry_summary=None,
     ):
         return ContextDecision(
             messages=tuple(messages),

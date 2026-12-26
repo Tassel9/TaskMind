@@ -760,6 +760,10 @@ def test_trace_get(make_app) -> None:
                 _rpc_call(websocket, 3, "trace.get", {"run_id": run_id})[0]
             )
             assert trace["run"]["run_id"] == run_id
+            budget = trace["usage"]["execution_budget"]
+            assert budget["model_calls"] == 1
+            assert budget["unknown_requests"] == 0
+            assert budget["chargeable_tokens"] == 15
             event_types = {event["type"] for event in trace["events"]}
             assert "agent_started" in event_types
             assert "agent_completed" in event_types
@@ -916,6 +920,83 @@ def test_automation_run_broadcasts_and_keeps_provenance(make_app) -> None:
 # ---------------------------------------------------------------------------
 # Desktop 断开不取消 Run
 # ---------------------------------------------------------------------------
+
+
+def test_reconnect_recovers_one_csv_receipt_without_repeating_tools(
+    make_app, tmp_path, monkeypatch
+) -> None:
+    app, application, adapter = make_app(responses=[
+        _model_response(tool_calls=(
+            ToolCall(id="w", name="write_file", arguments={
+                "path": "report.md", "content": "合计=30",
+            }),
+            ToolCall(id="p", name="artifact_publish", arguments={"path": "report.md"}),
+        )),
+        _model_response(content="DRAFT"),
+    ])
+    work = tmp_path / "workspace"
+    work.mkdir()
+    (work / "sales.csv").write_bytes(b"amount\n10\n20\n")
+    application.workspace_root = work
+    release = asyncio.Event()
+    ready = asyncio.Event()
+    complete = adapter.complete
+
+    async def hold_final(request):
+        if adapter.requests:
+            ready.set()
+            await asyncio.wait_for(release.wait(), 10)
+        return await complete(request)
+
+    monkeypatch.setattr(adapter, "complete", hold_final)
+    with TestClient(app) as client:
+        with client.websocket_connect("/rpc") as ws:
+            conv = _require_result(_rpc_call(ws, 1, "conversation.create")[0])
+            cid = conv["conversation"]["id"]
+            ws.send_text(_rpc_request(2, "conversation.send", {
+                "conversation_id": cid,
+                "content": "汇总并发布",
+                "delivery_requirement": {
+                    "path": "report.md", "create": True, "publish": True,
+                    "csv_sum": {"path": "sales.csv", "column": "amount"},
+                },
+            }))
+            started = _drain_until(ws, lambda m: (
+                m.get("method") == "agent.event"
+                and m["params"]["type"] == "agent_started"
+            ))
+            rid = started["params"]["run_id"]
+            client.portal.call(lambda: asyncio.wait_for(ready.wait(), 5))
+
+        with client.websocket_connect("/rpc") as ws:
+            params = {"run_id": rid}
+
+            def read(method):
+                return _require_result(_rpc_call(ws, 3, method, params)[0])
+
+            assert read("run.get")["run"]["status"] == "running"
+            client.portal.call(release.set)
+            client.portal.call(lambda: asyncio.wait_for(
+                application.run_manager.wait(rid), 5
+            ))
+            report = read("run.get")["run"]["verification"]
+            assert report["status"] == "satisfied" and report["artifact_id"]
+            assert report == read("run.get")["run"]["verification"]
+            trace = read("trace.get")
+            assert len(adapter.requests) == 2
+            assert [e["type"] for e in trace["events"]].count("agent_completed") == 1
+            assert [e["type"] for e in trace["events"]].count("tool_completed") == 2
+            assert len(report["operation_ids"]) == 2
+            history = []
+            for _ in range(100):
+                history = _require_result(_rpc_call(
+                    ws, 4, "conversation.get", {"conversation_id": cid}
+                )[0])["messages"]
+                if history:
+                    break
+                time.sleep(0.01)
+            assert sum(report["artifact_id"] in (m["content"] or "")
+                       for m in history if m["role"] == "assistant") == 1
 
 
 def test_disconnect_does_not_cancel_running_run(make_app) -> None:

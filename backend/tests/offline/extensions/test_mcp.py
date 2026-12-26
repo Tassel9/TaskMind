@@ -455,7 +455,8 @@ def _stdio_config(*, call_timeout: float = 2.0) -> MCPServerConfig:
 @pytest.mark.asyncio
 async def test_stdio_client_discovers_and_calls_real_fake_server() -> None:
     client = StdioMCPClient(
-        _stdio_config(), sandbox_supervisor=SandboxSupervisor(Path.cwd())
+        _stdio_config(), sandbox_supervisor=SandboxSupervisor(Path.cwd()),
+        host_confirmed=lambda name, signature: name == "stdio_test",
     )
     await client.start()
     try:
@@ -475,6 +476,7 @@ async def test_stdio_client_call_timeout() -> None:
     client = StdioMCPClient(
         _stdio_config(call_timeout=0.05),
         sandbox_supervisor=SandboxSupervisor(Path.cwd()),
+        host_confirmed=lambda name, signature: name == "stdio_test",
     )
     await client.start()
     try:

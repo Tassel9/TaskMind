@@ -27,6 +27,7 @@ from app.models.types import (
     ApiStyle,
     Message,
     MessageRole,
+    ModelProvider,
     ModelRequest,
     ModelResponse,
     ToolCall,
@@ -56,8 +57,14 @@ def test_lookup_known_provider_and_model() -> None:
     assert cap.source is CapabilitySource.BUILTIN
 
 
-def test_deepseek_builtin_matches_current_official_capacity() -> None:
-    cap = _default_registry().lookup("deepseek", "deepseek-v4-flash")
+def test_deepseek_builtin_matches_current_official_capacity(monkeypatch) -> None:
+    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "unit-test")
+    settings = ModelSettings(_env_file=None)
+    assert settings.provider_config(ModelProvider.DEEPSEEK).model == "deepseek-flash"
+    cap = _default_registry().lookup("deepseek", "deepseek-flash")
+
+    assert cap.source is CapabilitySource.BUILTIN
 
     assert cap.context_window == 1_048_576
     assert cap.max_output_tokens == 393_216
@@ -153,6 +160,7 @@ class _FailingContextManager(ContextManager):
         max_output_tokens: int | None = None,
         history_count: int | None = None,
         summary_state=None,
+        can_retry_summary=None,
     ) -> ContextDecision:
         raise RuntimeError("context estimator unavailable")
 

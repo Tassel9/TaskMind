@@ -1,0 +1,50 @@
+.composer__delivery {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.composer__delivery:hover { color: var(--text-primary); background: var(--accent-soft); }
+
+.delivery-dialog {
+  width: min(510px, 92vw);
+  max-height: 88vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  padding: 22px;
+  color: var(--text-primary);
+  background: var(--surface);
+  box-shadow: var(--shadow-composer);
+}
+.delivery-dialog::backdrop { background: rgba(24, 24, 27, .24); }
+.delivery-dialog h3 { margin: 0 0 6px; font-size: 16px; }
+.delivery-dialog p { margin: 0; color: var(--text-secondary); line-height: 1.6; font-size: 12px; }
+.delivery-dialog [role="alert"] { color: var(--danger); }
+.delivery-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 14px;
+  margin-block: 18px;
+}
+.delivery-wide { grid-column: 1 / -1; }
+.delivery-fields label { display: grid; gap: 6px; min-width: 0; }
+.delivery-fields :is(input:not([type="checkbox"]), textarea, select) {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 8px;
+  min-width: 0;
+  color: var(--text-primary);
+  background: var(--surface);
+}
+.delivery-fields textarea { resize: vertical; }
+.delivery-fields .delivery-checkbox { display: flex; align-items: center; }
+.delivery-checkbox input { margin: 0; accent-color: var(--accent); }
+.delivery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.delivery-actions button:first-child { margin-right: auto; }

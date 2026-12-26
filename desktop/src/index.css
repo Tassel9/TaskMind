@@ -1388,7 +1388,17 @@ summary:focus-visible {
 }
 .delivery-evidence summary { cursor: pointer; }
 .delivery-evidence ul { list-style: none; padding: 0; margin-block: 8px; }
-.delivery-evidence li span { font-weight: 600; margin-right: 6px; }
+.delivery-evidence li {
+  display: grid;
+  grid-template-columns: minmax(4em, auto) 3em;
+  justify-content: start;
+  align-items: baseline;
+  column-gap: 10px;
+  padding: 5px 0;
+  border-top: 1px solid var(--border);
+}
+.delivery-evidence li div { grid-column: 1 / -1; color: var(--text-secondary); }
+.delivery-evidence li span { font-weight: 600; }
 .delivery-evidence p { margin-block: 6px 0; color: var(--text-secondary); }
 .delivery-evidence[data-status="satisfied"] strong,
 .delivery-evidence li[data-status="satisfied"] span { color: var(--success); }

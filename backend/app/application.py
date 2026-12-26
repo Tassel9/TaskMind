@@ -18,6 +18,7 @@ CLI（``app.models.chat``）与 TaskMind Host（``app.server``）共用这一份
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -250,7 +251,9 @@ class Application:
         self.tasks_dir = Path(tasks_dir).expanduser().resolve()
         self.workspace_root = workspace_root_path(workspace_root)
         self.mcp_config = Path(mcp_config).expanduser().resolve()
-        self.mcp_config_store = MCPConfigurationStore(self.mcp_config)
+        self.mcp_config_store = MCPConfigurationStore(
+            self.mcp_config, trust_db=self.database.parent / "mcp-host-trust.sqlite3"
+        )
         self.memory_dir = (
             Path(memory_dir).expanduser().resolve() if memory_dir is not None else None
         )
@@ -406,6 +409,9 @@ class Application:
                 rule_label_factory=describe_safe_rule,
             )
 
+        from app.sandbox.windows import recover_orphaned_sessions
+
+        await asyncio.to_thread(recover_orphaned_sessions)
         sandbox_supervisor = SandboxSupervisor(self.workspace_root)
         tool_registry = build_builtin_tool_registry(
             self.workspace_root,
@@ -561,6 +567,7 @@ class Application:
             mcp_manager = MCPClientManager(
                 mcp_settings.servers,
                 sandbox_supervisor=sandbox_supervisor,
+                host_confirmed=self.mcp_config_store.host_confirmed,
             )
             mcp_statuses = await mcp_manager.start(tool_registry)
         except MCPConfigurationError as exc:

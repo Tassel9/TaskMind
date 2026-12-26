@@ -39,6 +39,8 @@ export default function UsageInspector({
     return <EmptyState title="暂无 Usage 数据" hint="Trace 加载后会显示完整 Provider 用量。" />
   }
   const main = summary.main_agent
+  const budget = summary.execution_budget
+  const unknown = budget?.unknown_requests ?? summary.run_budget_unknown_requests
   const cacheKnown = main.cached_input_tokens !== null
     && main.cached_input_tokens !== undefined
 
@@ -62,8 +64,18 @@ export default function UsageInspector({
       <div className="usage-budget">
         <div className="usage-heading">
           <div><h3>Run Budget</h3><span>{summary.run_budget_status}</span></div>
-          <strong className="mono">{formatTokens(summary.main_agent_chargeable_tokens)} budgeted</strong>
+          <strong className="mono">
+            {formatTokens(budget?.chargeable_tokens ?? summary.main_agent_chargeable_tokens)} budgeted
+          </strong>
         </div>
+        {budget ? (
+          <p className="usage-note">
+            执行链已占用 {budget.model_calls} 次调用，含摘要、委派和恢复。本次 Run 的用量单独列在下方。
+          </p>
+        ) : null}
+        {unknown ? (
+          <p className="usage-note">{unknown} 次请求的 Token 用量待确认，预算中已保留调用次数。</p>
+        ) : null}
         <p className="usage-note">
           Token {summary.run_budget_warning_tokens === null ? '—' : formatTokens(summary.run_budget_warning_tokens)}
           {' → '}{summary.run_budget_finalization_tokens === null ? '—' : formatTokens(summary.run_budget_finalization_tokens)}
@@ -75,13 +87,18 @@ export default function UsageInspector({
         </p>
       </div>
       <div className="usage-post-run">
+        {summary.unattributed && hasUsage(summary.unattributed) ? (
+          <PostRunRow label="来源待核实" usage={summary.unattributed} />
+        ) : null}
         <PostRunRow
           label="Context Summary"
           usage={summary.context_summary}
           status={
-            summary.context_summary_status === 'not_run'
-              ? 'Not run'
-              : `${summary.context_summary_provider ?? '—'} / ${summary.context_summary_model ?? 'default'} · ${Math.round(summary.context_summary_duration_ms)} ms`
+            summary.context_summary_status === 'unknown'
+              ? '未确认'
+              : summary.context_summary_status === 'not_run'
+                ? 'Not run'
+                : `${summary.context_summary_provider ?? '—'} / ${summary.context_summary_model ?? 'default'} · ${Math.round(summary.context_summary_duration_ms)} ms`
           }
         />
         <PostRunRow
@@ -99,7 +116,8 @@ export default function UsageInspector({
         <div><span>Provider Total</span><small>{summary.provider_total.model_calls ?? 0} calls</small></div>
         <strong className="mono">{formatTokens(summary.provider_total.total_tokens)}</strong>
       </div>
-      {!hasUsage(summary.context_summary) && !hasUsage(summary.memory_reflection) && !hasUsage(summary.memory_maintenance) ? (
+      {!unknown && !(summary.unattributed && hasUsage(summary.unattributed))
+        && !hasUsage(summary.context_summary) && !hasUsage(summary.memory_reflection) && !hasUsage(summary.memory_maintenance) ? (
         <p className="usage-note">本 Run 没有产生辅助模型或 Post-Run 模型开销。</p>
       ) : null}
     </section>

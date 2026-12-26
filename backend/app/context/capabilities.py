@@ -59,6 +59,8 @@ _BUILTIN_MODELS: dict[tuple[str, str], tuple[int, int]] = {
     ("openai", "gpt-5.4-mini"): (200_000, 16_384),
     ("openai", "gpt-4o-mini"): (128_000, 16_384),
     ("qwen", "qwen3.7-plus"): (1_000_000, 65_536),
+    ("deepseek", "deepseek-flash"): (1_048_576, 393_216),
+    # Alias retained for archived traces and explicitly configured legacy clients.
     ("deepseek", "deepseek-v4-flash"): (1_048_576, 393_216),
     ("anthropic", "claude-sonnet-4-6"): (200_000, 16_384),
 }

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
+from app.agent.budget_scope import current_budget_scope
 from app.models.types import Message, MessageRole, ModelUsage, add_model_usage
 
 from ..blocks import (
@@ -19,6 +20,7 @@ from ..summarizer import ContextSummarizer, SummaryGenerationError
 from ..summary import (
     SUMMARY_MESSAGE_NAME,
     ConversationSummaryState,
+    RollingConversationSummary,
 )
 
 TokenCounter = Callable[[tuple[Message, ...]], int]
@@ -93,8 +95,10 @@ class ConversationReducer:
         initial_estimated_input_tokens: int,
         target_tokens: int,
         estimate: TokenCounter,
+        input_budget: int | None = None,
+        can_retry_summary: Callable[[ModelUsage], bool] | None = None,
     ) -> ConversationReductionResult:
-        """摘要可覆盖的最旧前缀；失败时原样返回 prepared_messages。"""
+        """摘要最旧前缀。软目标用于观测，硬输入上限决定是否需要更短的摘要。"""
 
         raw = tuple(raw_history)
         prepared = tuple(prepared_messages)
@@ -147,8 +151,33 @@ class ConversationReducer:
         )
         total_usage = ModelUsage()
         last_error = "summary generation failed"
+        best: ConversationReductionResult | None = None
         started = time.perf_counter()
         for attempt in range(2):
+            if attempt:
+                if can_retry_summary is not None and not can_retry_summary(total_usage):
+                    break
+                if (
+                    input_budget is not None
+                    and initial_estimated_input_tokens > input_budget
+                ):
+                    # 保持原有覆盖范围，连空摘要模板和保留消息都放不下时跳过重试。
+                    minimum = _replace_covered_prefix(
+                        prepared,
+                        raw[covered:cutoff],
+                        ConversationSummaryState(
+                            summary=RollingConversationSummary(),
+                            covered_message_count=cutoff,
+                        ),
+                    )
+                    if estimate(minimum) >= input_budget:
+                        break
+            scope = current_budget_scope.get()
+            if scope is not None:
+                request_id = await scope.reserve("summary")
+                if request_id is None:
+                    last_error = "summary request would exceed the shared run budget"
+                    break
             try:
                 generated = (
                     await self._summarizer.summarize(
@@ -165,10 +194,19 @@ class ConversationReducer:
                     )
                 )
             except Exception as exc:
-                total_usage = _add_usage(total_usage, _error_usage(exc))
+                error_usage = _error_usage(exc)
+                if scope is not None:
+                    if isinstance(exc, SummaryGenerationError):
+                        await scope.settle(request_id, error_usage)
+                    scope.ensure_active()
+                total_usage = _add_usage(total_usage, error_usage)
                 last_error = f"{type(exc).__name__}: {exc}"
+                if best is not None:
+                    best = replace(best, error=last_error)
                 continue
 
+            if scope is not None:
+                await scope.settle(request_id, generated.usage)
             total_usage = _add_usage(total_usage, generated.usage)
             new_state = ConversationSummaryState(
                 summary=generated.summary,
@@ -180,20 +218,32 @@ class ConversationReducer:
                 new_state,
             )
             estimated = estimate(reduced_messages)
-            if estimated < initial_estimated_input_tokens:
-                return ConversationReductionResult(
+            if estimated >= initial_estimated_input_tokens:
+                last_error = "generated summary did not reduce the request context"
+                continue
+            if best is None or estimated < best.estimated_input_tokens:
+                best = ConversationReductionResult(
                     messages=reduced_messages,
                     estimated_input_tokens=estimated,
                     summary_state=new_state,
                     summarized_conversation_blocks=len(summary_blocks),
-                    summary_usage=total_usage,
                     summary_provider=self.summary_provider,
                     summary_model=self.summary_model,
-                    summary_duration_ms=(time.perf_counter() - started) * 1000,
                     reached_target=estimated <= target_tokens,
                 )
-            last_error = "generated summary did not reduce the request context"
+            if input_budget is None or estimated <= input_budget:
+                break
+            last_error = (
+                f"摘要后估算输入为 {estimated} tokens，硬上限为 {input_budget}，"
+                f"请再缩短至少 {estimated - input_budget} tokens，优先删除重复细节"
+            )
 
+        if best is not None:
+            return replace(
+                best,
+                summary_usage=total_usage,
+                summary_duration_ms=(time.perf_counter() - started) * 1000,
+            )
         return self._unchanged(
             prepared,
             previous_state,
@@ -246,6 +296,11 @@ def _optional_text(value: object) -> str | None:
 
 
 def _add_usage(left: ModelUsage, right: ModelUsage) -> ModelUsage:
+    # 旧适配器只返回 Token。逐次补齐调用数，合并后再推断会少算重试。
+    if not right.model_calls and (
+        right.input_tokens or right.output_tokens or right.total_tokens
+    ):
+        right = right.model_copy(update={"model_calls": 1})
     return add_model_usage(left, right)
 
 

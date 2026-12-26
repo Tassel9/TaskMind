@@ -13,7 +13,7 @@ import {
 } from '../api/conversations'
 import { cancelRun, interruptRun, listRuns, recoverRun } from '../api/runs'
 import { getTask, listTasks, planAccept, planReject } from '../api/tasks'
-import type { AgentMode, Message, Run, Task, VerificationReport } from '../api/types'
+import type { AgentMode, ApprovalScope, DeliveryRequirement, Message, Run, Task, VerificationReport } from '../api/types'
 import { latestRunId } from '../agent/runAnalysis'
 import { buildTurnView } from '../agent/turnPresentation'
 import { chatShouldShowApproval } from '../approval/computerApproval'
@@ -64,9 +64,15 @@ export default function ChatPage({
   const [selectedId, setSelectedId] = useState<string | null>(
     initialConversationId ?? null,
   )
+  const activeConversationRef = useRef(selectedId)
+  activeConversationRef.current = selectedId
   const [lastRunId, setLastRunId] = useState<string | null>(null)
   const [mode, setMode] = useState<AgentMode>('normal')
-  const [draft, setDraft] = useState('')
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const draft = selectedId ? drafts[selectedId] ?? '' : ''
+  const setDraft = (value: string): void => {
+    if (selectedId) setDrafts((prev) => ({ ...prev, [selectedId]: value }))
+  }
   const [conversationSidebarOpen, setConversationSidebarOpen] = useState(true)
   const [runInspectorOpen, setRunInspectorOpen] = useState(false)
   const [planTask, setPlanTask] = useState<Task | null>(null)
@@ -99,6 +105,10 @@ export default function ChatPage({
   useEffect(() => {
     if (initialConversationId && initialConversationId !== selectedId) {
       setSelectedId(initialConversationId)
+      setLastRunId(null)
+      setPlanResolved(null)
+      setPlanTask(null)
+      setLiveTurnActive(false)
     }
   }, [initialConversationId, selectedId])
 
@@ -211,9 +221,9 @@ export default function ChatPage({
   const artifacts = artifactsQuery.data ?? []
 
   const resolveApprovalMutation = useMutation({
-    mutationFn: (action: { id: string; decision: 'approve' | 'deny' }) =>
+    mutationFn: (action: { id: string; decision: 'approve' | 'deny'; scope?: ApprovalScope }) =>
       action.decision === 'approve'
-        ? approveApproval(action.id)
+        ? approveApproval(action.id, action.scope)
         : denyApproval(action.id),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['chat-approvals'] })
@@ -248,6 +258,11 @@ export default function ChatPage({
   const deleteConversationAction = async (id: string): Promise<void> => {
     try {
       await deleteConversation(id)
+      setDrafts((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
       if (id === selectedId) {
         const next = conversations.find((c) => c.id !== id)?.id ?? null
         selectConversation(next)
@@ -272,34 +287,37 @@ export default function ChatPage({
       conversationId,
       content,
       sendMode,
+      delivery,
     }: {
       conversationId: string
       content: string
       sendMode: AgentMode
-    }) => sendMessage(conversationId, content, sendMode),
-    onSuccess: async (data) => {
+      delivery?: DeliveryRequirement
+    }) => sendMessage(conversationId, content, sendMode, delivery),
+    onSuccess: async (data, { conversationId }) => {
       syncRuns([data.run])
-      setLastRunId(data.run.id)
-      setPlanResolved(null)
-      if (data.run.mode === 'plan' && data.plan_task_id) {
-        try {
-          setPlanTask(await getTask(data.plan_task_id))
-        } catch {
-          setPlanTask(null)
-        }
-      } else {
+      // 切换会话后到达的回执仍归原运行，不覆盖当前聊天的核验、计划或审批。
+      if (activeConversationRef.current === conversationId) {
+        setLastRunId(data.run.id)
+        setPlanResolved(null)
         setPlanTask(null)
+        if (data.run.mode === 'plan' && data.plan_task_id) {
+          const plan = await getTask(data.plan_task_id).catch(() => null)
+          if (activeConversationRef.current === conversationId) setPlanTask(plan)
+        }
       }
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['conversation', selectedId] }),
+        queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] }),
         queryClient.invalidateQueries({ queryKey: ['conversations'] }),
         queryClient.invalidateQueries({ queryKey: ['runs'] }),
         queryClient.invalidateQueries({ queryKey: ['chat-artifacts'] }),
-        queryClient.invalidateQueries({ queryKey: ['tasks', selectedId] }),
+        queryClient.invalidateQueries({ queryKey: ['tasks', conversationId] }),
       ])
     },
-    onError: (error: unknown) => {
-      setSendError(error instanceof Error ? error.message : String(error))
+    onError: (error: unknown, { conversationId }) => {
+      if (activeConversationRef.current === conversationId) {
+        setSendError(error instanceof Error ? error.message : String(error))
+      }
     },
     onSettled: () => setOptimisticMessage(null),
   })
@@ -361,7 +379,7 @@ export default function ChatPage({
     try {
       const result = await recoverRun(activeRunId)
       syncRuns([result.run])
-      setLastRunId(result.run.id)
+      if (activeConversationRef.current === selectedId) setLastRunId(result.run.id)
       void queryClient.invalidateQueries({ queryKey: ['runs'] })
       void queryClient.invalidateQueries({ queryKey: ['conversation', selectedId] })
     } catch (error) {
@@ -617,7 +635,7 @@ export default function ChatPage({
               <ApprovalCard
                 approval={pendingApproval}
                 busy={resolveApprovalMutation.isPending}
-                onApprove={(id) => resolveApprovalMutation.mutate({ id, decision: 'approve' })}
+                onApprove={(id, scope) => resolveApprovalMutation.mutate({ id, decision: 'approve', scope })}
                 onDeny={(id) => resolveApprovalMutation.mutate({ id, decision: 'deny' })}
               />
             ) : null}
@@ -636,6 +654,7 @@ export default function ChatPage({
         </div>
 
         <Composer
+          key={selectedId}
           disabled={selectedId === null}
           sending={sendMutation.isPending}
           running={isRunning}
@@ -645,7 +664,7 @@ export default function ChatPage({
           value={draft}
           onValueChange={setDraft}
           commands={composerCommands}
-          onSend={async (content) => {
+          onSend={async (content, delivery) => {
             if (!selectedId) return
             setSendError(null)
             setLastRunId(null)
@@ -663,6 +682,7 @@ export default function ChatPage({
               conversationId: selectedId,
               content,
               sendMode: mode,
+              delivery,
             })
           }}
           />

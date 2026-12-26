@@ -7,9 +7,12 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.models.types import ToolDefinition
+from app.harness.identifier import unique_identifier
+from app.harness.strategies import Strategy, active, mark, observe
+from app.models.types import AgentMode, ToolDefinition
 
 from .base import BaseTool
+from .hooks import ToolExecutionContext
 from .registry import ToolRegistry
 
 TOOL_SEARCH_NAME = "tool_search"
@@ -40,20 +43,35 @@ class ToolCatalog:
     def __init__(self, registry: ToolRegistry) -> None:
         self._registry = registry
 
-    def search(self, query: str, *, limit: int = 5) -> tuple[ToolCatalogMatch, ...]:
+    def search(
+        self,
+        query: str,
+        *,
+        limit: int = 5,
+        mode: AgentMode = AgentMode.NORMAL,
+        allowed_tools: frozenset[str] | None = None,
+    ) -> tuple[ToolCatalogMatch, ...]:
         normalized_query = " ".join(query.casefold().split())
         if not normalized_query:
             raise ValueError("query 不能为空")
         if not 1 <= limit <= 5:
             raise ValueError("limit 必须在 1 到 5 之间")
 
-        matches: list[ToolCatalogMatch] = []
+        allowed = self._registry.allowed_names_for_mode(
+            mode, allowed_tools=allowed_tools
+        )
+        visible = {}
         for name in self._registry.deferred_names():
-            definition = self._registry.get(name).definition
-            if not definition.permission.model_visible():
-                continue
+            if name in allowed:
+                definition = self._registry.get(name).definition
+                if definition.permission.model_visible():
+                    visible[name] = definition
+        exact = unique_identifier(query, visible) if mode is AgentMode.NORMAL else None
+        matches: list[ToolCatalogMatch] = []
+        selected = None
+        for name, definition in visible.items():
             score = _relevance_score(normalized_query, definition)
-            if score <= 0:
+            if score <= 0 and name != exact:
                 continue
             properties = definition.parameters.get("properties", {})
             parameter_names = (
@@ -61,16 +79,24 @@ class ToolCatalog:
                 if isinstance(properties, dict)
                 else ()
             )
-            matches.append(
-                ToolCatalogMatch(
-                    name=name,
-                    description=_compact_text(definition.description, max_chars=500),
-                    parameter_names=parameter_names,
-                    score=score,
-                )
+            match = ToolCatalogMatch(
+                name=name,
+                description=_compact_text(definition.description, max_chars=500),
+                parameter_names=parameter_names,
+                score=score,
             )
+            if name == exact:
+                selected = match
+            if score > 0:
+                matches.append(match)
         matches.sort(key=lambda item: (-item.score, item.name))
-        return tuple(matches[:limit])
+        ranked = tuple(matches[:limit])
+        if selected is not None and ranked != (selected,):
+            observe(Strategy.TOOL)
+            if active(Strategy.TOOL):
+                mark(Strategy.TOOL)
+                return (selected,)
+        return ranked
 
 
 class ToolSearchTool(BaseTool):
@@ -110,13 +136,33 @@ class ToolSearchTool(BaseTool):
         self._catalog = ToolCatalog(registry)
 
     async def execute(self, arguments: dict[str, Any]) -> str:
+        return self._search(arguments, mode=AgentMode.NORMAL, allowed_tools=None)
+
+    async def execute_with_context(
+        self, arguments: dict[str, Any], context: ToolExecutionContext
+    ) -> str:
+        return self._search(
+            arguments,
+            mode=context.mode or AgentMode.NORMAL,
+            allowed_tools=context.metadata.get("skill_tool_scope"),
+        )
+
+    def _search(
+        self,
+        arguments: dict[str, Any],
+        *,
+        mode: AgentMode,
+        allowed_tools: frozenset[str] | None,
+    ) -> str:
         query = arguments.get("query")
         if not isinstance(query, str):
             raise TypeError("query 必须是字符串")
         limit = arguments.get("limit", 5)
         if isinstance(limit, bool) or not isinstance(limit, int):
             raise TypeError("limit 必须是整数")
-        matches = self._catalog.search(query, limit=limit)
+        matches = self._catalog.search(
+            query, limit=limit, mode=mode, allowed_tools=allowed_tools
+        )
         payload = {
             "query": query,
             "count": len(matches),
@@ -192,8 +238,7 @@ def _query_tokens(query: str) -> tuple[str, ...]:
             tokens.append(sequence)
         else:
             tokens.extend(
-                sequence[index : index + 2]
-                for index in range(len(sequence) - 1)
+                sequence[index : index + 2] for index in range(len(sequence) - 1)
             )
     return tuple(dict.fromkeys(token for token in tokens if len(token) >= 2))
 

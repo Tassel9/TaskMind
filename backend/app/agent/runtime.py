@@ -13,6 +13,8 @@ from app.checkpoint import (
     SQLiteCheckpointStore,
 )
 from app.context import ContextManager, ConversationSummaryState
+from app.harness.policy import Policy, configured_policy
+from app.harness.strategies import Strategy, activate, configured
 from app.memory import (
     MemoryMaintenanceReflector,
     MemoryManager,
@@ -46,6 +48,7 @@ from .budget import (
     RunBudget,
     RunBudgetConfig,
 )
+from .budget_scope import BudgetScope
 from .delivery import finalize_delivery
 from .event_stream import (
     STREAM_FINISHED as _STREAM_FINISHED,
@@ -105,6 +108,8 @@ class AgentRuntime:
         prefix_reuse_enabled: bool = True,
         verification_mode: str = "enforce",
         task_verification_mode: str | None = None,
+        harness_policy: Policy | str | None = None,
+        adaptive_strategy: Strategy | str | None = None,
     ) -> None:
         modes = {"observe", "enforce"}
         if (
@@ -113,6 +118,9 @@ class AgentRuntime:
         ):
             raise ValueError("verification mode must be observe or enforce")
         self._verify = verification_mode == "enforce"
+        self._strategy = (
+            configured() if adaptive_strategy is None else Strategy(adaptive_strategy)
+        )
         self._verify_tasks = (task_verification_mode or verification_mode) == "enforce"
         self._tool_registry = tool_registry
         self._task_context_provider = task_context_provider
@@ -155,6 +163,11 @@ class AgentRuntime:
             output_recorder=tool_output_recorder,
         )
         self._loop = AgentLoop(
+            harness_policy=(
+                configured_policy()
+                if harness_policy is None
+                else Policy(harness_policy)
+            ),
             model_registry=model_registry,
             tool_registry=tool_registry,
             tool_executor=self._tool_executor,
@@ -170,7 +183,6 @@ class AgentRuntime:
             memory_manager=memory_manager,
             skill_store=skill_store,
             skill_context_provider=skill_context_provider,
-            run_budget=self._run_budget,
             prefix_reuse_enabled=prefix_reuse_enabled,
         )
 
@@ -262,16 +274,32 @@ class AgentRuntime:
                     await reconcile_operations(
                         self._tool_registry, self._checkpoint_store, run_id
                     )
-                result = await self._loop.run(
-                    run_id,
-                    user_input,
-                    history=history,
-                    conversation_id=conversation_id,
-                    emitter=emitter,
-                    summary_state=summary_state,
-                    recovery_checkpoint=recovery_checkpoint,
-                    mode=mode,
+                scope = BudgetScope(
+                    run_id, self._run_budget,
+                    self._checkpoint_store.model_requests
+                    if self._checkpoint_store else None,
                 )
+                eligible = (
+                    mode == AgentMode.NORMAL and self._verify and not delivery
+                    and not recovery_checkpoint and scope.parent is None
+                )
+                strategy = self._strategy if eligible else Strategy.BASELINE
+                query = user_input if eligible else ""
+                with activate(strategy, query=query) as attempt:
+                    async with scope.activate(
+                        recovering=recovery_checkpoint is not None
+                    ):
+                        result = await self._loop.run(
+                            run_id,
+                            user_input,
+                            history=history,
+                            conversation_id=conversation_id,
+                            emitter=emitter,
+                            summary_state=summary_state,
+                            recovery_checkpoint=recovery_checkpoint,
+                            mode=mode,
+                            budget_scope=scope,
+                        )
                 if delivery:
                     result = await finalize_delivery(delivery, result, len(history))
                 elif recovery_checkpoint and self._checkpoint_store:
@@ -321,6 +349,12 @@ class AgentRuntime:
                 step=result.steps or None,
                 message=result.final_message,
                 usage=result.usage,
+                run_budget_unknown_requests=scope.unknown,
+                adaptive_hits=attempt.hits,
+                adaptive_eligible=eligible,
+                adaptive_signals=(
+                    tuple(sorted(attempt.observations)) if eligible else ()
+                ),
                 stop_reason=result.stop_reason,
                 error=result.error,
                 result=result,
@@ -354,6 +388,7 @@ class AgentRuntime:
         """以事件流方式执行任务，内部复用同一个 ``run()`` 循环。"""
 
         queue_handler = _QueueEventHandler()
+        consumer_closed = False
         handler: AgentEventHandler = queue_handler
         if event_handler is not None:
             handler = CompositeEventHandler(queue_handler, event_handler)
@@ -372,7 +407,9 @@ class AgentRuntime:
                     delivery_requirement=delivery_requirement,
                 )
             finally:
-                await queue_handler.finish()
+                # A full bounded queue cannot accept a sentinel after aclose().
+                if not consumer_closed:
+                    await queue_handler.finish()
 
         task = asyncio.create_task(execute())
         try:
@@ -384,6 +421,7 @@ class AgentRuntime:
                     yield item
             await task
         finally:
+            consumer_closed = True
             if not task.done():
                 task.cancel()
                 with suppress(asyncio.CancelledError):

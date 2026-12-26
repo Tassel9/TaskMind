@@ -51,6 +51,18 @@ describe('UsageInspector', () => {
     expect(html).toContain('≈39k')
     expect(html).toContain('26.2k budgeted')
     expect(html).toContain('Triggered by model_calls')
+    const ledger = renderToStaticMarkup(<UsageInspector summary={{
+      ...summary,
+      execution_budget: { model_calls: 11, chargeable_tokens: 31_000, unknown_requests: 1 },
+      context_summary_status: 'unknown',
+      unattributed: { input_tokens: 10, output_tokens: 5, total_tokens: 15, model_calls: 1 },
+    }} />)
+    expect(ledger).toContain('31k budgeted')
+    expect(ledger).toContain('执行链已占用 11 次调用')
+    expect(ledger).toContain('1 次请求的 Token 用量待确认')
+    expect(ledger).toContain('来源待核实')
+    expect(ledger).toContain('未确认')
+    expect(ledger).toContain('10 calls')
   })
 
   it('缓存字段未知时不显示成零', () => {

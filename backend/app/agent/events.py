@@ -13,6 +13,7 @@ from app.models.types import Message, ModelUsage, ToolCall, ToolResult
 from app.tools.approval import ApprovalDecision
 from app.verification import VerificationReport
 
+from .process_events import public_event_value
 from .result import AgentError, AgentResult, AgentStopReason
 
 
@@ -60,6 +61,13 @@ class AgentEvent(BaseModel):
     step: int | None = Field(default=None, ge=1)
     provider: str | None = None
     model: str | None = None
+    harness_policy: str | None = None
+    harness_fingerprint: str | None = None
+    adaptive_strategy: str | None = None
+    adaptive_version: str | None = None
+    adaptive_hits: int | None = Field(default=None, ge=0)
+    adaptive_signals: tuple[str, ...] = ()
+    adaptive_eligible: bool = False
     delta: str | None = None
     reasoning_delta: str | None = None
     message: Message | None = None
@@ -157,12 +165,19 @@ class AgentEvent(BaseModel):
     run_budget_reason: str | None = None
     run_budget_chargeable_tokens: int | None = Field(default=None, ge=0)
     run_budget_model_calls: int | None = Field(default=None, ge=0)
+    run_budget_unknown_requests: int | None = Field(default=None, ge=0)
     run_budget_warning_tokens: int | None = Field(default=None, ge=1)
     run_budget_finalization_tokens: int | None = Field(default=None, ge=1)
     run_budget_hard_tokens: int | None = Field(default=None, ge=1)
     run_budget_warning_model_calls: int | None = Field(default=None, ge=1)
     run_budget_finalization_model_calls: int | None = Field(default=None, ge=1)
     run_budget_hard_model_calls: int | None = Field(default=None, ge=1)
+
+    # Keep the original call and reply in the execution path. Events also
+    # carry copies inside model responses, tool rounds and the final result.
+    _public_process_data = field_validator(
+        "tool_call", "tool_result", "message", "result"
+    )(public_event_value)
 
     @field_validator("run_id")
     @classmethod

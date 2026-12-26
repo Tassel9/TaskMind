@@ -6,9 +6,9 @@ import hashlib
 import os
 from enum import StrEnum
 from pathlib import Path, PureWindowsPath
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def workspace_id(root: str | Path) -> str:
@@ -21,16 +21,8 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class DeliveryRequirement(_Frozen):
-    """仅由宿主提供。exact_content 是公开给模型的 UTF-8 文本，逐字节核对。"""
-
+class _WorkspaceFile(_Frozen):
     path: str
-    create: bool = False
-    require_write: bool = False
-    publish: bool | None = None  # None 不指定，False 明确无需发布
-    match_final: bool = True
-    exact_content: str | None = Field(default=None, max_length=100_000)
-    content_uncertain: bool = False
 
     @field_validator("path")
     @classmethod
@@ -61,6 +53,45 @@ class DeliveryRequirement(_Frozen):
         return path.as_posix()
 
 
+class CsvSum(_WorkspaceFile):
+    """授权读取的输入和计算规则。只向模型公开格式，不提供答案。"""
+
+    column: str = Field(min_length=1, max_length=128)
+    format: Literal["合计=整数"] = "合计=整数"
+
+    @model_validator(mode="after")
+    def check_source(self) -> Self:
+        if PureWindowsPath(self.path).suffix.lower() != ".csv" or any(
+            part.casefold() in {".ssh", ".aws", ".venv"}
+            for part in PureWindowsPath(self.path).parts
+        ):
+            raise ValueError("expected a CSV input in the workspace")
+        if self.column != self.column.strip() or not self.column.isprintable():
+            raise ValueError("invalid CSV column")
+        return self
+
+
+class DeliveryRequirement(_WorkspaceFile):
+    """仅由宿主提供。exact_content 是公开给模型的 UTF-8 文本，逐字节核对。"""
+
+    create: bool = False
+    require_write: bool = False
+    publish: bool | None = None  # None 不指定，False 明确无需发布
+    match_final: bool = True
+    exact_content: str | None = Field(default=None, max_length=100_000)
+    content_uncertain: bool = False
+    csv_sum: CsvSum | None = None
+
+    @model_validator(mode="after")
+    def check_business_rule(self) -> Self:
+        if self.csv_sum is not None and (
+            self.exact_content is not None
+            or PureWindowsPath(self.csv_sum.path) == PureWindowsPath(self.path)
+        ):
+            raise ValueError("conflicting constraints for CSV input or report")
+        return self
+
+
 class FrozenDelivery(_Frozen):
     """首个请求时的初态，恢复和 Task 更新只复用该版本。"""
 
@@ -70,6 +101,7 @@ class FrozenDelivery(_Frozen):
     requirement: DeliveryRequirement
     initial: Literal["missing", "present", "unknown"]
     initial_version: str | None = None
+    input_version: str | None = None
 
 
 class VerificationStatus(StrEnum):

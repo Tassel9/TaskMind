@@ -35,11 +35,13 @@ class ComputerRuntime(Protocol):
         self,
         text: str,
         element_ref: str | None = None,
+        *,
+        mode: str = "insert",
     ) -> ActionResult:
         """在当前焦点输入文本。
 
         ``element_ref`` 可选：指定本次 Observation 中的元素 ref 时，
-        先聚焦该元素（如编辑器 text_area）再输入，避免打进错误位置。
+        replace 替换全文，append 在原值后追加，旧客户端默认保留光标输入。
         """
         ...
 

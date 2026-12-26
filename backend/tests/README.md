@@ -6,6 +6,7 @@
 tests/
 ├── offline/       pytest 默认收集的离线测试
 ├── fixtures/      多个测试共享的固定夹具与假服务
+├── eval/          按需运行的真实模型与 Windows 原生验证
 └── eval_legacy/   已冻结的 Eval V1 实现、场景和历史报告
 ```
 
@@ -47,3 +48,29 @@ Eval Harness 自检仍属于离线 pytest：
 ```
 
 后续重新设计 Eval V2 时使用新的 `tests/eval/`，不要继续向 `eval_legacy/` 堆叠新抽象。
+
+## DeepSeek Flash 实际调用
+
+在 backend 目录运行下面的命令会向官方 DeepSeek API 发送合成任务并产生费用。使用项目当前配置的 `deepseek-flash`，不切换提供商。临时目录中的文件和托管副本会独立回读核验。第二条命令需要按[沙箱文档](../../docs/sandbox.md)编译本仓库测试程序并设置 `TASKMIND_TEST_PROBE`。
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m tests.eval.flash_sandbox --live
+.\.venv\Scripts\python.exe -B -X utf8 -m tests.eval.flash_sandbox --live --case mcp
+.\.venv\Scripts\python.exe -B -X utf8 -m tests.eval.flash_delivery --live
+```
+
+第一条覆盖普通发布、沙箱导入发布和审批拒绝。第二条覆盖工具检索与隔离 MCP 调用。这些检查采用固定的合成任务和受限测试审批器，不接入用户已安装的 MCP 或实际桌面操作。
+
+第三条验证 CSV 汇总发布、负数合计且明确不发布、写入后替换输入的故障注入。脚本输出合成文件的写入内容、工具错误和每组用量。完整验收条件见[交付核验](../../docs/runtime-verification.md)。
+
+Windows 可单独运行以下离线验证。脚本创建两个隐藏窗口，在自己的输入框中测试控件重排、免写、追加、密码框和跨窗目标。
+
+~~~powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m tests.eval.windows_input
+~~~
+
+## 自适应 Harness
+
+三项运行时策略覆盖工具检索、工具回执压缩及双来源只读拆解。用 `python -m tests.eval.axis_run --review <实验目录>` 离线复算。添加 `--runtime` 可让 `python -m app.harness` 从指定开发记录中提取三类候选。实测入口、配对规则及启用条件见[操作说明](../../docs/adaptive-harness.md)。
+
+在 backend 下运行 `python -m pytest tests/offline/harness`，使用固定模型响应验证开发轨迹归因、策略接入、恢复隔离和配对审核。已有实验可用 `python -m tests.eval.adaptive_harness --review <实验目录>` 离线复算。真实模型实验的费用、合成样本、目录要求以及策略启用与回退流程见[自适应 Harness](../../docs/adaptive-harness.md)。

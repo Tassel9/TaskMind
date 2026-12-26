@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+from collections.abc import Callable
 from contextlib import AsyncExitStack
 from typing import Any, Protocol
 
@@ -14,10 +15,13 @@ from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult
 
 from app.sandbox import SandboxLaunchSpec, SandboxSupervisor, SandboxUnavailableError
-from app.sandbox.windows import BACKEND, activate
+from app.sandbox.authorization import ExecutionInfo, digest, verify_launch
+from app.sandbox.preflight import prepare_mcp_launch
+from app.sandbox.windows import activate
 
 from .errors import MCPConnectionError, MCPToolCallError, MCPToolDiscoveryError
 from .models import MCPRemoteTool, MCPServerConfig
+from .trust import execution_for, host_execution
 
 _ENV_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _SAFE_INHERITED_ENVIRONMENT = (
@@ -55,12 +59,38 @@ class StdioMCPClient:
         config: MCPServerConfig,
         *,
         sandbox_supervisor: SandboxSupervisor | None = None,
+        host_confirmed: Callable[[str, str], bool] | None = None,
     ) -> None:
         self.config = config
         self.sandbox_supervisor = sandbox_supervisor
+        self._host_confirmed = host_confirmed
+        self._started_host_signature: str | None = None
+        self.handshake_ok: bool | None = None
         self._stack: AsyncExitStack | None = None
         self._session: ClientSession | None = None
         self.launch_spec: SandboxLaunchSpec | None = None
+
+    def _check_host(self, spec: SandboxLaunchSpec) -> str | None:
+        if spec.backend != "host":
+            return None
+        assert self.sandbox_supervisor is not None
+        identity = host_execution(self.config, self.sandbox_supervisor)
+        signature = identity.signature
+        if self._started_host_signature and signature != self._started_host_signature:
+            raise SandboxUnavailableError("宿主启动身份已变化，请重新确认并重启服务")
+        if (
+            identity.launch_sha256 != digest(spec.model_dump(mode="json"))
+            or self._host_confirmed is None
+            or not self._host_confirmed(self.config.name, signature)
+        ):
+            raise SandboxUnavailableError("请先在扩展设置中确认该程序的宿主启动权限")
+        return signature
+
+    def execution_info(self, name: str, arguments: dict[str, Any]) -> ExecutionInfo:
+        if not self.sandbox_supervisor or not self.launch_spec:
+            raise MCPConnectionError("MCP 服务尚未启动")
+        self._check_host(self.launch_spec)
+        return execution_for(self.config, self.sandbox_supervisor, arguments, tool=name)
 
     async def start(self) -> None:
         """启动子进程并完成 MCP initialize 握手。"""
@@ -68,14 +98,12 @@ class StdioMCPClient:
         if self._session is not None:
             return
         stack = AsyncExitStack()
+        self.handshake_ok = None
         try:
-            environment = _resolve_environment(self.config)
-            spec = self._prepare_launch(environment)
-            if spec.backend == BACKEND and self.config.env:
-                raise SandboxUnavailableError(
-                    "isolated MCP cannot inject custom environment"
-                )
+            spec = self._prepare_launch()
             assert self.sandbox_supervisor is not None
+            host_signature = self._check_host(spec)
+            verify_launch(spec)
             launch = stack.enter_context(
                 activate(
                     spec,
@@ -95,7 +123,9 @@ class StdioMCPClient:
                     )
                 )
                 session = await stack.enter_async_context(ClientSession(*streams))
+                self.handshake_ok = False
                 await session.initialize()
+                self.handshake_ok = True
         except asyncio.CancelledError:
             await _close_quietly(stack)
             raise
@@ -107,6 +137,7 @@ class StdioMCPClient:
         self._stack = stack
         self._session = session
         self.launch_spec = launch
+        self._started_host_signature = host_signature
 
     async def list_tools(self) -> tuple[MCPRemoteTool, ...]:
         """发现服务器暴露的全部工具。"""
@@ -133,6 +164,9 @@ class StdioMCPClient:
         """调用远端工具并把 MCP 内容转换为文本。"""
 
         session = self._require_session()
+        if self.launch_spec and self.launch_spec.backend == "host":
+            self._check_host(self.launch_spec)
+            verify_launch(self.launch_spec)
         try:
             async with asyncio.timeout(self.config.call_timeout_seconds):
                 result = await session.call_tool(name, arguments)
@@ -154,19 +188,15 @@ class StdioMCPClient:
         stack = self._stack
         self._stack = None
         self._session = None
+        self._started_host_signature = None
         if stack is not None:
             await stack.aclose()
 
-    def _prepare_launch(self, environment: dict[str, str]) -> SandboxLaunchSpec:
+    def _prepare_launch(self) -> SandboxLaunchSpec:
         if self.sandbox_supervisor is None:
+            _resolve_environment(self.config)
             raise SandboxUnavailableError("MCP requires a sandbox supervisor")
-        return self.sandbox_supervisor.prepare_launch(
-            command=self.config.command,
-            args=self.config.args,
-            env=environment,
-            cwd=self.config.cwd,
-            config=self.config.sandbox,
-        )
+        return prepare_mcp_launch(self.config, self.sandbox_supervisor)
 
     def _require_session(self) -> ClientSession:
         if self._session is None:

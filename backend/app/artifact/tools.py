@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from app.models.types import ToolDefinition, ToolPermission
-from app.tools.base import BaseTool
+from app.tools.base import BaseTool, ToolNotApplied
 from app.tools.hooks import ToolExecutionContext
 from app.tools.registry import ToolRegistry
 
@@ -85,11 +86,29 @@ class ArtifactPublishTool(BaseTool):
         description = arguments.get("description")
         description = str(description) if description is not None else None
 
+        from app.verification.session import current_delivery
+
+        session = current_delivery.get()
+        validate_copy = None
+        if session and session.enforce:
+            req = session.frozen.requirement
+            if req.publish is False:
+                raise ToolNotApplied("本任务明确要求不发布")
+            if req.csv_sum:
+                if (
+                    session.artifacts is not self._service
+                    or not isinstance(path, str)
+                    or Path(path) != Path(req.path)
+                ):
+                    raise ToolNotApplied("只可发布已确认的报告文件")
+                validate_copy = session.validate_copy
+
         if path is not None:
             artifact = await self._service.publish_file(
                 path=str(path),
                 operation_id=context.metadata.get("operation_id"),
                 expected_version=context.metadata.get("expected_version"),
+                validate_copy=validate_copy,
                 title=title,
                 description=description,
                 run_id=context.run_id,

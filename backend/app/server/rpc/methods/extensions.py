@@ -6,6 +6,7 @@ Renderer 只提交结构化字段；Host 负责生成 SKILL.md / mcp.json、执�
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from pydantic import ValidationError
@@ -15,7 +16,17 @@ from app.extensions import (
     apply_import_plan,
     parse_import_plan,
 )
-from app.mcp import MCPConfigurationError, MCPServerConfig
+from app.extensions.importer import mcp_validation_message
+from app.mcp import (
+    MCPConfigurationError,
+    MCPConfigurationStore,
+    MCPServerConfig,
+    MCPServerStatus,
+)
+from app.mcp.trust import host_execution
+from app.sandbox import SandboxFilesystemMode, SandboxNetworkMode, SandboxSupervisor
+from app.sandbox.authorization import digest
+from app.sandbox.preflight import preflight_mcp
 from app.skills import SkillScope
 
 from ..dispatcher import RpcContext, RpcDispatcher
@@ -28,9 +39,7 @@ async def extension_list(
 ) -> dict[str, Any]:
     del params
     skill_store = ctx.application.skill_store
-    skills = (
-        await skill_store.managed_catalog() if skill_store is not None else ()
-    )
+    skills = await skill_store.managed_catalog() if skill_store is not None else ()
     diagnostics = skill_store.diagnostics() if skill_store is not None else ()
 
     config_store = ctx.application.mcp_config_store
@@ -45,30 +54,18 @@ async def extension_list(
     statuses = {item.name: item for item in manager.statuses()} if manager else {}
     servers: list[dict[str, Any]] = []
     if settings is not None:
+        supervisor = SandboxSupervisor(ctx.application.workspace_root)
         for config in settings.servers:
-            status = statuses.get(config.name)
-            restart_required = config_store.restart_required(config.name)
+            # 重启前的握手和调用属于旧配置，不能算作新配置的验证结果。
+            status = (
+                None
+                if config_store.restart_required(config.name)
+                else statuses.get(config.name)
+            )
             servers.append(
-                {
-                    "name": config.name,
-                    "command": config.command,
-                    "args": list(config.args),
-                    "cwd": config.cwd,
-                    "enabled": config.enabled,
-                    "permission": config.permission.value,
-                    # 只返回变量名，避免 Renderer 获得配置中的实际 secret 值。
-                    "env_names": sorted(config.env),
-                    "sandbox": config.sandbox.model_dump(mode="json"),
-                    "sandboxed": status.sandboxed if status else None,
-                    "sandbox_backend": status.sandbox_backend if status else None,
-                    "state": (
-                        "restart_required"
-                        if restart_required or status is None
-                        else status.state.value
-                    ),
-                    "tool_names": list(status.tool_names) if status else [],
-                    "error": status.error if status else None,
-                }
+                await asyncio.to_thread(
+                    _server_dict, config, config_store, supervisor, status
+                )
             )
 
     return {
@@ -106,7 +103,6 @@ async def extension_import_preview(
 ) -> dict[str, Any]:
     """只解析并返回导入计划；不联网、不写文件、不执行命令。"""
 
-    del ctx
     try:
         scope = SkillScope(str(params.get("skill_scope", "project")))
         permission = _import_permission(params)
@@ -117,7 +113,17 @@ async def extension_import_preview(
         )
     except (ValueError, ExtensionImportError) as exc:
         raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, str(exc)) from exc
-    return {"plan": plan.public_dict()}
+    public = plan.public_dict()
+    if plan.mcp_servers:
+        supervisor = SandboxSupervisor(ctx.application.workspace_root)
+        servers = {server.name: server for server in plan.mcp_servers}
+        for item in public["items"]:
+            if item["kind"] == "mcp":
+                report = await asyncio.to_thread(
+                    preflight_mcp, servers[item["name"]], supervisor
+                )
+                item["preflight"] = report.model_dump(mode="json")
+    return {"plan": public}
 
 
 async def extension_import_apply(
@@ -145,6 +151,9 @@ async def extension_import_apply(
         )
         if plan.fingerprint != _require_str(params, "fingerprint"):
             raise ExtensionImportError("导入内容已变化，请重新生成预览")
+        # 整批先检查，避免其中一个 MCP 无效时已经下载并安装了 Skill。
+        for server in plan.mcp_servers:
+            await _require_supported(server, ctx)
         result = await apply_import_plan(
             plan,
             skill_store=skill_store,
@@ -237,69 +246,146 @@ async def skill_delete(
     return {"deleted": True, "name": name}
 
 
+def _installation(params: dict[str, Any]) -> MCPServerConfig:
+    try:
+        return MCPServerConfig.for_installation(params)
+    except ValidationError as exc:
+        raise JsonRpcError(
+            RpcErrorCode.INVALID_PARAMS, mcp_validation_message(exc)
+        ) from exc
+
+
+async def _require_supported(server: MCPServerConfig, ctx: RpcContext) -> None:
+    report = await asyncio.to_thread(
+        preflight_mcp, server, SandboxSupervisor(ctx.application.workspace_root)
+    )
+    if not report.supported:
+        raise JsonRpcError(
+            RpcErrorCode.INVALID_PARAMS,
+            f"MCP {server.name} " + "；".join((*report.reasons, *report.suggestions)),
+            report.model_dump(mode="json"),
+        )
+
+
+async def mcp_preflight(
+    params: dict[str, Any],
+    ctx: RpcContext,
+) -> dict[str, Any]:
+    """预检与保存共用新安装默认值和启动策略，不写配置、不启动。"""
+    report = await asyncio.to_thread(
+        preflight_mcp,
+        _installation(params),
+        SandboxSupervisor(ctx.application.workspace_root),
+    )
+    return report.model_dump(mode="json")
+
+
 async def mcp_add(
     params: dict[str, Any],
     ctx: RpcContext,
 ) -> dict[str, Any]:
+    server = _installation(params)
+    await _require_supported(server, ctx)
     try:
-        server = MCPServerConfig.model_validate(
-            {
-                "name": params.get("name"),
-                "transport": "stdio",
-                "command": params.get("command"),
-                "args": params.get("args", []),
-                "env": params.get("env", {}),
-                "cwd": params.get("cwd"),
-                "enabled": params.get("enabled", True),
-                "startup_timeout_seconds": params.get(
-                    "startup_timeout_seconds", 15.0
-                ),
-                "call_timeout_seconds": params.get(
-                    "call_timeout_seconds", 30.0
-                ),
-                "permission": params.get("permission", "human_approval"),
-                "sandbox": params.get("sandbox", {}),
-            }
-        )
         await ctx.application.mcp_config_store.add(server)
-    except (ValidationError, ValueError, MCPConfigurationError, OSError) as exc:
+    except (ValueError, MCPConfigurationError, OSError) as exc:
         raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, str(exc)) from exc
+    return await _saved_result(server, ctx)
+
+
+async def _saved_result(server: MCPServerConfig, ctx: RpcContext) -> dict[str, Any]:
+    store = ctx.application.mcp_config_store
     return {
-        "server": {
-            "name": server.name,
-            "command": server.command,
-            "args": list(server.args),
-            "cwd": server.cwd,
-            "enabled": server.enabled,
-            "permission": server.permission.value,
-            "env_names": sorted(server.env),
-            "sandbox": server.sandbox.model_dump(mode="json"),
-            "sandboxed": None,
-            "sandbox_backend": None,
-            "state": "restart_required",
-            "tool_names": [],
-            "error": None,
-        },
+        "server": await asyncio.to_thread(
+            _server_dict,
+            server,
+            store,
+            SandboxSupervisor(ctx.application.workspace_root),
+        ),
         "restart_required": True,
-        "config_path": str(ctx.application.mcp_config_store.path),
+        "config_path": str(store.path),
     }
+
+
+async def _stored_server(
+    params: dict[str, Any], store: MCPConfigurationStore
+) -> MCPServerConfig:
+    name = _require_str(params, "name")
+    for server in (await store.load()).servers:
+        if server.name == name:
+            return server
+    raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, f"找不到 MCP {name}")
 
 
 async def mcp_set_enabled(
     params: dict[str, Any],
     ctx: RpcContext,
 ) -> dict[str, Any]:
+    store = ctx.application.mcp_config_store
     try:
-        server = await ctx.application.mcp_config_store.set_enabled(
-            _require_str(params, "name"),
-            enabled=_require_bool(params, "enabled"),
-        )
-    except (KeyError, ValueError, MCPConfigurationError, OSError) as exc:
+        original = await _stored_server(params, store)
+        enabled = _require_bool(params, "enabled")
+        server = original.model_copy(update={"enabled": enabled})
+        if enabled:
+            await _require_supported(server, ctx)
+        await store.replace(original, server)
+    except (KeyError, ValueError, RuntimeError, OSError) as exc:
         raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, str(exc)) from exc
-    return {
-        "server": _server_dict(server, state="restart_required"),
-        "restart_required": True,
-    }
+    return await _saved_result(server, ctx)
+
+
+def _offline_config(server: MCPServerConfig) -> MCPServerConfig | None:
+    policy = server.sandbox
+    if policy.filesystem is SandboxFilesystemMode.HOST or (
+        policy.network is SandboxNetworkMode.DENIED and not policy.allowed_domains
+    ):
+        return None
+    offline = policy.model_copy(
+        update={"network": SandboxNetworkMode.DENIED, "allowed_domains": ()}
+    )
+    return server.model_copy(update={"sandbox": offline})
+
+
+async def mcp_set_offline(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
+    """仅修改用户确认的那一份配置的网络权限。"""
+    store = ctx.application.mcp_config_store
+    if params.get("confirmed") is not True:
+        raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "请先确认改为禁止联网")
+    try:
+        original = await _stored_server(params, store)
+        server = _offline_config(original)
+        if server is None or digest(original.model_dump(mode="json")) != _require_str(
+            params, "revision"
+        ):
+            raise ValueError("服务配置已变化，请刷新后重新确认")
+        await _require_supported(server, ctx)
+        await store.replace(original, server)
+    except (KeyError, ValueError, RuntimeError, OSError) as exc:
+        raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, str(exc)) from exc
+    return await _saved_result(server, ctx)
+
+
+async def mcp_confirm_host(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
+    """用户看到的启动身份必须与保存确认时重新解析的身份一致。"""
+    if params.get("confirmed") is not True:
+        raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "请先确认本机用户权限")
+    store = ctx.application.mcp_config_store
+    try:
+        server = await _stored_server(params, store)
+        if (
+            not server.enabled
+            or server.sandbox.filesystem is not SandboxFilesystemMode.HOST
+        ):
+            raise ValueError("请先选择已启用的 host 服务")
+        execution = await asyncio.to_thread(
+            host_execution, server, SandboxSupervisor(ctx.application.workspace_root)
+        )
+        if execution.signature != _require_str(params, "signature"):
+            raise ValueError("服务程序或配置已变化，请刷新后重新确认")
+        await store.confirm_host(server.name, execution.signature)
+    except (KeyError, ValueError, RuntimeError, OSError) as exc:
+        raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, str(exc)) from exc
+    return {"name": server.name, "restart_required": True}
 
 
 async def mcp_delete(
@@ -337,23 +423,62 @@ def _import_permission(params: dict[str, Any]) -> str:
 
 def _server_dict(
     server: MCPServerConfig,
-    *,
-    state: str,
+    store: MCPConfigurationStore,
+    supervisor: SandboxSupervisor,
+    status: MCPServerStatus | None = None,
 ) -> dict[str, Any]:
+    report = preflight_mcp(server, supervisor)
+    offline_revision = None
+    offline = _offline_config(server)
+    if (
+        not report.supported
+        and offline is not None
+        and preflight_mcp(offline, supervisor).supported
+    ):
+        offline_revision = digest(server.model_dump(mode="json"))
+
+    host = None
+    if server.enabled and report.supported and report.backend == "host":
+        try:
+            execution = host_execution(server, supervisor)
+            signature = execution.signature
+            host = {
+                "program": execution.program,
+                "program_sha256": execution.program_sha256,
+                "working_directory": execution.working_directory,
+                "workspace": execution.workspace,
+                "signature": signature,
+                "confirmed": store.host_confirmed(server.name, signature),
+            }
+        except (OSError, ValueError, RuntimeError) as exc:
+            # 单个程序不可读或变动时仍显示其他服务。
+            report = report.model_copy(
+                update={
+                    "supported": False,
+                    "reasons": (f"无法核验本机启动身份，{exc}",),
+                    "suggestions": ("请检查程序和启动确认记录后刷新",),
+                }
+            )
+
     return {
         "name": server.name,
         "command": server.command,
-        "args": list(server.args),
+        "argument_count": len(server.args),
         "cwd": server.cwd,
         "enabled": server.enabled,
         "permission": server.permission.value,
         "env_names": sorted(server.env),
         "sandbox": server.sandbox.model_dump(mode="json"),
-        "sandboxed": None,
-        "sandbox_backend": None,
-        "state": state,
-        "tool_names": [],
-        "error": None,
+        "preflight": report.model_dump(mode="json"),
+        "offline_revision": offline_revision,
+        "host": host,
+        "sandboxed": status.sandboxed if status else None,
+        "sandbox_backend": status.sandbox_backend if status else None,
+        "handshake_ok": status.handshake_ok if status else None,
+        "last_call_ok": status.last_call_ok if status else None,
+        "state": status.state.value if status else "restart_required",
+        "tool_names": list(status.tool_names) if status else [],
+        "error": status.error if status else None,
     }
 
 
@@ -364,6 +489,9 @@ def register(dispatcher: RpcDispatcher) -> None:
     dispatcher.register("skill.install", skill_install)
     dispatcher.register("skill.set_enabled", skill_set_enabled)
     dispatcher.register("skill.delete", skill_delete)
+    dispatcher.register("mcp.preflight", mcp_preflight)
+    dispatcher.register("mcp.confirm_host", mcp_confirm_host)
+    dispatcher.register("mcp.set_offline", mcp_set_offline)
     dispatcher.register("mcp.add", mcp_add)
     dispatcher.register("mcp.set_enabled", mcp_set_enabled)
     dispatcher.register("mcp.delete", mcp_delete)
@@ -374,8 +502,11 @@ __all__ = [
     "extension_import_apply",
     "extension_import_preview",
     "mcp_add",
+    "mcp_confirm_host",
     "mcp_delete",
+    "mcp_preflight",
     "mcp_set_enabled",
+    "mcp_set_offline",
     "register",
     "skill_delete",
     "skill_install",

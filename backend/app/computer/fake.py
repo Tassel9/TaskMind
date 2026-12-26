@@ -107,8 +107,12 @@ class FakeComputerRuntime:
         self,
         text: str,
         element_ref: str | None = None,
+        *,
+        mode: str = "insert",
     ) -> ActionResult:
         metadata: dict[str, Any] = {"text": text}
+        if mode != "insert":
+            metadata["mode"] = mode
         if element_ref is not None:
             metadata["element_ref"] = element_ref
         return self._record(

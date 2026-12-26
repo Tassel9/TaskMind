@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from app.harness.preview import preserve_row
+from app.harness.strategies import Strategy, active, current_query, mark, observe
 from app.models.types import Message, MessageRole
 
 from ..blocks import MessageBlock, ToolRoundBlock, partition_messages
@@ -67,6 +69,56 @@ class ToolReducer:
         最近若干工具轮作为当前工作证据保持完整；其余工具轮先截短结果，
         预算仍不足时再按最旧优先成组移除，绝不破坏工具调用协议。
         """
+        result = self._project(
+            messages,
+            tool_result_budget_tokens=tool_result_budget_tokens,
+            estimate_request=estimate_request,
+            estimate_tool_results=estimate_tool_results,
+            keep_recent_tool_rounds=keep_recent_tool_rounds,
+        )
+        if not result.compacted_tool_results or not current_query():
+            return result
+        # Leave protected rounds and all removal decisions to the original reducer.
+        updated = preserve_row(
+            messages,
+            result.messages,
+            current_query(),
+            estimate_tool_results,
+            self.tool_result_head_chars,
+            self.tool_result_tail_chars,
+        )
+        if updated is None:
+            return result
+        after = _estimate_tool_messages(
+            partition_messages(updated), estimate_tool_results
+        )
+        total = estimate_request(updated)
+        if (
+            after > result.tool_result_tokens_after
+            or total > result.estimated_input_tokens
+        ):
+            return result
+        observe(Strategy.CONTEXT)
+        if not active(Strategy.CONTEXT):
+            return result
+        mark(Strategy.CONTEXT)
+        return replace(
+            result,
+            messages=updated,
+            tool_result_tokens_after=after,
+            estimated_input_tokens=total,
+            reached_target=after <= tool_result_budget_tokens,
+        )
+
+    def _project(
+        self,
+        messages: Sequence[Message],
+        *,
+        tool_result_budget_tokens: int,
+        estimate_request: TokenCounter,
+        estimate_tool_results: TokenCounter,
+        keep_recent_tool_rounds: int | None,
+    ) -> ToolReductionResult:
 
         if tool_result_budget_tokens < 0:
             raise ValueError("tool_result_budget_tokens cannot be negative")

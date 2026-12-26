@@ -1,4 +1,4 @@
-"""Main Agent 单次 Run 的累计用量预算。"""
+"""主循环及其委派、恢复和上下文摘要的累计用量预算。"""
 
 from __future__ import annotations
 
@@ -28,10 +28,11 @@ class RunBudgetReason(StrEnum):
 
     TOKENS = "tokens"
     MODEL_CALLS = "model_calls"
+    PARENT_RESERVE = "parent_reserve"
 
 
 class RunBudgetConfig(BaseSettings):
-    """Run Budget V1 配置；只约束 Main Agent，不包含 Post-Run。"""
+    """运行预算覆盖执行链的关键路径，Post-Run 独立计量。"""
 
     model_config = SettingsConfigDict(
         env_file=_BACKEND_ENV_FILE,
@@ -177,6 +178,8 @@ class RunBudget:
 def chargeable_tokens(usage: ModelUsage) -> int:
     """计算 V1 预算 Token：未缓存输入（未知则全部输入）加输出。"""
 
+    if not usage.input_tokens and not usage.output_tokens:
+        return usage.total_tokens
     input_tokens = (
         usage.uncached_input_tokens
         if usage.uncached_input_tokens is not None

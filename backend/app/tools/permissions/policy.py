@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from urllib.parse import urlsplit
+
+from app.sandbox.authorization import ExecutionInfo, digest
 
 from .matchers import build_matcher
 from .models import ApprovalScope, PermissionEffect, PermissionRule, PermissionVerdict
@@ -24,24 +27,21 @@ class PermissionPolicyEngine:
         *,
         tool_name: str,
         arguments: dict,
-        scope_ids: Sequence[str],
+        scope_ids: Sequence[str] | Mapping[ApprovalScope, str | None],
+        execution_info: ExecutionInfo | None = None,
     ) -> PermissionVerdict:
         """评估一次工具调用；未命中任何规则时返回 ASK。"""
 
         matched_rules: list[PermissionRule] = []
-        rules = await self._store.list(scope_ids=tuple(scope_ids))
+        scoped = scope_ids if isinstance(scope_ids, Mapping) else None
+        ids = scoped.values() if scoped is not None else scope_ids
+        rules = await self._store.list(scope_ids=tuple(i for i in ids if i))
         for rule in rules:
             if rule.tool_name != tool_name:
                 continue
-            try:
-                matcher = build_matcher(rule.matcher_type, rule.matcher)
-            except ValueError:
+            if scoped is not None and scoped.get(rule.scope) != rule.scope_id:
                 continue
-            try:
-                matched = matcher.matches(arguments)
-            except Exception:
-                continue
-            if matched:
+            if _matches(rule, arguments, execution_info):
                 matched_rules.append(rule)
         if matched_rules:
             selected = max(matched_rules, key=_rule_priority)
@@ -57,6 +57,36 @@ class PermissionPolicyEngine:
         """返回策略使用的规则存储，供执行器校验依赖一致性。"""
 
         return self._store
+
+
+def _matches(
+    rule: PermissionRule, arguments: dict, execution_info: ExecutionInfo | None
+) -> bool:
+    if rule.matcher_type == "execution_signature":
+        return (
+            execution_info is not None
+            and rule.matcher.get("signature") == execution_info.signature
+            and execution_info.arguments_sha256 == digest(arguments)
+        )
+    if execution_info is not None and rule.effect is PermissionEffect.ALLOW:
+        # Older rules knew nothing about the executable, input versions or grants.
+        return False
+    try:
+        if rule.effect is PermissionEffect.DENY:
+            # Legacy matchers are accepted exclusively for prohibitions.
+            if rule.matcher_type == "command_prefix":
+                return str(arguments.get("command", "")).startswith(
+                    rule.matcher["prefix"]
+                )
+            if rule.matcher_type == "command_contains":
+                return rule.matcher["contains"] in str(arguments.get("command", ""))
+            if rule.matcher_type == "host_exact":
+                host = urlsplit(arguments.get("url", "")).hostname
+                return host == rule.matcher["host"].lower()
+        return build_matcher(rule.matcher_type, rule.matcher).matches(arguments)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        # An unreadable prohibition must not turn into permission.
+        return rule.effect is PermissionEffect.DENY
 
 
 def _rule_priority(rule: PermissionRule) -> tuple[int, int, float]:

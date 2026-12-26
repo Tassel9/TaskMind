@@ -34,6 +34,7 @@ from app.tools.approval import (
     ApprovalDecision,
     ApprovalGate,
     ApprovalResponse,
+    ApprovalScope,
 )
 from app.tools.approval import (
     ApprovalRequest as ApprovalSubmission,
@@ -60,6 +61,13 @@ class DesktopApprovalGate(ApprovalGate):
         self._broadcaster = broadcaster
         # approval_id → Future，表示“正在等待用户决定的审批”。
         self._pending: dict[str, asyncio.Future[ApprovalResponse]] = {}
+        self._previews: dict[str, ApprovalRecord] = {}
+
+    def with_preview(self, record: ApprovalRecord) -> ApprovalRecord:
+        """Reconnect a pending card to its live, non-persistent argument preview."""
+        if record.status is ApprovalRequestStatus.PENDING:
+            return self._previews.get(record.id, record)
+        return record
 
     def set_broadcaster(self, broadcaster: Broadcaster) -> None:
         """注入通知广播器（Server 在 application.start() 后注入 hub.broadcast）。"""
@@ -92,26 +100,53 @@ class DesktopApprovalGate(ApprovalGate):
             arguments=request.arguments,
             reason=request.description,
             ui_scope=request.ui_scope,
+            execution_info=request.execution_info,
         )
         loop = asyncio.get_running_loop()
         future: asyncio.Future[ApprovalResponse] = loop.create_future()
         self._pending[record.id] = future
-        await self._notify("approval.required", {"approval": record})
         try:
+            if (
+                request.execution_info is not None
+                or request.tool_name == "computer_type"
+            ):
+                record = record.model_copy(
+                    update={
+                        "arguments": request.display_arguments,
+                        "reason": request.description,
+                    }
+                )
+                self._previews[record.id] = record
+            await self._notify("approval.required", {"approval": record})
             return await future
         finally:
             self._pending.pop(record.id, None)
+            self._previews.pop(record.id, None)
 
-    async def approve(self, approval_id: str) -> ApprovalRecord:
+    async def approve(
+        self,
+        approval_id: str,
+        *,
+        scope: ApprovalScope = ApprovalScope.ONCE,
+    ) -> ApprovalRecord:
         """批准一个 PENDING 审批；已 resolved 时抛 ValueError。"""
 
+        if scope is not ApprovalScope.ONCE:
+            preview = self._previews.get(approval_id)
+            if (
+                scope is not ApprovalScope.CONVERSATION
+                or preview is None
+                or preview.tool_name == "computer_type"
+                or not preview.conversation_id
+            ):
+                raise ValueError("cannot remember this approval for the conversation")
         record = await self._store.resolve(
             approval_id,
             ApprovalRequestStatus.APPROVED,
         )
         self._settle(
             approval_id,
-            ApprovalResponse(decision=ApprovalDecision.APPROVED),
+            ApprovalResponse(decision=ApprovalDecision.APPROVED, scope=scope),
         )
         await self._notify("approval.resolved", {"approval": record})
         return record

@@ -23,7 +23,7 @@ import { Icon } from './Icon'
 const STATUS_LABEL: Record<string, { label: string; tone: string }> = {
   pending: { label: '等待开始', tone: 'waiting' },
   running: { label: '正在执行', tone: 'working' },
-  completed: { label: '已完成', tone: 'completed' },
+  completed: { label: '运行已完成 · 未启用核验', tone: 'completed' },
   failed: { label: '已停止', tone: 'failed' },
   cancelled: { label: '已取消', tone: 'cancelled' },
   interrupted: { label: '已中断', tone: 'failed' },

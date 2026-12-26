@@ -666,7 +666,7 @@ async def test_type_calls_type_text() -> None:
 
 
 async def test_type_converts_to_action_result() -> None:
-    stub = StubHelperClient(result=_type_result(14))
+    stub = StubHelperClient(result={**_type_result(14), "element_ref": "e1"})
     runtime = _runtime(stub)
 
     result = await runtime.type("Hello TaskMind")
