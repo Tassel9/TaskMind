@@ -20,6 +20,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.types import AgentMode
+from app.verification import VerificationReport
 
 
 class RunStatus(StrEnum):
@@ -92,6 +93,7 @@ class Run(BaseModel):
     completed_at: datetime | None = None
     error: str | None = None
     stop_reason: str | None = None
+    verification: VerificationReport | None = None
     # recover 语义：recover() 启动的新 Run 在创建时一次性记录它恢复自哪个旧 Run；
     # 旧 Run 保持 INTERRUPTED（生命周期事实不伪造为 COMPLETED）。
     recovered_from_run_id: str | None = None

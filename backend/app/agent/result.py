@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.context.summary import ConversationSummaryState
 from app.models.types import Message, ModelUsage, ToolCall, ToolResult
+from app.verification import VerificationReport
 
 
 class AgentStopReason(StrEnum):
@@ -73,11 +74,20 @@ class AgentResult(BaseModel):
     summary_state: ConversationSummaryState | None = None
     # Plan Mode：本轮创建 / 更新的 PENDING Task ID（normal 模式恒为 None）。
     plan_task_id: str | None = None
+    verification: VerificationReport | None = None
+    recovery_pending: bool = False
 
     @property
     def ok(self) -> bool:
         """是否正常得到最终答案。"""
         return self.stop_reason is AgentStopReason.FINAL_ANSWER
+
+    @property
+    def learnable(self) -> bool:
+        return (
+            self.ok and not self.recovery_pending
+            and (self.verification is None or self.verification.learnable)
+        )
 
     @property
     def content(self) -> str | None:

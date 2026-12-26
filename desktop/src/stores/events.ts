@@ -7,7 +7,7 @@ WebSocket notification 只用于实时 UI 更新；SQLite 才是 durable source 
 
 import { create } from 'zustand'
 
-import type { AgentEvent } from '../api/types'
+import type { AgentEvent, VerificationReport } from '../api/types'
 import { rpcClient } from '../rpc'
 
 interface EventsState {
@@ -17,10 +17,14 @@ interface EventsState {
   /** 流式思考增量（model_reasoning_delta）按 run+step 累积。 */
   reasoningByRun: Record<string, Record<number, string>>
   runStatuses: Record<string, string>
+  verifications: Record<string, VerificationReport>
   connect: () => void
   disconnect: () => void
   /** 用后端权威状态同步 run 状态（覆盖错过实时事件而 stale 的 running）。 */
-  syncRunStatuses: (updates: Record<string, string>) => void
+  syncRunStatuses: (
+    updates: Record<string, string>,
+    reports?: Record<string, VerificationReport>,
+  ) => void
 }
 
 const MAX_EVENTS_PER_RUN = 500
@@ -99,6 +103,10 @@ export const useEventsStore = create<EventsState>((set, get) => {
   const handleAgentEvent = (params: unknown): void => {
     const agentEvent = params as AgentEvent
     const runId = agentEvent.run_id
+    const report = agentEvent.verification ?? agentEvent.result?.verification
+    if (report) saveReports({ [runId]: report })
+    if (get().verifications[runId] &&
+        ['model_output_delta', 'model_reasoning_delta'].includes(agentEvent.type)) return
     if (
       agentEvent.type === 'model_output_delta' &&
       agentEvent.step !== null &&
@@ -133,13 +141,28 @@ export const useEventsStore = create<EventsState>((set, get) => {
     set({ eventsByRun: { ...get().eventsByRun, [runId]: next } })
   }
 
+  const saveReports = (reports: Record<string, VerificationReport>): void => {
+    if (Object.keys(reports).length === 0) return
+    const streamTextByRun = { ...get().streamTextByRun }
+    const reasoningByRun = { ...get().reasoningByRun }
+    for (const runId of Object.keys(reports)) {
+      delete streamTextByRun[runId]
+      delete reasoningByRun[runId]
+    }
+    pendingText = pendingText.filter((entry) => !reports[entry.runId])
+    pendingReasoning = pendingReasoning.filter((entry) => !reports[entry.runId])
+    set({ verifications: { ...get().verifications, ...reports }, streamTextByRun, reasoningByRun })
+  }
+
   const handleRunStatus = (params: unknown): void => {
-    const data = params as { run_id: string; status: string }
+    const data = params as { run_id: string; status: string; verification?: VerificationReport }
+    if (data.verification) saveReports({ [data.run_id]: data.verification })
     set({ runStatuses: { ...get().runStatuses, [data.run_id]: data.status } })
   }
 
-  const syncRunStatuses = (updates: Record<string, string>): void => {
+  const syncRunStatuses = (updates: Record<string, string>, reports?: Record<string, VerificationReport>): void => {
     if (!updates || Object.keys(updates).length === 0) return
+    if (reports) saveReports(reports)
     set({ runStatuses: { ...get().runStatuses, ...updates } })
   }
 
@@ -149,6 +172,7 @@ export const useEventsStore = create<EventsState>((set, get) => {
     streamTextByRun: {},
     reasoningByRun: {},
     runStatuses: {},
+    verifications: {},
     connect: () => {
       if (unsubscribeStatus) return // 只订阅一次
       unsubscribeStatus = rpcClient.setStatusListener((connected) =>

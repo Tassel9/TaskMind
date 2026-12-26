@@ -35,7 +35,7 @@ from app.models.types import (
     ToolCall,
     ToolPermission,
 )
-from app.sandbox import SandboxFilesystemMode
+from app.sandbox import SandboxConfig, SandboxFilesystemMode, SandboxSupervisor
 from app.tools import ToolExecutor, ToolRegistry
 
 
@@ -339,9 +339,7 @@ async def test_mcp_status_tool_filters_server_and_can_hide_tool_names() -> None:
         {"server": "demo", "include_tools": False}
     )
 
-    assert result["servers"] == [
-        {"name": "demo", "state": "running", "tool_count": 1}
-    ]
+    assert result["servers"] == [{"name": "demo", "state": "running", "tool_count": 1}]
     with pytest.raises(ValueError, match="不存在"):
         await MCPStatusTool(manager).execute({"server": "missing"})
     await manager.close(registry)
@@ -441,12 +439,11 @@ def test_serialize_mcp_result_preserves_text_and_structured_content() -> None:
 
 def _stdio_config(*, call_timeout: float = 2.0) -> MCPServerConfig:
     server_path = (
-        Path(__file__).resolve().parents[2]
-        / "fixtures"
-        / "fake_mcp_server.py"
+        Path(__file__).resolve().parents[2] / "fixtures" / "fake_mcp_server.py"
     )
     return MCPServerConfig(
         name="stdio_test",
+        sandbox=SandboxConfig(filesystem="host"),
         command=sys.executable,
         args=(str(server_path),),
         startup_timeout_seconds=5,
@@ -457,7 +454,9 @@ def _stdio_config(*, call_timeout: float = 2.0) -> MCPServerConfig:
 
 @pytest.mark.asyncio
 async def test_stdio_client_discovers_and_calls_real_fake_server() -> None:
-    client = StdioMCPClient(_stdio_config())
+    client = StdioMCPClient(
+        _stdio_config(), sandbox_supervisor=SandboxSupervisor(Path.cwd())
+    )
     await client.start()
     try:
         tools = await client.list_tools()
@@ -473,7 +472,10 @@ async def test_stdio_client_discovers_and_calls_real_fake_server() -> None:
 
 @pytest.mark.asyncio
 async def test_stdio_client_call_timeout() -> None:
-    client = StdioMCPClient(_stdio_config(call_timeout=0.05))
+    client = StdioMCPClient(
+        _stdio_config(call_timeout=0.05),
+        sandbox_supervisor=SandboxSupervisor(Path.cwd()),
+    )
     await client.start()
     try:
         with pytest.raises(MCPToolCallError, match="TimeoutError"):

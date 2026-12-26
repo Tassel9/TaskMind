@@ -58,5 +58,25 @@ describe('desktop notifications', () => {
     handlers.get('artifact.created')?.(event)
     expect(notify).toHaveBeenCalledOnce()
     expect(JSON.stringify(notify.mock.calls[0])).not.toContain('Secret content')
+    expect(JSON.stringify(notify.mock.calls[0])).not.toContain('交付')
+  })
+
+  it.each([
+    ['satisfied', '交付已核实'],
+    ['unsatisfied', '交付要求未满足'],
+    ['unknown', '交付待核实'],
+  ])('运行终态通知按交付结果显示 · %s', (status, label) => {
+    start()
+    const params = {
+      run_id: 'run-1',
+      status: 'completed',
+      verification: { status, path: 'private.txt' },
+    }
+    handlers.get('run.status')?.(params)
+    handlers.get('run.status')?.(params)
+    expect(notify).toHaveBeenCalledOnce()
+    expect(notify.mock.calls[0][0].title).toContain(label)
+    expect(JSON.stringify(notify.mock.calls[0])).not.toContain('private.txt')
+    expect(JSON.stringify(notify.mock.calls[0])).not.toContain('任务已完成')
   })
 })

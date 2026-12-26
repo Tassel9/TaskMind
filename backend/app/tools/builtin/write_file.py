@@ -3,18 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 from app.models.types import ToolDefinition
 
-from ..base import BaseTool
+from ..base import BaseTool, ToolNotApplied
+from ..hooks import ToolExecutionContext
 from ._workspace import resolve_workspace_path, workspace_root_path
 
 
 class WriteFileTool(BaseTool):
     def __init__(self, workspace_root: str | Path | None = None) -> None:
         self._workspace_root = workspace_root_path(workspace_root)
+
+    @property
+    def workspace_root(self) -> Path:
+        return self._workspace_root
 
     @property
     def definition(self) -> ToolDefinition:
@@ -40,7 +49,7 @@ class WriteFileTool(BaseTool):
             closing_allowed=True,
         )
 
-    async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
+    def prepare(self, arguments: dict[str, Any]) -> tuple[Path, str]:
         relative_path = arguments.get("path")
         content = arguments.get("content")
         if not isinstance(relative_path, str) or not relative_path:
@@ -48,12 +57,80 @@ class WriteFileTool(BaseTool):
         if not isinstance(content, str):
             raise ValueError("'content' must be a string")
 
-        target = resolve_workspace_path(self._workspace_root, relative_path)
+        return resolve_workspace_path(self._workspace_root, relative_path), content
+
+    async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        target, content = self.prepare(arguments)
         await asyncio.to_thread(_write_utf8_file, target, content)
         return {
             "path": target.relative_to(self._workspace_root).as_posix(),
             "characters": len(content),
         }
+
+    async def execute_with_context(
+        self, arguments: dict[str, Any], context: ToolExecutionContext
+    ) -> dict[str, Any]:
+        from app.artifact.service import file_version
+
+        target, content = self.prepare(arguments)
+        relative = target.relative_to(self.workspace_root).as_posix()
+        digest = text_digest(content)
+        metadata = context.metadata
+        store = metadata.get("operation_store")
+        if store is None:
+            result = await self.execute(arguments)
+            version = file_version(target.stat(), digest)
+        else:
+            if (
+                relative != metadata["relative_path"]
+                or digest != metadata["target_digest"]
+            ):
+                raise ToolNotApplied("write target changed before staging")
+            # The same-directory rename preserves file identity. Persist that
+            # identity *before* the rename so a process exit immediately after
+            # replacement can be reconciled without writing the file again.
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fd, name = tempfile.mkstemp(prefix=".taskmind-", dir=target.parent)
+            staged = Path(name)
+            try:
+                writing = asyncio.create_task(asyncio.to_thread(_stage, fd, content))
+                try:
+                    await asyncio.shield(writing)
+                except asyncio.CancelledError:
+                    with suppress(Exception):
+                        await writing
+                    raise
+                version = file_version(staged.stat(), digest)
+                await store.stage_write(metadata["operation_id"], version)
+                if (
+                    resolve_workspace_path(self.workspace_root, relative) != target
+                    or file_version(staged.stat(), digest) != version
+                ):
+                    raise ToolNotApplied("write target changed while staging")
+                # No await between the last cancellation point and commit.
+                os.replace(staged, target)
+            finally:
+                staged.unlink(missing_ok=True)
+            result = {"path": relative, "characters": len(content)}
+        metadata.update(
+            workspace=str(self.workspace_root),
+            relative_path=relative,
+            target_digest=digest,
+            target_version=version,
+        )
+        return result
+
+
+def text_digest(content: str) -> str:
+    """Match Python's native newline conversion on the write_file path."""
+    return hashlib.sha256(content.replace("\n", os.linesep).encode()).hexdigest()
+
+
+def _stage(fd: int, content: str) -> None:
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def _write_utf8_file(path: Path, content: str) -> None:

@@ -70,9 +70,12 @@ class RpcBroadcastEventHandler(AgentEventHandler):
         await self._hub.broadcast("agent.event", event.model_dump(mode="json"))
         status = _derived_run_status(event)
         if status is not None:
+            params: dict[str, Any] = {"run_id": event.run_id, "status": status}
+            if event.verification is not None:
+                params["verification"] = event.verification.model_dump(mode="json")
             await self._hub.broadcast(
                 "run.status",
-                {"run_id": event.run_id, "status": status},
+                params,
             )
 
 

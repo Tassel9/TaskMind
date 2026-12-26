@@ -7,20 +7,24 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 
 from app.agent.result import AgentStopReason
 from app.conversation import DEFAULT_DATABASE_PATH
 from app.models.types import Message, MessageRole, ToolCall, ToolResult
+from app.verification import FrozenDelivery
 
 from .models import CheckpointPhase, CheckpointStatus, RunCheckpoint
+from .operations import OPERATION_SCHEMA, ToolOperation, bind_scope, claim_dispatch
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_checkpoints (
     run_id TEXT PRIMARY KEY,
     conversation_id TEXT,
     user_message_json TEXT NOT NULL,
+    delivery_json TEXT,
     status TEXT NOT NULL,
     phase TEXT NOT NULL,
     step INTEGER NOT NULL DEFAULT 0,
@@ -52,7 +56,13 @@ class SQLiteCheckpointStore:
     async def initialize(self) -> None:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as database:
-            await database.executescript(_SCHEMA)
+            await database.executescript(_SCHEMA + OPERATION_SCHEMA)
+            await database.execute("BEGIN IMMEDIATE")
+            cursor = await database.execute("PRAGMA table_info(run_checkpoints)")
+            if "delivery_json" not in {row["name"] for row in await cursor.fetchall()}:
+                await database.execute(
+                    "ALTER TABLE run_checkpoints ADD COLUMN delivery_json TEXT"
+                )
             await database.commit()
 
     async def start(
@@ -61,35 +71,177 @@ class SQLiteCheckpointStore:
         *,
         conversation_id: str | None,
         user_message: Message,
+        recovery_run_id: str | None = None,
+        delivery: FrozenDelivery | None = None,
     ) -> RunCheckpoint:
         """创建 running Checkpoint；重复 run_id 会被拒绝。"""
 
         if user_message.role is not MessageRole.USER:
             raise ValueError("checkpoint user_message must have user role")
         now = datetime.now(UTC).isoformat()
+        run_id = _required_identifier(run_id, "run_id")
+        conversation_id = _optional_identifier(conversation_id)
         async with self._connect() as database:
+            await database.execute("BEGIN IMMEDIATE")
+            if recovery_run_id is not None:
+                parent = await _require_row(database, recovery_run_id)
+                if (
+                    parent.status is not CheckpointStatus.INTERRUPTED
+                    or parent.recovered_by_run_id is not None
+                    or parent.conversation_id != conversation_id
+                ):
+                    raise ValueError("invalid recovery checkpoint")
+                recovery_run_id = parent.run_id
+                delivery = parent.delivery or delivery
             try:
                 await database.execute(
                     """
                     INSERT INTO run_checkpoints (
                         run_id, conversation_id, user_message_json, status, phase,
-                        started_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        started_at, updated_at, delivery_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        _required_identifier(run_id, "run_id"),
-                        _optional_identifier(conversation_id),
+                        run_id,
+                        conversation_id,
                         user_message.model_dump_json(),
                         CheckpointStatus.RUNNING.value,
                         CheckpointPhase.STARTING.value,
                         now,
                         now,
+                        delivery.model_dump_json() if delivery else None,
                     ),
                 )
             except aiosqlite.IntegrityError as exc:
                 raise ValueError(f"Checkpoint 已存在：{run_id}") from exc
+            await bind_scope(database, run_id, recovery_run_id)
             await database.commit()
         return await self._require(run_id)
+
+    async def chain_run_ids(self, run_id: str) -> tuple[str, ...]:
+        """恢复链的所有尝试，包含失败和取消的分支，原请求在首位。"""
+        async with self._connect() as database:
+            cursor = await database.execute(
+                """SELECT run_id FROM run_operation_scopes
+                   WHERE root_run_id = (SELECT root_run_id FROM run_operation_scopes
+                                        WHERE run_id = ?) ORDER BY rowid""",
+                (run_id,),
+            )
+            return tuple(row["run_id"] for row in await cursor.fetchall())
+
+    async def operations(self, run_id: str) -> tuple[ToolOperation, ...]:
+        """未派发的批内调用没有记录。已派发但没有回执的记录保持 unknown。"""
+        async with self._connect() as database:
+            cursor = await database.execute(
+                """SELECT * FROM tool_operations WHERE root_run_id =
+                   (SELECT root_run_id FROM run_operation_scopes WHERE run_id = ?)
+                   ORDER BY action_index""",
+                (run_id,),
+            )
+            return tuple(ToolOperation.from_row(row) for row in await cursor.fetchall())
+
+    async def has_unresolved_operations(self, run_id: str) -> bool:
+        """旧库没有逐项派发记录，恢复时还须沿原始链核对未决批次。"""
+        async with self._connect() as database:
+            cursor = await database.execute(
+                """SELECT s.root_run_id, s.legacy, EXISTS (
+                       SELECT 1 FROM tool_operations o
+                       WHERE o.root_run_id = s.root_run_id AND o.state = 'unknown'
+                   ) AS unresolved
+                   FROM run_operation_scopes s WHERE s.run_id = ?""",
+                (run_id,),
+            )
+            scope = await cursor.fetchone()
+            if scope is None or scope["unresolved"]:
+                return True
+            if not scope["legacy"]:
+                return False
+
+            # 旧库可能在升级前已恢复多次。新链的根是升级时的最后一次中断，
+            # 其祖先仍可能留有未决操作。独立使用 CheckpointStore 时没有 runs。
+            cursor = await database.execute("PRAGMA table_info(runs)")
+            columns = {row["name"] for row in await cursor.fetchall()}
+            if "recovered_from_run_id" in columns:
+                cursor = await database.execute(
+                    """WITH RECURSIVE ancestors(run_id) AS (
+                           SELECT ?
+                           UNION
+                           SELECT r.recovered_from_run_id FROM runs r
+                           JOIN ancestors a ON a.run_id = r.run_id
+                           WHERE r.recovered_from_run_id IS NOT NULL
+                       )
+                       SELECT c.pending_tool_calls_json FROM run_checkpoints c
+                       JOIN ancestors a ON a.run_id = c.run_id""",
+                    (scope["root_run_id"],),
+                )
+            else:
+                cursor = await database.execute(
+                    """SELECT pending_tool_calls_json FROM run_checkpoints
+                       WHERE run_id = ?""",
+                    (scope["root_run_id"],),
+                )
+            return any(
+                json.loads(row["pending_tool_calls_json"])
+                for row in await cursor.fetchall()
+            )
+
+    async def claim_operation(self, **identity: Any) -> tuple[ToolOperation, bool]:
+        """事务提交后才允许调用方启动工具。"""
+        async with self._connect() as database:
+            await database.execute("BEGIN IMMEDIATE")
+            claim = await claim_dispatch(database, **identity)
+            await database.commit()
+            return claim
+
+    async def stage_import(
+        self, operation_id: str, workspace: str, path: str, digest: str, version: str
+    ) -> None:
+        """Bind the import receipt before linking the file."""
+        async with self._connect() as db:
+            cursor = await db.execute(
+                """UPDATE tool_operations SET workspace = ?, relative_path = ?,
+                   target_digest = ?, target_version = ?
+                   WHERE operation_id = ? AND state = 'unknown'
+                     AND tool_name = 'run_shell_command' AND target_version IS NULL
+                     AND run_id IN (SELECT run_id FROM run_checkpoints
+                                    WHERE status = 'running')""",
+                (workspace, path, digest, version, operation_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("import operation is no longer active")
+            await db.commit()
+
+    async def stage_write(self, operation_id: str, version: str) -> None:
+        """在同目录原子替换之前保存临时文件的标识，供强退后只读核实。"""
+        async with self._connect() as database:
+            cursor = await database.execute(
+                """UPDATE tool_operations SET target_version = ?
+                   WHERE operation_id = ? AND target_version IS NULL
+                     AND state = 'unknown' AND tool_name = 'write_file'
+                     AND run_id IN (SELECT run_id FROM run_checkpoints
+                                    WHERE status = 'running')""",
+                (version, operation_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("write operation is no longer active")
+            await database.commit()
+
+    async def resolve_operation(
+        self, operation_id: str, result: ToolResult
+    ) -> None:
+        """只有成功凭证或工具明确确认未提交时才能脱离 unknown。"""
+        async with self._connect() as database:
+            await database.execute(
+                """UPDATE tool_operations SET state = ?, result_json = ?,
+                          resolved_at = ?
+                   WHERE operation_id = ? AND state = 'unknown'""",
+                (
+                    "confirmed" if result.success else "no_effect",
+                    result.model_dump_json(), datetime.now(UTC).isoformat(),
+                    operation_id,
+                ),
+            )
+            await database.commit()
 
     async def before_model(self, run_id: str, *, step: int) -> RunCheckpoint:
         """在发起模型请求前保存边界。"""
@@ -197,6 +349,57 @@ class SQLiteCheckpointStore:
             preserve_phase=True,
         )
 
+    async def preserve_early_recovery(
+        self, run_id: str, *, source_run_id: str
+    ) -> None:
+        """恢复刚启动就被暂停时，保留上次边界并注明证据来自哪次执行。
+
+        调用方已经等到本地执行退出。只有尚无自身工具调用的后继可以继承，
+        防止把新结果或另一次恢复的标记覆盖掉。
+        """
+
+        now = datetime.now(UTC).isoformat()
+        async with self._connect() as database:
+            cursor = await database.execute(
+                """
+                INSERT INTO run_checkpoints (
+                    run_id, conversation_id, user_message_json, status, phase,
+                    step, pending_tool_calls_json, completed_tool_results_json,
+                    error, started_at, updated_at, completed_at, delivery_json
+                )
+                SELECT ?, conversation_id, user_message_json, 'interrupted',
+                       phase, step, pending_tool_calls_json,
+                       completed_tool_results_json,
+                       ?, ?, ?, ?, delivery_json
+                FROM run_checkpoints
+                WHERE run_id = ? AND status = 'interrupted'
+                  AND recovered_by_run_id IS NULL
+                ON CONFLICT(run_id) DO UPDATE SET
+                    status = excluded.status, phase = excluded.phase,
+                    step = excluded.step,
+                    pending_tool_calls_json = excluded.pending_tool_calls_json,
+                    completed_tool_results_json = excluded.completed_tool_results_json,
+                    delivery_json = excluded.delivery_json,
+                    error = excluded.error, updated_at = excluded.updated_at,
+                    completed_at = excluded.completed_at, revision = revision + 1
+                WHERE status IN ('running', 'interrupted')
+                  AND recovered_by_run_id IS NULL
+                  AND pending_tool_calls_json = '[]'
+                  AND completed_tool_results_json = '[]'
+                """,
+                (
+                    run_id,
+                    f"Paused before tools. Inherited checkpoint from {source_run_id}",
+                    now,
+                    now,
+                    now,
+                    source_run_id,
+                ),
+            )
+            if cursor.rowcount:
+                await bind_scope(database, run_id, source_run_id)
+            await database.commit()
+
     async def recover_running(
         self,
         *,
@@ -276,12 +479,20 @@ class SQLiteCheckpointStore:
         *,
         recovered_by_run_id: str,
     ) -> RunCheckpoint:
-        """在后续 Run 正常完成后标记中断记录已被模型处理。"""
+        """首个恢复者写入关联；重复确认同一 Run 保持版本号和时间不变。"""
 
+        target = _required_identifier(recovered_by_run_id, "recovered_by_run_id")
         async with self._connect() as database:
+            await database.execute("BEGIN IMMEDIATE")
             checkpoint = await _require_row(database, interrupted_run_id)
             if checkpoint.status is not CheckpointStatus.INTERRUPTED:
                 raise ValueError("only interrupted checkpoint can be recovered")
+            if checkpoint.recovered_by_run_id == target:
+                return checkpoint
+            if checkpoint.recovered_by_run_id is not None:
+                raise ValueError(
+                    f"checkpoint already recovered by {checkpoint.recovered_by_run_id}"
+                )
             await database.execute(
                 """
                 UPDATE run_checkpoints
@@ -289,9 +500,9 @@ class SQLiteCheckpointStore:
                 WHERE run_id = ?
                 """,
                 (
-                    _required_identifier(recovered_by_run_id, "recovered_by_run_id"),
+                    target,
                     datetime.now(UTC).isoformat(),
-                    interrupted_run_id,
+                    checkpoint.run_id,
                 ),
             )
             await database.commit()
@@ -490,6 +701,10 @@ def _checkpoint_from_row(row: aiosqlite.Row) -> RunCheckpoint:
         run_id=row["run_id"],
         conversation_id=row["conversation_id"],
         user_message=Message.model_validate_json(row["user_message_json"]),
+        delivery=(
+            FrozenDelivery.model_validate_json(row["delivery_json"])
+            if row["delivery_json"] else None
+        ),
         status=row["status"],
         phase=row["phase"],
         step=row["step"],

@@ -10,8 +10,9 @@
 import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 
-import type { AgentMode } from '../api/types'
+import type { AgentMode, VerificationReport } from '../api/types'
 import {
+  deliveryLabel,
   formatDuration,
   formatTokens,
   humanizeRunError,
@@ -44,6 +45,7 @@ export default function RunStatusBar({
   conversationSidebarOpen,
   onToggleConversationSidebar,
   runStatus,
+  verification,
   step,
   toolCount,
   totalTokens,
@@ -62,6 +64,7 @@ export default function RunStatusBar({
   conversationSidebarOpen: boolean
   onToggleConversationSidebar: () => void
   runStatus?: string
+  verification?: VerificationReport | null
   step?: number | null
   toolCount?: number
   totalTokens?: number | null
@@ -83,7 +86,13 @@ export default function RunStatusBar({
       : turnState === 'thinking'
         ? { label: '正在分析', tone: 'working' }
         : undefined
-  const status = turnLabel ?? (runStatus ? STATUS_LABEL[runStatus] : undefined)
+  const status = runStatus === 'completed' && verification
+    ? {
+        label: deliveryLabel(verification),
+        tone: verification.status === 'satisfied' ? 'completed'
+          : verification.status === 'unsatisfied' ? 'failed' : 'waiting',
+      }
+    : turnLabel ?? (runStatus ? STATUS_LABEL[runStatus] : undefined)
   const running = runStatus === 'running'
   const stopped = runStatus === 'failed' || runStatus === 'interrupted'
   const reasonLabel = stopReason && STOP_REASON_LABEL[stopReason]

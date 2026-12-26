@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -160,9 +163,23 @@ async def test_publish_file_rejects_bad_paths(tmp_path) -> None:
 
     # symlink 逃逸。
     link = tmp_path / "workspace" / "escape.txt"
-    link.symlink_to(tmp_path / "outside.txt")
+    try:
+        link.symlink_to(tmp_path / "outside.txt")
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        # Non-elevated Windows without Developer Mode: exercise the same
+        # outside-workspace resolution through a real directory junction.
+        import _winapi
+
+        outside = tmp_path / "outside"
+        _write(outside / "outside.txt", "outside")
+        _winapi.CreateJunction(str(outside), str(link))
+        link = link / "outside.txt"
     with pytest.raises(ValueError, match="escapes"):
-        await service.publish_file(path="escape.txt")
+        await service.publish_file(
+            path=link.relative_to(service.workspace_root).as_posix()
+        )
 
 
 async def test_publish_file_sha256_and_mime(tmp_path) -> None:
@@ -315,6 +332,117 @@ async def test_store_failure_cleans_managed_copy(tmp_path, monkeypatch) -> None:
     with pytest.raises(RuntimeError, match="database unavailable"):
         await service.publish_file(path="f.txt", run_id="run-1")
     assert list(service.managed_dir.glob("*")) == []
+
+
+async def test_durable_provenance_and_bounded_readback(tmp_path) -> None:
+    service = await _make_service(tmp_path)
+    path = "out/report.md"
+    _write(service.workspace_root / path, b"abc")
+    version = await service.inspect_file(path)
+    tool = ArtifactPublishTool(service)
+    context = replace(
+        _tool_context(),
+        metadata={"operation_id": "publish-1", "expected_version": version.version},
+    )
+    result = await tool.execute_with_context({"path": "./out/report.md"}, context)
+    assert not {"operation_id", "source_path", "source_version"} & result.keys()
+    restarted = SQLiteArtifactStore(service.store.database_path)
+    await restarted.initialize()
+    artifact = await restarted.get_by_operation("publish-1")
+    assert artifact is not None and artifact.id == result["id"]
+    assert artifact.source_path == path
+    assert artifact.source_version == version.version
+    assert await service.readback(artifact) == version
+    assert (await service.readback(artifact, max_content_bytes=1)).content is None
+    copy = await service.file_path(artifact.id)
+    assert copy is not None
+    copy.write_bytes(b"xyz")
+    with pytest.raises(ValueError, match="digest"):
+        await service.readback(artifact)
+    copy.unlink()
+    with pytest.raises(FileNotFoundError):
+        await service.readback(artifact)
+
+
+@pytest.mark.parametrize("timing", ["before_copy", "after_copy"])
+async def test_replaced_source_cannot_publish_or_notify(tmp_path, monkeypatch, timing):
+    service = await _make_service(tmp_path)
+    path = "report.md"
+    target = _write(service.workspace_root / path, b"abc")
+    replacement = _write(service.workspace_root / "replacement.md", b"abc")
+    verified = await service.inspect_file(path)
+    notifications = []
+
+    async def notify(method, data):
+        notifications.append((method, data))
+
+    service.set_broadcaster(notify)
+    if timing == "before_copy":
+        replacement.replace(target)
+    else:
+        original_copy = service._copy_and_digest
+
+        def swap_after_copy(source, destination):
+            snapshot = original_copy(source, destination)
+            replacement.replace(target)
+            return snapshot
+
+        monkeypatch.setattr(service, "_copy_and_digest", swap_after_copy)
+    with pytest.raises(ValueError, match="version"):
+        await service.publish_file(path=path, expected_version=verified.version)
+    assert not notifications and not await service.store.list()
+    assert not list(service.managed_dir.iterdir())
+
+
+async def test_operation_unique_and_committed_copy_survives_lost_ack(
+    tmp_path, monkeypatch
+):
+    service = await _make_service(tmp_path)
+    path = "report.md"
+    _write(service.workspace_root / path, b"abc")
+    create = service.store.create
+
+    async def lose_ack(artifact):
+        await create(artifact)
+        raise RuntimeError("lost acknowledgement")
+
+    monkeypatch.setattr(service.store, "create", lose_ack)
+    with pytest.raises(RuntimeError, match="lost acknowledgement"):
+        await service.publish_file(path=path, operation_id="same")
+    monkeypatch.setattr(service.store, "create", create)
+    with pytest.raises(sqlite3.IntegrityError):
+        await service.publish_file(path=path, operation_id="same")
+    artifact = await service.store.get_by_operation("same")
+    assert artifact is not None
+    assert (await service.readback(artifact)).content == b"abc"
+    assert len(list(service.managed_dir.iterdir())) == 1
+
+
+async def test_legacy_row_has_no_invented_evidence(tmp_path):
+    db = tmp_path / "legacy.db"
+    connection = sqlite3.connect(db)
+    try:
+        connection.executescript(
+            """
+            CREATE TABLE artifacts (
+                id TEXT PRIMARY KEY, kind TEXT, title TEXT, description TEXT,
+                filename TEXT, mime_type TEXT, size_bytes INTEGER, sha256 TEXT,
+                run_id TEXT, conversation_id TEXT, task_id TEXT,
+                source_url TEXT, created_at TEXT
+            );
+            INSERT INTO artifacts(id, kind, filename, created_at)
+            VALUES('0123456789abcdef0123456789abcdef', 'file', 'report.md',
+                   '2026-01-01T00:00:00+00:00');
+            """
+        )
+    finally:
+        connection.close()
+    store = SQLiteArtifactStore(db)
+    await asyncio.gather(store.initialize(), SQLiteArtifactStore(db).initialize())
+    (legacy,) = await store.list()
+    assert legacy.source_path is legacy.source_version is legacy.operation_id is None
+    with pytest.raises(ValueError, match="source evidence"):
+        await ArtifactService(store, tmp_path).readback(legacy)
 
 
 # ---------------------------------------------------------------------------

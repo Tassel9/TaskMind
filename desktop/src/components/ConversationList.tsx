@@ -21,6 +21,8 @@ const STATUS_META: Record<string, { label: string; tone: string }> = {
   running: { label: '工作中', tone: 'running' },
   pending: { label: '等待中', tone: 'waiting' },
   completed: { label: '已完成', tone: 'completed' },
+  unsatisfied: { label: '交付未达标', tone: 'failed' },
+  unknown: { label: '交付待核实', tone: 'waiting' },
   failed: { label: '失败', tone: 'failed' },
   cancelled: { label: '已取消', tone: 'cancelled' },
   interrupted: { label: '已停止', tone: 'failed' },

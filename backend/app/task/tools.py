@@ -413,6 +413,7 @@ class TaskUpdateTool(BaseTool):
             task.id,
             TaskPatch.model_validate(patch_data),
             owner_conversation_id=conversation_id,
+            plan_mode=context is not None and context.mode is AgentMode.PLAN,
         )
 
         return _task_full(task)
@@ -560,7 +561,7 @@ def register_task_tools(registry: ToolRegistry, store: FileTaskStore) -> None:
 
 
 def _task_full(task: Task) -> dict[str, Any]:
-    return task.model_dump(mode="json")
+    return task.model_dump(mode="json", exclude={"delivery"})
 
 
 async def _resolve_owned(

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 import httpx
 import pytest
 
 from app.models.types import ToolCall, ToolPermission
+from app.sandbox import HostSandboxBackend, SandboxSupervisor
 from app.tools import (
     AutoApproveGate,
     HttpRequestTool,
@@ -35,7 +37,7 @@ def test_new_tool_permissions_match_operation_risk() -> None:
 @pytest.mark.asyncio
 async def test_shell_blocked_without_approval_gate(tmp_path) -> None:
     registry = ToolRegistry()
-    registry.register(ShellCommandTool(tmp_path))
+    registry.register(_test_shell(tmp_path))
 
     result = await ToolExecutor(registry).execute(
         ToolCall(
@@ -51,7 +53,7 @@ async def test_shell_blocked_without_approval_gate(tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_shell_command_runs_and_captures_output(tmp_path) -> None:
-    executor = executor_with(ShellCommandTool(tmp_path))
+    executor = executor_with(_test_shell(tmp_path))
 
     result = await executor.execute(
         ToolCall(
@@ -69,7 +71,7 @@ async def test_shell_command_runs_and_captures_output(tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_shell_command_reports_nonzero_exit(tmp_path) -> None:
-    executor = executor_with(ShellCommandTool(tmp_path))
+    executor = executor_with(_test_shell(tmp_path))
 
     result = await executor.execute(
         ToolCall(
@@ -86,13 +88,18 @@ async def test_shell_command_reports_nonzero_exit(tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_shell_command_timeout_terminates(tmp_path) -> None:
-    executor = executor_with(ShellCommandTool(tmp_path))
+    executor = executor_with(_test_shell(tmp_path))
 
     result = await executor.execute(
         ToolCall(
             id="sh-3",
             name="run_shell_command",
-            arguments={"command": "sleep 30", "timeout_seconds": 0.2},
+            arguments={
+                "command": "for /L %i in (1,1,2147483647) do @rem"
+                if os.name == "nt"
+                else "sleep 30",
+                "timeout_seconds": 0.2,
+            },
         )
     )
 
@@ -103,13 +110,16 @@ async def test_shell_command_timeout_terminates(tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_shell_command_uses_working_directory(tmp_path) -> None:
-    executor = executor_with(ShellCommandTool(tmp_path))
+    executor = executor_with(_test_shell(tmp_path))
 
     result = await executor.execute(
         ToolCall(
             id="sh-4",
             name="run_shell_command",
-            arguments={"command": "pwd", "working_directory": "."},
+            arguments={
+                "command": "cd" if os.name == "nt" else "pwd",
+                "working_directory": ".",
+            },
         )
     )
 
@@ -208,3 +218,15 @@ async def test_http_request_with_injected_client_bypasses_ssrf() -> None:
 
     assert result.success is True
     assert json.loads(result.output or "{}")["text"] == "ok"
+
+
+def _test_shell(path):
+    # POSIX command semantics tests use an explicitly injected trusted fixture.
+    backend = None if os.name == "nt" else HostSandboxBackend()
+    return ShellCommandTool(
+        path,
+        sandbox_supervisor=SandboxSupervisor(
+            path,
+            native_backend=backend,
+        ),
+    )

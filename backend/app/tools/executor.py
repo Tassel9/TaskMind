@@ -18,7 +18,7 @@ from typing import Any
 from app.models.types import ToolCall, ToolResult
 
 from .approval import ApprovalDecision, ApprovalGate, DenyAllGate
-from .base import BaseTool
+from .base import BaseTool, ToolNotApplied
 from .hooks import ToolExecutionContext, ToolHook, ToolHookDecision, ToolHookRunner
 from .observability import (
     InMemoryExecutionLogger,
@@ -32,6 +32,7 @@ from .permission_hook import PermissionHook
 from .permissions.policy import PermissionPolicyEngine
 from .permissions.rule_factory import build_safe_rule
 from .permissions.store import PermissionRuleStore
+from .recovery import prepare_dispatch
 from .registry import ToolRegistry
 
 MAX_TOOL_OUTPUT_CHARS = 20_000
@@ -147,6 +148,13 @@ class ToolExecutor:
             execution_context,
             started_at,
         )
+        metadata = execution_context.metadata
+        if metadata.get("operation_acquired") and (
+            result.success or metadata.get("operation_no_effect")
+        ):
+            await metadata["operation_store"].resolve_operation(
+                metadata["operation_id"], result
+            )
         return await self._complete(execution_context, result, hook_runner)
 
     def _lookup_tool(self, tool_call: ToolCall) -> BaseTool | None:
@@ -217,8 +225,24 @@ class ToolExecutor:
             )
 
         try:
+            receipt = await prepare_dispatch(tool, arguments, context)
+            if receipt is not None:
+                return receipt
+        except (KeyError, TypeError, ValueError) as exc:
+            if str(exc).startswith("recovery_"):
+                return self._failure(tool_call, str(exc), started_at)
+            return self._failure(tool_call, f"Invalid arguments: {exc}", started_at)
+        except Exception as exc:
+            return self._failure(
+                tool_call, f"Dispatch refused: {type(exc).__name__}: {exc}", started_at
+            )
+
+        try:
             async with asyncio.timeout(self._timeout_seconds):
                 output = await tool.execute_with_context(arguments, context)
+        except ToolNotApplied as exc:
+            context.metadata["operation_no_effect"] = True
+            return self._failure(tool_call, f"Tool not applied: {exc}", started_at)
         except TimeoutError:
             return self._failure(
                 tool_call,

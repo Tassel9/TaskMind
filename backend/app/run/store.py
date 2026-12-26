@@ -17,6 +17,7 @@ import aiosqlite
 
 from app.conversation import DEFAULT_DATABASE_PATH
 from app.models.types import AgentMode
+from app.verification import VerificationReport
 
 from .models import (
     _ALLOWED_TRANSITIONS,
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS runs (
     completed_at TEXT,
     error TEXT,
     stop_reason TEXT,
+    verification_json TEXT,
     recovered_from_run_id TEXT,
     source TEXT,
     source_id TEXT,
@@ -54,6 +56,8 @@ ON runs(status, created_at DESC);
 
 # 旧库迁移：为已存在的 runs 表补齐 provenance 列（新库由 _SCHEMA 直接创建）。
 _PROVENANCE_COLUMNS = (
+    "verification_json TEXT",
+    "recovered_from_run_id TEXT",
     "source TEXT",
     "source_id TEXT",
     "scheduled_for TEXT",
@@ -72,13 +76,20 @@ class SQLiteRunStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as database:
             await database.executescript(_SCHEMA)
+            await database.execute("BEGIN IMMEDIATE")
+            cursor = await database.execute("PRAGMA table_info(runs)")
+            columns = {row["name"] for row in await cursor.fetchall()}
             for column in _PROVENANCE_COLUMNS:
-                try:
+                if column.split()[0] not in columns:
                     await database.execute(
                         f"ALTER TABLE runs ADD COLUMN {column}"
                     )
-                except aiosqlite.OperationalError:
-                    pass  # 列已存在
+            # 旧库可能保留多个历史恢复记录，索引只用于加速查找。
+            await database.execute(
+                "CREATE INDEX IF NOT EXISTS idx_runs_recovery "
+                "ON runs(recovered_from_run_id, status) "
+                "WHERE recovered_from_run_id IS NOT NULL"
+            )
             await database.commit()
 
     async def create(
@@ -97,8 +108,15 @@ class SQLiteRunStore:
 
         run_id = uuid4().hex
         now = _now()
+        conversation_id = _optional_identifier(conversation_id)
+        recovered_from_run_id = _optional_identifier(recovered_from_run_id)
         async with self._connect() as database:
             await database.execute("BEGIN IMMEDIATE")
+            if recovered_from_run_id is not None:
+                # 与 INSERT 共用写事务，两个独立连接也只能创建一个有效后继。
+                await _check_recovery_source(
+                    database, recovered_from_run_id, conversation_id
+                )
             await database.execute(
                 """
                 INSERT INTO runs (
@@ -109,12 +127,12 @@ class SQLiteRunStore:
                 """,
                 (
                     run_id,
-                    _optional_identifier(conversation_id),
+                    conversation_id,
                     RunStatus.PENDING.value,
                     user_message,
                     now,
                     now,
-                    _optional_identifier(recovered_from_run_id),
+                    recovered_from_run_id,
                     source,
                     _optional_identifier(source_id),
                     (
@@ -214,6 +232,7 @@ class SQLiteRunStore:
         *,
         error: str | None = None,
         stop_reason: str | None = None,
+        verification: VerificationReport | None = None,
     ) -> Run:
         """原子状态转换；非法转换抛 ValueError，终态不可再转换。"""
 
@@ -243,7 +262,8 @@ class SQLiteRunStore:
                 """
                 UPDATE runs
                 SET status = ?, started_at = COALESCE(?, started_at),
-                    updated_at = ?, completed_at = ?, error = ?, stop_reason = ?
+                    updated_at = ?, completed_at = ?, error = ?, stop_reason = ?,
+                    verification_json = ?
                 WHERE run_id = ?
                 """,
                 (
@@ -253,6 +273,7 @@ class SQLiteRunStore:
                     completed_at,
                     error,
                     stop_reason,
+                    verification.model_dump_json() if verification else None,
                     run_id,
                 ),
             )
@@ -269,11 +290,13 @@ class SQLiteRunStore:
         run_id: str,
         *,
         stop_reason: str | None = None,
+        verification: VerificationReport | None = None,
     ) -> Run:
         return await self.update_status(
             run_id,
             RunStatus.COMPLETED,
             stop_reason=stop_reason,
+            verification=verification,
         )
 
     async def mark_failed(
@@ -282,12 +305,14 @@ class SQLiteRunStore:
         *,
         error: str | None = None,
         stop_reason: str | None = None,
+        verification: VerificationReport | None = None,
     ) -> Run:
         return await self.update_status(
             run_id,
             RunStatus.FAILED,
             error=error,
             stop_reason=stop_reason,
+            verification=verification,
         )
 
     async def mark_cancelled(
@@ -358,6 +383,34 @@ async def _require_row(database: aiosqlite.Connection, run_id: str) -> Run:
     return _run_from_row(row)
 
 
+async def _check_recovery_source(
+    database: aiosqlite.Connection,
+    run_id: str,
+    conversation_id: str | None,
+) -> None:
+    """失败或取消后可显式再试；再次中断时应从后继的检查点继续。"""
+
+    parent = await _require_row(database, run_id)
+    if parent.status is not RunStatus.INTERRUPTED:
+        raise ValueError(f"only interrupted run can be recovered: {run_id}")
+    if parent.conversation_id != conversation_id:
+        raise ValueError("recovery conversation does not match original run")
+    cursor = await database.execute(
+        """
+        SELECT run_id, status FROM runs
+        WHERE recovered_from_run_id = ? AND status NOT IN (?, ?)
+        ORDER BY created_at DESC LIMIT 1
+        """,
+        (run_id, RunStatus.FAILED.value, RunStatus.CANCELLED.value),
+    )
+    child = await cursor.fetchone()
+    if child is not None:
+        raise ValueError(
+            f"run {run_id} already has a recovery run: "
+            f"{child['run_id']} ({child['status']})"
+        )
+
+
 def _run_from_row(row: aiosqlite.Row) -> Run:
     return Run(
         id=row["run_id"],
@@ -378,6 +431,10 @@ def _run_from_row(row: aiosqlite.Row) -> Run:
         ),
         error=row["error"],
         stop_reason=row["stop_reason"],
+        verification=(
+            VerificationReport.model_validate_json(row["verification_json"])
+            if row["verification_json"] else None
+        ),
         recovered_from_run_id=row["recovered_from_run_id"],
         source=row["source"] if "source" in row.keys() else None,
         source_id=(

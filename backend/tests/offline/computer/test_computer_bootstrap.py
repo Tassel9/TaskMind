@@ -96,3 +96,12 @@ def test_computer_enabled_switch_and_environment(monkeypatch):
 def test_current_platform_reports_windows(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     assert bootstrap.current_platform() == "win32"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX virtualenv entry point")
+def test_symlink_interpreter_preserves_venv_entry(windows_platform, tmp_path):
+    entry = tmp_path / "python"
+    entry.symlink_to(sys.executable)
+    runtime, status = build_computer(helper_path=entry)
+    assert runtime is not None and status.available
+    assert runtime.helper_client.helper_path == entry

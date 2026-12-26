@@ -1,4 +1,5 @@
-import type { RunStatus } from '../api/types'
+import type { RunStatus, VerificationReport } from '../api/types'
+import { deliveryLabel } from '../agent/turnPresentation'
 
 const ORDER: RunStatus[] = [
   'pending',
@@ -9,7 +10,15 @@ const ORDER: RunStatus[] = [
   'interrupted',
 ]
 
-export default function RunBadge({ status }: { status: RunStatus }): React.JSX.Element {
+export default function RunBadge({ status, verification }: {
+  status: RunStatus
+  verification?: VerificationReport | null
+}): React.JSX.Element {
+  if (status === 'completed' && verification) {
+    const tone = verification.status === 'satisfied' ? 'completed'
+      : verification.status === 'unsatisfied' ? 'failed' : 'interrupted'
+    return <span className={`badge badge-${tone}`}>{deliveryLabel(verification)}</span>
+  }
   const labels: Record<RunStatus, string> = {
     pending: '准备中',
     running: '运行中',

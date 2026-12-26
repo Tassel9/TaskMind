@@ -15,6 +15,7 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
+from ._file_io import run_file_write
 from .models import MemoryRecord
 
 logger = logging.getLogger("taskmind.memory.index")
@@ -51,7 +52,7 @@ class MemoryIndex:
         """原子写入 INDEX.md。"""
 
         content = self.render(memories)
-        await asyncio.to_thread(self._write_atomic, content)
+        await run_file_write(self._write_atomic, content)
 
     async def load(self) -> str | None:
         """读取 INDEX.md；不存在时返回 None。"""

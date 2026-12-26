@@ -259,7 +259,7 @@ export function floatingApprovalPresentation(
     case 'continuing':
       return { eyebrow: '继续执行', title: 'TaskMind 正在继续任务', description: '刚才允许的操作已经结束，TaskMind 正在处理下一步。', status: '任务执行中', tone: 'working' }
     case 'run_completed':
-      return { eyebrow: '任务完成', title: '本轮执行已完成', description: 'TaskMind 已经完成这次任务。', status: '已完成', tone: 'success' }
+      return { eyebrow: '运行结束', title: '本轮执行已结束', description: '请在会话中查看本轮结果。', status: '已结束', tone: 'success' }
     case 'run_failed':
       return { eyebrow: '执行已停止', title: '本轮未能完成', description: friendlyFloatingError(error, 'TaskMind 无法继续本轮任务，你可以返回会话查看详情。'), status: '需要你的关注', tone: 'danger' }
     case 'denied':

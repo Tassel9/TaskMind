@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from app.agent.result import AgentStopReason
@@ -127,6 +129,44 @@ async def test_interrupted_checkpoint_is_recovered_only_after_explicit_mark(
     )
     assert marked.recovered_by_run_id == "new-run"
     assert await store.latest_unrecovered("conv-1") is None
+    repeated = await store.mark_recovered(
+        "old-run", recovered_by_run_id="new-run"
+    )
+    assert repeated == marked
+
+
+async def test_recovered_by_cannot_be_overwritten_concurrently(
+    store: SQLiteCheckpointStore,
+) -> None:
+    await store.start(
+        "original", conversation_id="conv", user_message=_USER_MESSAGE
+    )
+    before = await store.interrupt("original")
+    other = SQLiteCheckpointStore(store.database_path)
+    results = await asyncio.gather(
+        store.mark_recovered("original", recovered_by_run_id="first"),
+        other.mark_recovered("original", recovered_by_run_id="second"),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(result, ValueError) for result in results) == 1
+    final = await store.get("original")
+    assert final in results
+    assert final.revision == before.revision + 1
+    assert final.recovered_by_run_id in {"first", "second"}
+
+
+async def test_paused_recovery_preserves_newer_pending_call(
+    store: SQLiteCheckpointStore,
+) -> None:
+    for rid in ("old", "new"):
+        await store.start(rid, conversation_id="conv", user_message=_USER_MESSAGE)
+        await store.before_tools(
+            rid, step=1, tool_calls=(ToolCall(id=rid, name="write_file"),)
+        )
+        await store.interrupt(rid)
+    before = await store.get("new")
+    await store.preserve_early_recovery("new", source_run_id="old")
+    assert (await store.get("new")) == before
 
 
 async def test_failed_checkpoint_keeps_stop_reason(

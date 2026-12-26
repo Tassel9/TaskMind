@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.agent.result import AgentStopReason
 from app.models.types import Message, MessageRole, ToolCall, ToolResult
+from app.verification import FrozenDelivery
 
 
 class CheckpointStatus(StrEnum):
@@ -38,6 +39,7 @@ class RunCheckpoint(BaseModel):
     run_id: str = Field(min_length=1)
     conversation_id: str | None = None
     user_message: Message
+    delivery: FrozenDelivery | None = None
     status: CheckpointStatus
     phase: CheckpointPhase
     step: int = Field(default=0, ge=0)

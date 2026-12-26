@@ -8,7 +8,9 @@ from app.models.types import ToolResult
 from app.tools.approval import ApprovalDecision, ApprovalRequest
 from app.tools.hooks import ToolExecutionContext, ToolHook
 from app.tools.permissions.models import PermissionRule
+from app.verification.session import current_delivery
 
+from .delivery import public_call
 from .events import AgentEventType
 
 
@@ -26,10 +28,21 @@ class AgentEventHook(ToolHook):
         self._emitter = emitter
 
     async def before_execute(self, context: ToolExecutionContext) -> None:
+        session = current_delivery.get()
+        if (
+            session
+            and session.enforce
+            and context.tool_call.name == "run_shell_command"
+        ):
+            session.constrain_import(context)
         await self._emitter.emit(
             AgentEventType.TOOL_STARTED,
             step=context.step,
-            tool_call=context.tool_call,
+            tool_call=(
+                public_call(context.tool_call)
+                if session and session.enforce
+                else context.tool_call
+            ),
         )
 
     async def on_approval_required(
@@ -64,10 +77,17 @@ class AgentEventHook(ToolHook):
         context: ToolExecutionContext,
         result: ToolResult,
     ) -> None:
+        session = current_delivery.get()
+        if session:
+            session.record_write(context, result.success)
         await self._emitter.emit(
             AgentEventType.TOOL_COMPLETED,
             step=context.step,
-            tool_call=context.tool_call,
+            tool_call=(
+                public_call(context.tool_call)
+                if session and session.enforce
+                else context.tool_call
+            ),
             tool_result=result,
         )
 

@@ -11,6 +11,10 @@ if TYPE_CHECKING:
     from .hooks import ToolExecutionContext
 
 
+class ToolNotApplied(ValueError):
+    """The tool can prove no business operation was committed."""
+
+
 class BaseTool(ABC):
     """在本地执行的异步工具。"""
 

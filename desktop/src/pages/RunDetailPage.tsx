@@ -9,6 +9,7 @@ import { buildTurnView, formatDuration, formatTokens, humanizeRunError } from '.
 import ArtifactList from '../components/ArtifactList'
 import ComputerObservationPanel from '../components/ComputerObservationPanel'
 import ContextInspector from '../components/ContextInspector'
+import DeliveryEvidence from '../components/DeliveryEvidence'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import ExecutionTrace from '../components/ExecutionTrace'
 import { Icon } from '../components/Icon'
@@ -70,7 +71,7 @@ export default function RunDetailPage({
       actions={
         <div className="page-actions">
           <button className="btn btn-sm" onClick={onBack}><Icon name="panelOpen" size={14} /> History</button>
-          {run ? <RunBadge status={run.status} /> : null}
+          {run ? <RunBadge status={run.status} verification={run.verification ?? turn.verification} /> : null}
           {run?.status === 'running' ? <button className="btn btn-danger btn-sm" onClick={() => setConfirmCancel(true)}>Stop</button> : null}
           {run?.status === 'interrupted' ? <button className="btn btn-primary btn-sm" onClick={() => void recover()}>Recover</button> : null}
         </div>
@@ -94,6 +95,7 @@ export default function RunDetailPage({
                   ) : null}
                 </div>
                 {error ? <div className="run-error"><strong>{error.title}</strong><p>{error.message}</p></div> : null}
+                <DeliveryEvidence report={run.verification ?? turn.verification} />
                 <dl className="stat-strip">
                   <div><dt>Status</dt><dd>{run.status}</dd></div>
                   <div><dt>Mode</dt><dd>{run.mode}</dd></div>

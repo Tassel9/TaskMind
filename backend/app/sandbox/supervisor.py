@@ -18,6 +18,7 @@ from .models import (
     SandboxLaunchSpec,
     SandboxPolicy,
 )
+from .windows import WindowsSandboxBackend
 
 _PROTECTED_RELATIVE_PATHS = (
     ".git",
@@ -37,7 +38,7 @@ class SandboxSupervisor:
         native_backend: SandboxBackend | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
-        self._native_backend = native_backend or _platform_backend()
+        self._native_backend = native_backend or _platform_backend(self.workspace_root)
         self._host_backend = HostSandboxBackend()
 
     def prepare_launch(
@@ -62,6 +63,10 @@ class SandboxSupervisor:
             if config.filesystem is SandboxFilesystemMode.HOST
             else self._native_backend
         )
+        if isinstance(backend, WindowsSandboxBackend) and (
+            config.readable_roots or config.writable_roots
+        ):
+            raise SandboxPolicyError("Windows requires named input files, not roots")
         return backend.prepare(
             command=resolved_command,
             args=args,
@@ -133,7 +138,9 @@ class SandboxSupervisor:
         return resolved
 
 
-def _platform_backend() -> SandboxBackend:
+def _platform_backend(root: Path) -> SandboxBackend:
+    if sys.platform == "win32":
+        return WindowsSandboxBackend(root)
     return UnsupportedSandboxBackend(sys.platform)
 
 

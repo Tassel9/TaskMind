@@ -56,6 +56,7 @@ describe('events store batching', () => {
       streamTextByRun: {},
       reasoningByRun: {},
       runStatuses: {},
+      verifications: {},
     })
     vi.useFakeTimers()
     useEventsStore.getState().connect()
@@ -71,6 +72,7 @@ describe('events store batching', () => {
       streamTextByRun: {},
       reasoningByRun: {},
       runStatuses: {},
+      verifications: {},
     })
   })
 
@@ -112,5 +114,28 @@ describe('events store batching', () => {
     emitAgentEvent(textDelta('r1', 1, 'tail'))
     useEventsStore.getState().disconnect()
     expect(useEventsStore.getState().streamTextByRun.r1?.[1]).toBe('tail')
+  })
+
+  it.each(['agent.event', 'run.status', 'sync'])('核验取代旧增量并丢弃迟到的草稿 · %s', (source) => {
+    const verification = { status: 'unknown' as const, path: 'out.md', checks: [] }
+    emitAgentEvent(textDelta('r1', 1, 'stale'))
+    vi.advanceTimersByTime(33)
+    emitAgentEvent(textDelta('r1', 1, 'pending'))
+    emitAgentEvent(reasoningDelta('r1', 1, 'draft'))
+    emitAgentEvent(textDelta('r2', 1, 'other run'))
+    if (source === 'sync') {
+      useEventsStore.getState().syncRunStatuses({ r1: 'completed' }, { r1: verification })
+    } else if (source === 'agent.event') {
+      emitAgentEvent({ ...structured('agent_completed'), verification })
+    } else {
+      handlers.get('run.status')?.forEach((fn) => fn({ run_id: 'r1', status: 'completed', verification }))
+    }
+    emitAgentEvent(textDelta('r1', 1, 'late'))
+    vi.advanceTimersByTime(33)
+    const state = useEventsStore.getState()
+    expect(state.verifications.r1).toEqual(verification)
+    expect(state.streamTextByRun.r1).toBeUndefined()
+    expect(state.reasoningByRun.r1).toBeUndefined()
+    expect(state.streamTextByRun.r2[1]).toBe('other run')
   })
 })

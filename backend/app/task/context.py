@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from app.models.types import Message, MessageRole
+from app.verification import FrozenDelivery
 
 from .models import Task, TaskStatus, TaskStep, TaskStepStatus
 from .store import FileTaskStore
@@ -35,6 +36,10 @@ class TaskContextProvider:
         self._max_entry_chars = max_entry_chars
         self._max_list_entries = max_list_entries
         self._max_pending_steps = max_pending_steps
+
+    async def active_delivery(self, conversation_id: str) -> FrozenDelivery | None:
+        task = await self._store.active_for_conversation(conversation_id)
+        return task.delivery if task else None
 
     async def message_for(
         self,

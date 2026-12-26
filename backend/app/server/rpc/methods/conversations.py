@@ -11,6 +11,7 @@ from typing import Any
 from app.application import title_from_content
 from app.conversation import ConversationSource, TriggerContext
 from app.models.types import AgentMode
+from app.verification import DeliveryRequirement
 
 from ..dispatcher import RpcContext, RpcDispatcher
 from ..protocol import RESOURCE_NOT_FOUND, JsonRpcError, RpcErrorCode
@@ -78,11 +79,22 @@ async def conversation_send(
         raise JsonRpcError(RESOURCE_NOT_FOUND, "conversation not found")
 
     # 统一执行入口：禁止 RPC 层自己 load history → start → save。
+    delivery = None
+    if params.get("delivery_requirement") is not None:
+        try:
+            delivery = DeliveryRequirement.model_validate(
+                params["delivery_requirement"], strict=True
+            )
+        except (TypeError, ValueError) as exc:
+            raise JsonRpcError(
+                RpcErrorCode.INVALID_PARAMS, "invalid delivery_requirement"
+            ) from exc
     dispatch = await application.conversation_service.dispatch(
         conversation_id=conversation_id,
         content=content,
         trigger=TriggerContext(source=ConversationSource.MANUAL),
         mode=mode,
+        **({"delivery_requirement": delivery} if delivery else {}),
     )
     # 新会话第一次手动发送 → 复用现有标题生成逻辑。
     if conversation.title == "新会话":

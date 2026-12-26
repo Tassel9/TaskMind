@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import suppress
 from uuid import uuid4
@@ -36,12 +37,16 @@ from app.tools.observability import ToolExecutionRecord
 from app.tools.output import ToolOutputRecorder
 from app.tools.permissions.policy import PermissionPolicyEngine
 from app.tools.permissions.store import PermissionRuleStore
+from app.tools.recovery import reconcile_operations
 from app.tools.registry import ToolRegistry
+from app.verification import DeliveryRequirement
+from app.verification.session import DeliverySession, current_delivery
 
 from .budget import (
     RunBudget,
     RunBudgetConfig,
 )
+from .delivery import finalize_delivery
 from .event_stream import (
     STREAM_FINISHED as _STREAM_FINISHED,
 )
@@ -61,6 +66,7 @@ from .events import (
 from .loop import AgentLoop
 from .memory_post_run import PostRunMemoryCoordinator
 from .post_run_processor import PostRunSubmitResult
+from .recovery import finalize_recovery
 from .result import (
     AgentResult,
 )
@@ -97,7 +103,19 @@ class AgentRuntime:
         post_run_submit: Callable[..., PostRunSubmitResult] | None = None,
         run_budget_config: RunBudgetConfig | None = None,
         prefix_reuse_enabled: bool = True,
+        verification_mode: str = "enforce",
+        task_verification_mode: str | None = None,
     ) -> None:
+        modes = {"observe", "enforce"}
+        if (
+            verification_mode not in modes
+            or task_verification_mode not in modes | {None}
+        ):
+            raise ValueError("verification mode must be observe or enforce")
+        self._verify = verification_mode == "enforce"
+        self._verify_tasks = (task_verification_mode or verification_mode) == "enforce"
+        self._tool_registry = tool_registry
+        self._task_context_provider = task_context_provider
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1")
         if max_output_tokens is not None and max_output_tokens < 1:
@@ -176,6 +194,7 @@ class AgentRuntime:
         run_id: str | None = None,
         recovery_run_id: str | None = None,
         mode: AgentMode = AgentMode.NORMAL,
+        delivery_requirement: DeliveryRequirement | None = None,
     ) -> AgentResult:
         """处理一次用户输入并返回完整的运行结果（AgentResult）。
 
@@ -198,22 +217,51 @@ class AgentRuntime:
         )
         try:
             recovery_checkpoint: RunCheckpoint | None = None
+            if recovery_run_id is not None:
+                if self._checkpoint_store is None:
+                    raise ValueError("recovery requires a checkpoint store")
+                recovery_checkpoint = await self._checkpoint_store.get_unrecovered(
+                    recovery_run_id
+                )
+                if recovery_checkpoint is None:
+                    raise ValueError("recovery checkpoint unavailable")
+            continuing = None
+            if (
+                conversation_id and not recovery_checkpoint and not delivery_requirement
+                and isinstance(self._task_context_provider, TaskContextProvider)
+                and re.fullmatch(
+                    r"(?:请)?(?:继续|执行|开始执行|确认执行)(?:当前|上次的?)?"
+                    r"(?:任务|计划|执行)?[。！!]?|continue|execute plan",
+                    user_input.strip(), re.I,
+                )
+            ):
+                continuing = await self._task_context_provider.active_delivery(
+                    conversation_id
+                )
+            delivery = await DeliverySession.bind(
+                run_id=run_id, conversation_id=conversation_id, user_input=user_input,
+                registry=self._tool_registry, checkpoints=self._checkpoint_store,
+                recovery=recovery_checkpoint, requirement=delivery_requirement,
+                continuing=continuing, mode=mode, enforce=self._verify,
+                enforce_tasks=self._verify_tasks,
+            )
             if self._checkpoint_store is not None:
-                if recovery_run_id is not None:
-                    recovery_checkpoint = (
-                        await self._checkpoint_store.get_unrecovered(
-                            recovery_run_id
-                        )
-                    )
                 await self._checkpoint_store.start(
                     run_id,
+                    recovery_run_id=recovery_run_id,
+                    delivery=delivery.frozen if delivery else None,
                     conversation_id=conversation_id,
                     user_message=Message(
                         role=MessageRole.USER,
                         content=user_input,
                     ),
                 )
+            token = current_delivery.set(delivery)
             try:
+                if recovery_checkpoint and self._checkpoint_store:
+                    await reconcile_operations(
+                        self._tool_registry, self._checkpoint_store, run_id
+                    )
                 result = await self._loop.run(
                     run_id,
                     user_input,
@@ -224,6 +272,10 @@ class AgentRuntime:
                     recovery_checkpoint=recovery_checkpoint,
                     mode=mode,
                 )
+                if delivery:
+                    result = await finalize_delivery(delivery, result, len(history))
+                elif recovery_checkpoint and self._checkpoint_store:
+                    result = await finalize_recovery(self._checkpoint_store, result)
             except BaseException as exc:
                 if self._checkpoint_store is not None:
                     with suppress(Exception):
@@ -232,6 +284,8 @@ class AgentRuntime:
                             error=f"{type(exc).__name__}: {exc}",
                         )
                 raise
+            finally:
+                current_delivery.reset(token)
 
             if self._checkpoint_store is not None:
                 if result.ok:
@@ -270,12 +324,14 @@ class AgentRuntime:
                 stop_reason=result.stop_reason,
                 error=result.error,
                 result=result,
+                verification=result.verification,
             )
             await self._post_run.schedule(
                 result,
                 user_input=user_input,
                 conversation_id=conversation_id,
                 emitter=emitter,
+                recheck=delivery.verify if delivery else None,
             )
             return result
         finally:
@@ -293,6 +349,7 @@ class AgentRuntime:
         run_id: str | None = None,
         recovery_run_id: str | None = None,
         mode: AgentMode = AgentMode.NORMAL,
+        delivery_requirement: DeliveryRequirement | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """以事件流方式执行任务，内部复用同一个 ``run()`` 循环。"""
 
@@ -312,6 +369,7 @@ class AgentRuntime:
                     run_id=run_id,
                     recovery_run_id=recovery_run_id,
                     mode=mode,
+                    delivery_requirement=delivery_requirement,
                 )
             finally:
                 await queue_handler.finish()

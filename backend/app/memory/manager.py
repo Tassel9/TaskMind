@@ -20,15 +20,10 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import BinaryIO
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows 暂时只保留进程内锁
-    fcntl = None  # type: ignore[assignment]
 
 from app.models.types import Message, MessageRole
 
+from ._file_io import try_lock, unlock
 from .core import DEFAULT_MAX_CORE_TOKENS, CoreMemoryEntry, CoreMemoryManager
 from .embedding import EmbeddingAdapter
 from .index import MemoryIndex
@@ -122,7 +117,9 @@ class MemoryManager:
             await self.core.initialize()
             # INDEX 是 active 文件的投影；启动时重建可修复中断或人工编辑造成的陈旧。
             await self._rebuild_index()
-        if self._hybrid_search_enabled:
+            if not self._hybrid_search_enabled:
+                return
+            # 对账也在锁内完成，避免用旧快照覆盖并发写入。
             try:
                 await self._search_index.initialize()
                 await self._search_index.reconcile(
@@ -532,29 +529,17 @@ class MemoryManager:
 
     @asynccontextmanager
     async def _mutation_guard(self) -> AsyncIterator[None]:
-        """串行化同一实例，并在 POSIX 上协调同目录的进程与 Manager。"""
+        """实例锁减少轮询，目录锁协调各 Manager 与进程的写入。"""
 
         async with self._lock:
             await asyncio.to_thread(self.memory_dir.mkdir, parents=True, exist_ok=True)
-            handle = await asyncio.to_thread(self._lock_path.open, "a+b")
-            try:
-                await self._acquire_file_lock(handle)
-                yield
-            finally:
-                await self._release_file_lock(handle)
-
-    @staticmethod
-    async def _acquire_file_lock(handle: BinaryIO) -> None:
-        if fcntl is not None:
-            await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_EX)
-
-    @staticmethod
-    async def _release_file_lock(handle: BinaryIO) -> None:
-        try:
-            if fcntl is not None:
-                await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_UN)
-        finally:
-            await asyncio.to_thread(handle.close)
+            with await asyncio.to_thread(self._lock_path.open, "a+b") as handle:
+                while not try_lock(handle):
+                    await asyncio.sleep(0.01)
+                try:
+                    yield
+                finally:
+                    unlock(handle)
 
 
 __all__ = [

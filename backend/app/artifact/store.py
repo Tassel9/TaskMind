@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS artifacts (
     conversation_id TEXT,
     task_id TEXT,
     source_url TEXT,
+    source_path TEXT,
+    source_version TEXT,
+    operation_id TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -57,6 +60,20 @@ class SQLiteArtifactStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as database:
             await database.executescript(_SCHEMA)
+            # Serialize upgrades across concurrent startup/recovery workers.
+            # Legacy rows keep NULL evidence. A basename cannot prove origin.
+            await database.execute("BEGIN IMMEDIATE")
+            async with database.execute("PRAGMA table_info(artifacts)") as cursor:
+                existing = {row["name"] for row in await cursor.fetchall()}
+            for column in ("source_path", "source_version", "operation_id"):
+                if column not in existing:
+                    await database.execute(
+                        f"ALTER TABLE artifacts ADD COLUMN {column} TEXT"
+                    )
+            await database.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_operation "
+                "ON artifacts(operation_id) WHERE operation_id IS NOT NULL"
+            )
             await database.commit()
 
     async def create(self, artifact: Artifact) -> Artifact:
@@ -68,8 +85,8 @@ class SQLiteArtifactStore:
                 INSERT INTO artifacts (
                     id, kind, title, description, filename, mime_type,
                     size_bytes, sha256, run_id, conversation_id, task_id,
-                    source_url, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    source_url, created_at, source_path, source_version, operation_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     artifact.id,
@@ -85,6 +102,9 @@ class SQLiteArtifactStore:
                     artifact.task_id,
                     artifact.source_url,
                     artifact.created_at.isoformat(),
+                    artifact.source_path,
+                    artifact.source_version,
+                    artifact.operation_id,
                 ),
             )
             await database.commit()
@@ -99,6 +119,14 @@ class SQLiteArtifactStore:
         if row is None:
             return None
         return _row_to_artifact(row)
+
+    async def get_by_operation(self, operation_id: str) -> Artifact | None:
+        async with self._connect() as database:
+            async with database.execute(
+                "SELECT * FROM artifacts WHERE operation_id = ?", (operation_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+        return _row_to_artifact(row) if row is not None else None
 
     async def list(
         self,
@@ -206,5 +234,8 @@ def _row_to_artifact(row: aiosqlite.Row) -> Artifact:
         conversation_id=row["conversation_id"],
         task_id=row["task_id"],
         source_url=row["source_url"],
+        source_path=row["source_path"],
+        source_version=row["source_version"],
+        operation_id=row["operation_id"],
         created_at=created,
     )

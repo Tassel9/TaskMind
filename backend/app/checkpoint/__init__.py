@@ -2,6 +2,7 @@
 
 from .context import CHECKPOINT_CONTEXT_MESSAGE_NAME, render_checkpoint_context
 from .models import CheckpointPhase, CheckpointStatus, RunCheckpoint
+from .operations import ToolOperation
 from .store import SQLiteCheckpointStore
 
 __all__ = [
@@ -10,5 +11,6 @@ __all__ = [
     "CheckpointStatus",
     "RunCheckpoint",
     "SQLiteCheckpointStore",
+    "ToolOperation",
     "render_checkpoint_context",
 ]

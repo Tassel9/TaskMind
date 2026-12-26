@@ -9,15 +9,23 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-from contextlib import suppress
+import subprocess
 from pathlib import Path
 from time import perf_counter
 from typing import Any
 
 from app.models.types import ToolDefinition, ToolPermission
-from app.sandbox import SandboxConfig, SandboxNetworkMode, SandboxSupervisor
+from app.sandbox import (
+    SandboxConfig,
+    SandboxNetworkMode,
+    SandboxPolicyError,
+    SandboxSupervisor,
+    SandboxUnavailableError,
+)
+from app.sandbox.windows import BACKEND, activate, checked_file, collect_output
 
 from ..base import BaseTool
+from ..hooks import ToolExecutionContext
 from ._workspace import resolve_workspace_path, workspace_root_path
 
 MAX_SHELL_TIMEOUT_SECONDS = 120.0
@@ -38,8 +46,9 @@ class ShellCommandTool(BaseTool):
         return ToolDefinition(
             name="run_shell_command",
             description=(
-                "Run a shell command inside the local workspace and return "
-                "its exit code, stdout, and stderr. Requires human approval."
+                "Run a command in a private sandbox. On Windows use cmd built-ins. "
+                "Only named inputs are copied in. To keep a new file, declare "
+                "output_file. Other changes are discarded. Requires approval."
             ),
             parameters={
                 "type": "object",
@@ -47,6 +56,15 @@ class ShellCommandTool(BaseTool):
                     "command": {
                         "type": "string",
                         "description": "The shell command to execute.",
+                    },
+                    "input_files": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Input paths, 8 MiB total.",
+                    },
+                    "output_file": {
+                        "type": "string",
+                        "description": "A new workspace path to import on success.",
                     },
                     "working_directory": {
                         "type": "string",
@@ -67,11 +85,25 @@ class ShellCommandTool(BaseTool):
                 "required": ["command"],
                 "additionalProperties": False,
             },
-            strict=True,
+            strict=False,
             permission=ToolPermission.HUMAN_APPROVAL,
         )
 
+    @property
+    def workspace_root(self) -> Path:
+        return self._workspace_root
+
     async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        return await self._run(arguments, {})
+
+    async def execute_with_context(
+        self, arguments: dict[str, Any], context: ToolExecutionContext
+    ) -> dict[str, Any]:
+        return await self._run(arguments, context.metadata)
+
+    async def _run(
+        self, arguments: dict[str, Any], metadata: dict[str, Any]
+    ) -> dict[str, Any]:
         command = arguments.get("command")
         if not isinstance(command, str) or not command.strip():
             raise ValueError("'command' must be a non-empty string")
@@ -92,58 +124,98 @@ class ShellCommandTool(BaseTool):
             raise ValueError("'timeout_seconds' must be a positive number")
         timeout = min(float(timeout), MAX_SHELL_TIMEOUT_SECONDS)
 
+        if self._sandbox_supervisor is None:
+            raise SandboxUnavailableError("Shell requires a sandbox supervisor")
+        inputs = arguments.get("input_files", [])
+        output = arguments.get("output_file")
+        if not isinstance(inputs, list) or not all(isinstance(i, str) for i in inputs):
+            raise ValueError("input_files must be a list of workspace paths")
+        if output is not None:
+            if not isinstance(output, str) or not output:
+                raise ValueError("output_file must be a relative path")
+            target = checked_file(self._workspace_root, output, new=True)
+            if "expected_path" in metadata and target != metadata["expected_path"]:
+                raise SandboxPolicyError("output outside frozen delivery goal")
+        executable = (
+            str(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe")
+            if os.name == "nt"
+            else "/bin/sh"
+        )
+        spec = self._sandbox_supervisor.prepare_launch(
+            command=executable,
+            args=("-c", command),
+            env=_shell_environment(),
+            cwd=str(cwd),
+            config=SandboxConfig(network=SandboxNetworkMode.DENIED),
+        )
+        if (output or inputs) and spec.backend != BACKEND:
+            raise SandboxPolicyError("staged file transfer is unavailable")
         started_at = perf_counter()
         timed_out = False
-        if self._sandbox_supervisor is None:
-            process = await asyncio.create_subprocess_shell(
-                command,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(cwd),
-                start_new_session=True,
-            )
-        else:
-            environment = _shell_environment()
-            launch = self._sandbox_supervisor.prepare_launch(
-                command="/bin/sh",
-                args=("-c", command),
-                env=environment,
-                cwd=str(cwd),
-                config=SandboxConfig(network=SandboxNetworkMode.DENIED),
-            )
+        transferred = None
+        with activate(spec, self._workspace_root, tuple(inputs)) as launch:
             process = await asyncio.create_subprocess_exec(
                 launch.command,
                 *launch.args,
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=launch.cwd,
                 env=launch.env,
-                start_new_session=True,
+                **(
+                    {"creationflags": subprocess.CREATE_NO_WINDOW}
+                    if os.name == "nt"
+                    else {"start_new_session": True}
+                ),
             )
-        try:
-            async with asyncio.timeout(timeout):
-                stdout_bytes, stderr_bytes = await process.communicate()
-        except TimeoutError:
-            timed_out = True
-            _terminate_process(process)
-            stdout_bytes, stderr_bytes = await process.communicate()
-        except asyncio.CancelledError:
-            # Run 被 cancel：立即终止整个进程组，避免残留子进程，再重抛取消。
-            _terminate_process(process)
-            with suppress(Exception):
+            assert process.stdout is not None and process.stderr is not None
+            stdout, stderr = bytearray(), bytearray()
+            readers = [
+                asyncio.create_task(_capture(process.stdout, stdout)),
+                asyncio.create_task(_capture(process.stderr, stderr)),
+            ]
+            try:
+                async with asyncio.timeout(timeout):
+                    await asyncio.gather(*readers)
+                    await process.wait()
+            except TimeoutError:
+                timed_out = True
+            finally:
+                for reader in readers:
+                    if not reader.done():
+                        reader.cancel()
+                if process.returncode is None:
+                    _terminate_process(process)
+                await asyncio.gather(*readers, return_exceptions=True)
                 await process.communicate()
-            raise
+            if output and not timed_out and process.returncode == 0:
+                transferred = await collect_output(
+                    Path(launch.cwd) / "work",
+                    self._workspace_root,
+                    output,
+                    metadata,
+                )
 
-        duration_ms = (perf_counter() - started_at) * 1000
+        encoding = "mbcs" if os.name == "nt" else "utf-8"
         return {
             "command": command,
-            "working_directory": cwd.as_posix(),
+            "working_directory": str(cwd),
             "exit_code": process.returncode,
             "timed_out": timed_out,
-            "stdout": stdout_bytes.decode("utf-8", errors="replace"),
-            "stderr": stderr_bytes.decode("utf-8", errors="replace"),
-            "duration_ms": round(duration_ms, 3),
+            "stdout": stdout.decode(encoding, errors="replace"),
+            "stderr": stderr.decode(encoding, errors="replace"),
+            "duration_ms": round((perf_counter() - started_at) * 1000, 3),
+            "backend": spec.backend,
+            "sandboxed": spec.sandboxed,
+            "output_file": transferred,
         }
+
+
+async def _capture(stream: asyncio.StreamReader, target: bytearray) -> None:
+    while chunk := await stream.read(16384):
+        if len(target) + len(chunk) > 1024 * 1024:
+            raise SandboxPolicyError("shell output exceeded 1 MiB")
+        target.extend(chunk)
 
 
 def _terminate_process(process: asyncio.subprocess.Process) -> None:
