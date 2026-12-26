@@ -13,6 +13,7 @@ from app.checkpoint import (
     SQLiteCheckpointStore,
 )
 from app.context import ContextManager, ConversationSummaryState
+from app.harness.policy import Policy, configured_policy
 from app.memory import (
     MemoryMaintenanceReflector,
     MemoryManager,
@@ -106,6 +107,7 @@ class AgentRuntime:
         prefix_reuse_enabled: bool = True,
         verification_mode: str = "enforce",
         task_verification_mode: str | None = None,
+        harness_policy: Policy | str | None = None,
     ) -> None:
         modes = {"observe", "enforce"}
         if (
@@ -156,6 +158,11 @@ class AgentRuntime:
             output_recorder=tool_output_recorder,
         )
         self._loop = AgentLoop(
+            harness_policy=(
+                configured_policy()
+                if harness_policy is None
+                else Policy(harness_policy)
+            ),
             model_registry=model_registry,
             tool_registry=tool_registry,
             tool_executor=self._tool_executor,

@@ -68,3 +68,7 @@ Windows 可单独运行以下离线验证。脚本创建两个隐藏窗口，在
 ~~~powershell
 .\.venv\Scripts\python.exe -B -X utf8 -m tests.eval.windows_input
 ~~~
+
+## 自适应 Harness
+
+在 backend 下运行 `python -m pytest tests/offline/harness`，使用固定模型响应验证开发轨迹归因、策略接入、恢复隔离和配对审核。已有实验可用 `python -m tests.eval.adaptive_harness --review <实验目录>` 离线复算。真实模型实验的费用、合成样本、目录要求以及策略启用与回退流程见[自适应 Harness](../../docs/adaptive-harness.md)。

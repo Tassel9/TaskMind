@@ -60,6 +60,8 @@ class AgentEvent(BaseModel):
     step: int | None = Field(default=None, ge=1)
     provider: str | None = None
     model: str | None = None
+    harness_policy: str | None = None
+    harness_fingerprint: str | None = None
     delta: str | None = None
     reasoning_delta: str | None = None
     message: Message | None = None

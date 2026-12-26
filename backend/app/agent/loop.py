@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from app.checkpoint import RunCheckpoint, SQLiteCheckpointStore
 from app.context import ContextDecision, ContextManager, ConversationSummaryState
+from app.harness.policy import Policy, fingerprint, hint, select
 from app.memory import MemoryManager, MemoryRecallQueryInputs, recent_user_message_texts
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import (
@@ -137,7 +138,9 @@ class AgentLoop:
         skill_store: SkillStore | None,
         skill_context_provider: SkillContextProvider | None,
         prefix_reuse_enabled: bool,
+        harness_policy: Policy = Policy.BASELINE,
     ) -> None:
+        self._harness_policy = harness_policy
         self._model_registry = model_registry
         self._tool_registry = tool_registry
         self._tool_executor = tool_executor
@@ -177,6 +180,9 @@ class AgentLoop:
 
         tool_event_hook = AgentEventHook(emitter)
         delivery = current_delivery.get()
+        policy = select(
+            self._harness_policy, delivery, recovering=recovery_checkpoint is not None
+        )
         hold_drafts = bool(delivery and delivery.enforce) or (
             recovery_checkpoint is not None
         )
@@ -255,6 +261,8 @@ class AgentLoop:
 
         await emitter.emit(
             AgentEventType.AGENT_STARTED,
+            harness_policy=policy.value,
+            harness_fingerprint=fingerprint(policy),
             message=user_message,
             provider=provider_name(self._provider),
             model=self._model,
@@ -450,6 +458,15 @@ class AgentLoop:
                             exclude_none=True
                         ),
                     ))
+                    # A clarification is budgeted with the request, never persisted
+                    # as conversation history or repeated after a side effect.
+                    if not force_final_answer and not delivery.writes and all(
+                        c.result.success
+                        and c.tool_call.name in {"read_file", "list_files"}
+                        for c in tool_calls
+                    ):
+                        if clarification := hint(policy):
+                            trailing_system_messages.append(clarification)
                 if mode is AgentMode.PLAN:
                     trailing_system_messages.append(
                         Message(
