@@ -18,7 +18,7 @@ from .models import (
     SandboxLaunchSpec,
     SandboxPolicy,
 )
-from .windows import WindowsSandboxBackend
+from .windows import BACKEND, WindowsSandboxBackend
 
 _PROTECTED_RELATIVE_PATHS = (
     ".git",
@@ -41,6 +41,12 @@ class SandboxSupervisor:
         self._native_backend = native_backend or _platform_backend(self.workspace_root)
         self._host_backend = HostSandboxBackend()
 
+    @property
+    def native_backend_name(self) -> str:
+        if isinstance(self._native_backend, WindowsSandboxBackend):
+            return BACKEND
+        return "unavailable"
+
     def prepare_launch(
         self,
         *,
@@ -52,6 +58,10 @@ class SandboxSupervisor:
     ) -> SandboxLaunchSpec:
         resolved_command = resolve_executable(command, env=env)
         working_directory = self._resolve_working_directory(cwd)
+        if (cwd is not None or config.filesystem is SandboxFilesystemMode.HOST) and (
+            not working_directory.is_dir()
+        ):
+            raise SandboxPolicyError("工作目录不存在或不是目录")
         policy = self._build_policy(
             config,
             command=resolved_command,

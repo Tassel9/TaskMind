@@ -144,6 +144,8 @@ class ElementInfo:
     bounds: dict[str, int]
     actions: tuple[str, ...]
     control: Any = field(repr=False)
+    # 仅在 helper 的本次观察内可用，不能把 UIA 身份发给模型或写入日志。
+    runtime_id: tuple[int, ...] | None = field(default=None, repr=False)
 
     def to_json(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -245,8 +247,8 @@ def read_runtime_id(control) -> tuple | None:  # noqa: ANN001
     if runtime_id is None:
         return None
     try:
-        return tuple(int(part) for part in runtime_id)
-    except TypeError:
+        return tuple(int(part) for part in runtime_id) or None
+    except (ValueError, TypeError, OverflowError):
         return None
 
 
@@ -363,15 +365,19 @@ def _build_element_info(
     control,  # noqa: ANN001
     ref: str,
     *,
+    runtime_id: tuple[int, ...] | None,
     force_focused: bool,
     allow_reported_focus: bool,
 ) -> ElementInfo | None:
     control_type = _safe(lambda: control.ControlTypeName, default="") or ""
     role = normalize_role(control_type)
-    title_raw = _safe(lambda: control.Name)
+    protected = role in TEXT_ENTRY_ROLES and _safe(
+        lambda: control.IsPassword
+    ) is not False
+    title_raw = None if protected else _safe(lambda: control.Name)
     title = _truncate(str(title_raw)) if title_raw else None
     patterns = _read_patterns(control)
-    value = _value_from_pattern(patterns)
+    value = None if protected else _value_from_pattern(patterns)
     enabled = bool(_safe(lambda: control.IsEnabled, default=True))
     if force_focused:
         focused = True
@@ -395,6 +401,7 @@ def _build_element_info(
         bounds=_read_bounds(control),
         actions=_actions_from_patterns(patterns),
         control=control,
+        runtime_id=runtime_id,
     )
 
 
@@ -439,13 +446,16 @@ def collect_elements(root_hwnd: int, target_pid: int) -> CollectionResult:
     traversal_truncated = False
     deadline = time.monotonic() + MAX_TRAVERSAL_SECONDS
 
-    def append_candidate(control, *, force_focused: bool) -> None:  # noqa: ANN001
+    def append_candidate(
+        control, runtime_id: tuple[int, ...] | None, *, force_focused: bool
+    ) -> None:  # noqa: ANN001
         nonlocal next_ref
         ref = f"e{next_ref}"
         next_ref += 1
         info = _build_element_info(
             control,
             ref,
+            runtime_id=runtime_id,
             force_focused=force_focused,
             allow_reported_focus=focused_id is None,
         )
@@ -481,11 +491,7 @@ def collect_elements(root_hwnd: int, target_pid: int) -> CollectionResult:
             and runtime_id is not None
             and runtime_id == focused_id
         )
-        if not is_focused:
-            append_candidate(control, force_focused=False)
-        else:
-            append_candidate(control, force_focused=True)
-            # 焦点元素已作为最高优先级候选加入，仍继续遍历其 children。
+        append_candidate(control, runtime_id, force_focused=is_focused)
 
         children = _safe(lambda: control.GetChildren(), default=None) or []
         for child in children:

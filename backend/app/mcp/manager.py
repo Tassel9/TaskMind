@@ -8,6 +8,8 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from app.sandbox import SandboxFilesystemMode, SandboxSupervisor
+from app.sandbox.authorization import ExecutionInfo
+from app.sandbox.preflight import preflight_mcp
 from app.sandbox.windows import BACKEND
 from app.tools.registry import ToolRegistry
 
@@ -19,6 +21,7 @@ from .models import (
     MCPServerStatus,
 )
 from .tool import MCPToolAdapter
+from .trust import execution_for
 
 MCPClientFactory = Callable[[MCPServerConfig], MCPClientProtocol]
 _INVALID_TOOL_NAME = re.compile(r"[^a-zA-Z0-9_]+")
@@ -27,12 +30,25 @@ _INVALID_TOOL_NAME = re.compile(r"[^a-zA-Z0-9_]+")
 class _IsolatedCalls:
     """One private process and input snapshot per authorized dispatch."""
 
-    def __init__(self, config: MCPServerConfig, factory: MCPClientFactory) -> None:
+    def __init__(
+        self,
+        config: MCPServerConfig,
+        factory: MCPClientFactory,
+        supervisor: SandboxSupervisor | None,
+    ) -> None:
         self._config = config.model_copy(deep=True)
         self._factory = factory
+        self._supervisor = supervisor
         self._active: set[asyncio.Task[str]] = set()
         self._closing: set[asyncio.Task[str]] = set()
         self._closed = False
+
+    def execution_info(
+        self, name: str, arguments: dict[str, Any]
+    ) -> ExecutionInfo | None:
+        if self._supervisor is None:  # In-memory test transport
+            return None
+        return execution_for(self._config, self._supervisor, arguments, tool=name)
 
     async def _invoke(self, name: str, arguments: dict[str, Any]) -> str:
         # The SDK's AnyIO contexts must enter and exit in the same task.
@@ -93,15 +109,18 @@ class MCPClientManager:
         *,
         client_factory: MCPClientFactory | None = None,
         sandbox_supervisor: SandboxSupervisor | None = None,
+        host_confirmed: Callable[[str, str], bool] | None = None,
     ) -> None:
         names = [config.name for config in configs]
         if len(names) != len(set(names)):
             raise MCPConfigurationError("MCP Server 名称不能重复")
         self._configs = tuple(configs)
+        self._supervisor = sandbox_supervisor
         self._client_factory = client_factory or (
             lambda config: StdioMCPClient(
                 config,
                 sandbox_supervisor=sandbox_supervisor,
+                host_confirmed=host_confirmed,
             )
         )
         self._clients: dict[str, MCPToolConnection] = {}
@@ -131,6 +150,16 @@ class MCPClientManager:
         if config.name in self._clients:
             return
         self._set_status(config.name, MCPServerState.STARTING)
+        if self._supervisor is not None:
+            # Validate the complete policy, then drop the private inputs for discovery.
+            report = await asyncio.to_thread(preflight_mcp, config, self._supervisor)
+            if not report.supported:
+                self._set_status(
+                    config.name,
+                    MCPServerState.FAILED,
+                    error="。".join((*report.reasons, *report.suggestions)),
+                )
+                return
         # Discovery runs before tool authorization. Do not transfer private
         # inputs until the executor dispatches a specific approved call.
         discovery = config
@@ -158,9 +187,18 @@ class MCPClientManager:
             remote_tools = await client.list_tools()
             launch = getattr(client, "launch_spec", None)
             if launch and launch.backend == BACKEND:
-                connection = _IsolatedCalls(config, self._client_factory)
+                connection = _IsolatedCalls(
+                    config,
+                    self._client_factory,
+                    getattr(client, "sandbox_supervisor", None),
+                )
                 await client.close()
-            adapters = _build_adapters(config, connection, remote_tools)
+            adapters = _build_adapters(
+                config,
+                connection,
+                remote_tools,
+                on_result=lambda success: self._record_call(config.name, success),
+            )
             for adapter in adapters:
                 # MCP 工具默认延迟暴露，避免每一步都发送全部远端 Schema。
                 registry.register(adapter, deferred=True)
@@ -179,6 +217,7 @@ class MCPClientManager:
                 config.name,
                 MCPServerState.FAILED,
                 error=f"{type(exc).__name__}: {exc}",
+                handshake_ok=getattr(client, "handshake_ok", None),
             )
             return
         self._clients[config.name] = connection
@@ -219,6 +258,11 @@ class MCPClientManager:
 
         return tuple(self._states[config.name] for config in self._configs)
 
+    def _record_call(self, name: str, success: bool) -> None:
+        current = self._states[name]
+        if current.state is MCPServerState.RUNNING:
+            self._states[name] = current.model_copy(update={"last_call_ok": success})
+
     def _set_status(
         self,
         name: str,
@@ -228,6 +272,7 @@ class MCPClientManager:
         error: str | None = None,
         sandboxed: bool | None = None,
         sandbox_backend: str | None = None,
+        handshake_ok: bool | None = None,
     ) -> None:
         self._states[name] = MCPServerStatus(
             name=name,
@@ -236,6 +281,7 @@ class MCPClientManager:
             error=error,
             sandboxed=sandboxed,
             sandbox_backend=sandbox_backend,
+            handshake_ok=True if state is MCPServerState.RUNNING else handshake_ok,
         )
 
 
@@ -254,6 +300,8 @@ def _build_adapters(
     config: MCPServerConfig,
     client: MCPToolConnection,
     remote_tools: Sequence,
+    *,
+    on_result: Callable[[bool], None],
 ) -> tuple[MCPToolAdapter, ...]:
     adapters: list[MCPToolAdapter] = []
     seen: set[str] = set()
@@ -272,6 +320,7 @@ def _build_adapters(
                 remote_tool=remote_tool,
                 client=client,
                 permission=config.permission,
+                on_result=on_result,
             )
         )
     return tuple(adapters)

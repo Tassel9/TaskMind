@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from enum import StrEnum
 from typing import Any
 
@@ -45,6 +46,20 @@ class MCPServerConfig(BaseModel):
     call_timeout_seconds: float = Field(default=30.0, gt=0)
     permission: ToolPermission = ToolPermission.HUMAN_APPROVAL
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
+
+    @classmethod
+    def for_installation(cls, params: dict[str, Any]) -> MCPServerConfig:
+        """Only newly installed Windows servers inherit offline defaults."""
+        sandbox = params.get("sandbox", {})
+        if sys.platform == "win32" and isinstance(sandbox, dict):
+            sandbox = dict(sandbox)
+            sandbox.setdefault(
+                "filesystem", "read_only" if sandbox.get("input_files") else "none"
+            )
+            if sandbox["filesystem"] != "host":
+                sandbox.setdefault("network", "denied")
+            params = {**params, "sandbox": sandbox}
+        return cls.model_validate(params)
 
     @field_validator("name")
     @classmethod
@@ -96,6 +111,8 @@ class MCPServerStatus(BaseModel):
     error: str | None = None
     sandboxed: bool | None = None
     sandbox_backend: str | None = None
+    handshake_ok: bool | None = None
+    last_call_ok: bool | None = None
 
 
 __all__ = [

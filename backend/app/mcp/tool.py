@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from app.models.types import ToolDefinition, ToolPermission
+from app.sandbox.authorization import ExecutionInfo
 from app.tools.base import BaseTool
 
 from .client import MCPToolConnection
@@ -22,10 +24,12 @@ class MCPToolAdapter(BaseTool):
         remote_tool: MCPRemoteTool,
         client: MCPToolConnection,
         permission: ToolPermission,
+        on_result: Callable[[bool], None] | None = None,
     ) -> None:
         self.server_name = server_name
         self.remote_name = remote_tool.name
         self._client = client
+        self._on_result = on_result
         self._definition = ToolDefinition(
             name=registered_name,
             description=(
@@ -41,8 +45,19 @@ class MCPToolAdapter(BaseTool):
     def definition(self) -> ToolDefinition:
         return self._definition
 
+    def execution_info(self, arguments: dict[str, Any]) -> ExecutionInfo | None:
+        describe = getattr(self._client, "execution_info", None)
+        return describe(self.remote_name, arguments) if describe else None
+
     async def execute(self, arguments: dict[str, Any]) -> str:
-        return await self._client.call_tool(self.remote_name, arguments)
+        success = False
+        try:
+            result = await self._client.call_tool(self.remote_name, arguments)
+            success = True
+            return result
+        finally:
+            if self._on_result:
+                self._on_result(success)
 
 
 __all__ = ["MCPToolAdapter"]

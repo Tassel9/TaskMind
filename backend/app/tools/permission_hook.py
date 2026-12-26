@@ -9,9 +9,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 
 from app.models.types import ToolPermission
+from app.sandbox.authorization import ExecutionInfo
 
 from .approval import (
     ApprovalDecision,
@@ -37,19 +39,13 @@ class _ApprovalOutcome:
     rule: PermissionRule | None = None
 
 
-def _scope_ids(context: ToolExecutionContext) -> tuple[str, ...]:
+def _scope_ids(context: ToolExecutionContext) -> dict[ApprovalScope, str | None]:
     """规则评估涉及的作用域：Run 和当前会话。"""
 
-    ids = (context.run_id, context.conversation_id)
-    return tuple(scope_id for scope_id in ids if scope_id)
-
-
-def _scope_id_for(scope: ApprovalScope, context: ToolExecutionContext) -> str | None:
-    if scope is ApprovalScope.RUN:
-        return context.run_id
-    if scope is ApprovalScope.CONVERSATION:
-        return context.conversation_id
-    return None
+    return {
+        ApprovalScope.RUN: context.run_id,
+        ApprovalScope.CONVERSATION: context.conversation_id,
+    }
 
 
 class PermissionHook(ToolHook):
@@ -86,17 +82,21 @@ class PermissionHook(ToolHook):
                     "for model execution."
                 )
             )
-        if permission is not ToolPermission.HUMAN_APPROVAL:
+        execution = context.metadata.get("execution_info")
+        if permission is not ToolPermission.HUMAN_APPROVAL and execution is None:
             return None
 
         request = ApprovalRequest(
             tool_call_id=context.tool_call.id,
             tool_name=context.tool_call.name,
-            arguments=context.arguments or {},
+            arguments=(
+                deepcopy(context.arguments) if execution else context.arguments
+            ) or {},
             description=definition.description,
             run_id=context.run_id,
             conversation_id=context.conversation_id,
             ui_scope=definition.ui_scope.value,
+            execution_info=execution,
         )
 
         if self._policy is not None:
@@ -104,6 +104,7 @@ class PermissionHook(ToolHook):
                 tool_name=context.tool_call.name,
                 arguments=context.arguments or {},
                 scope_ids=_scope_ids(context),
+                execution_info=execution,
             )
             if verdict.effect is PermissionEffect.DENY:
                 return ToolHookDecision(
@@ -112,13 +113,48 @@ class PermissionHook(ToolHook):
                         "by a stored permission rule."
                     )
                 )
+            # 同一组输入参数在新观察里可能指向另一控件。保留旧拒绝规则，
+            # 每次输入都需要重新确认，不能复用按参数记住的许可。
+            if request.tool_name == "computer_type":
+                return ToolHookDecision(approval_request=request)
             if verdict.effect is PermissionEffect.ALLOW and verdict.rule_id:
                 return ToolHookDecision(
                     approval_request=request,
                     matched_rule=verdict.rule,
                 )
+            if verdict.rule_id:  # Explicit ASK takes priority over a default grant.
+                return ToolHookDecision(approval_request=request)
 
+        if permission is ToolPermission.ALLOWED:
+            return None
         return ToolHookDecision(approval_request=request)
+
+    async def permits_dispatch(
+        self,
+        context: ToolExecutionContext,
+        arguments: dict,
+        execution_info: ExecutionInfo,
+        *,
+        approved_by_user: bool,
+    ) -> bool:
+        """A prohibition or a revoked grant can arrive while approval is pending."""
+        if self._policy is None:
+            return True
+        verdict = await self._policy.evaluate(
+            tool_name=context.tool_call.name,
+            arguments=arguments,
+            scope_ids=_scope_ids(context),
+            execution_info=execution_info,
+        )
+        if verdict.effect is PermissionEffect.DENY:
+            return False
+        if approved_by_user or verdict.effect is PermissionEffect.ALLOW:
+            return True
+        return (
+            verdict.rule_id is None
+            and context.tool_definition is not None
+            and context.tool_definition.permission is ToolPermission.ALLOWED
+        )
 
     async def request_approval(
         self,
@@ -131,6 +167,7 @@ class PermissionHook(ToolHook):
         response = await self._approval_gate.request_approval(request)
         if (
             response.decision is ApprovalDecision.APPROVED
+            and request.tool_name != "computer_type"
             and response.scope in (ApprovalScope.RUN, ApprovalScope.CONVERSATION)
             and context is not None
         ):
@@ -147,7 +184,7 @@ class PermissionHook(ToolHook):
     ) -> PermissionRule | None:
         if self._rule_store is None:
             return None
-        scope_id = _scope_id_for(scope, context)
+        scope_id = _scope_ids(context).get(scope)
         if not scope_id:
             return None
         rule = self._rule_factory(
@@ -155,6 +192,11 @@ class PermissionHook(ToolHook):
             arguments=request.arguments,
             scope=scope,
             scope_id=scope_id,
+            **(
+                {"execution_info": request.execution_info}
+                if request.execution_info is not None
+                else {}
+            ),
         )
         await self._rule_store.add(rule)
         return rule

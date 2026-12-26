@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.approval import ApprovalRequestStatus
+from app.tools.approval import ApprovalScope
 
 from ..dispatcher import RpcContext, RpcDispatcher
 from ..protocol import (
@@ -35,6 +36,9 @@ async def approval_list(params: dict[str, Any], ctx: RpcContext) -> dict[str, An
         status=status,
         limit=limit,
     )
+    gate = ctx.application.desktop_approval_gate
+    if gate is not None:
+        approvals = tuple(gate.with_preview(record) for record in approvals)
     return {"approvals": approvals, "count": len(approvals)}
 
 
@@ -43,6 +47,9 @@ async def approval_get(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any
     approval = await ctx.application.approval_store.get(approval_id)
     if approval is None:
         raise JsonRpcError(RESOURCE_NOT_FOUND, "approval not found")
+    gate = ctx.application.desktop_approval_gate
+    if gate is not None:
+        approval = gate.with_preview(approval)
     return {"approval": approval}
 
 
@@ -50,7 +57,11 @@ async def approval_approve(params: dict[str, Any], ctx: RpcContext) -> dict[str,
     gate = _require_gate(ctx)
     approval_id = _require_str(params, "approval_id")
     try:
-        approval = await gate.approve(approval_id)
+        scope = ApprovalScope(params.get("scope", "once"))
+    except ValueError as exc:
+        raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "invalid scope") from exc
+    try:
+        approval = await gate.approve(approval_id, scope=scope)
     except (KeyError, ValueError) as exc:
         raise JsonRpcError(INVALID_STATE, str(exc)) from exc
     return {"approval": approval}

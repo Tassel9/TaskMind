@@ -33,6 +33,16 @@ class AgentRunTrace(BaseModel):
     event_count: int = Field(default=0, ge=0)
 
 
+class ExecutionBudget(BaseModel):
+    """已预留的调用与能从回执确认的累计预算，包含委派和恢复。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model_calls: int = Field(ge=0)
+    chargeable_tokens: int = Field(ge=0)
+    unknown_requests: int = Field(ge=0)
+
+
 class RunUsageSummary(BaseModel):
     """一次 Run 的完整 Provider Usage 账本。"""
 
@@ -40,6 +50,9 @@ class RunUsageSummary(BaseModel):
 
     main_agent: ModelUsage = Field(default_factory=ModelUsage)
     context_summary: ModelUsage = Field(default_factory=ModelUsage)
+    unattributed: ModelUsage = Field(default_factory=ModelUsage)
+    run_budget_unknown_requests: int | None = Field(default=None, ge=0)
+    execution_budget: ExecutionBudget | None = None
     memory_reflection: ModelUsage = Field(default_factory=ModelUsage)
     memory_maintenance: ModelUsage = Field(default_factory=ModelUsage)
     provider_total: ModelUsage = Field(default_factory=ModelUsage)

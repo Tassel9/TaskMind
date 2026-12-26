@@ -12,6 +12,7 @@ from app.verification.session import current_delivery
 
 from .delivery import public_call
 from .events import AgentEventType
+from .input_verification import public_input
 
 
 class AgentEventEmitter(Protocol):
@@ -39,9 +40,9 @@ class AgentEventHook(ToolHook):
             AgentEventType.TOOL_STARTED,
             step=context.step,
             tool_call=(
-                public_call(context.tool_call)
+                public_input(public_call(context.tool_call))
                 if session and session.enforce
-                else context.tool_call
+                else public_input(context.tool_call)
             ),
         )
 
@@ -53,7 +54,7 @@ class AgentEventHook(ToolHook):
         await self._emitter.emit(
             AgentEventType.TOOL_APPROVAL_REQUIRED,
             step=context.step,
-            tool_call=context.tool_call,
+            tool_call=public_input(context.tool_call),
         )
 
     async def on_approval_completed(
@@ -66,7 +67,7 @@ class AgentEventHook(ToolHook):
         await self._emitter.emit(
             AgentEventType.TOOL_APPROVAL_COMPLETED,
             step=context.step,
-            tool_call=context.tool_call,
+            tool_call=public_input(context.tool_call),
             approval_decision=decision,
             rule_id=rule.id if rule is not None else None,
             rule_description=rule.description if rule is not None else None,
@@ -84,9 +85,9 @@ class AgentEventHook(ToolHook):
             AgentEventType.TOOL_COMPLETED,
             step=context.step,
             tool_call=(
-                public_call(context.tool_call)
+                public_input(public_call(context.tool_call))
                 if session and session.enforce
-                else context.tool_call
+                else public_input(context.tool_call)
             ),
             tool_result=result,
         )

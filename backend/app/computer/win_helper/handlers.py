@@ -13,6 +13,7 @@ from typing import Any
 
 from . import HELPER_VERSION, keys, windows_api
 from .capture import CaptureError, capture_window_screenshot
+from .input_check import InputTarget
 from .state import SESSION_NOT_ACTIVE, SESSION_OK, SessionState
 from .uia_tree import TEXT_ENTRY_ROLES, collect_elements, read_runtime_id
 
@@ -659,47 +660,79 @@ def handle_type_text(
             )
         element_ref_param = element_ref_param.strip()
 
-    target_ref, execution_mode = _prepare_exact_input_target(
-        state,
-        observation_id=expected_observation_id,
-        session_id=session_id,
-        requested_element_ref=element_ref_param,
-        require_editable=True,
-    )
-
-    if not text:
-        return {
-            "characters": 0,
-            "method": "none",
-            "execution_mode": execution_mode,
-        }
-
-    if target_ref is None or target_ref not in state.cache.elements:
+    mode = params.get("mode", "insert")
+    if mode not in ("insert", "replace", "append"):
+        raise HelperError("invalid_params", "unsupported text input mode")
+    _check_session(state, session_id)
+    if not state.target_snapshot_is_fresh(expected_observation_id, session_id):
+        raise _stale(state)
+    cache = state.cache
+    target_ref = element_ref_param or cache.focused_element_ref
+    if target_ref is None or target_ref not in cache.elements:
         raise HelperError(
             "editable_target_required",
             "type_text requires an editable element_ref",
         )
+    info = cache.elements[target_ref]
+    if not info.editable or not info.enabled or info.role not in TEXT_ENTRY_ROLES:
+        raise HelperError("element_not_editable", "expected enabled text entry")
+    if cache.target_pid is None or cache.focused_window is None:
+        raise _stale(state)
+    target = InputTarget(session_id, cache.target_pid, cache.focused_window, info)
+    try:
+        before = target.read(state)
+        if before is None or before != info.value:
+            # 用户审批期间值已变化、观察被截短、身份不明或字段敏感。
+            return target.receipt(state, expected=None, mode=mode)
+        if mode in ("replace", "append"):
+            expected = text if mode == "replace" else before + text
+            if expected == before:
+                return target.receipt(
+                    state, expected=expected, mode=mode, method="already_matched"
+                )
+            delivery = target.set_value(state, before, expected)
+            return target.receipt(
+                state,
+                expected=expected if delivery == "delivered" else None,
+                mode=mode,
+                delivery=delivery,
+                method="uia_set_value",
+                characters=len(text) if delivery == "delivered" else 0,
+            )
 
-    # SetFocus 之后给目标应用一个极短的处理窗口，避免首批字符
-    # 与焦点切换竞态（实测 WinForms / Electron 在高频注入下会丢字符）。
-    time.sleep(0.03)
-    if not windows_api.send_unicode_text(text):
-        raise HelperError(
-            "input_event_failed", "failed to post unicode input events"
+        # 兼容旧请求的光标输入。禁止把未指定模式的请求升级为覆盖整个字段。
+        if not text:
+            return target.receipt(
+                state, expected=before, mode=mode, method="already_matched"
+            )
+        _, execution_mode = _prepare_exact_input_target(
+            state,
+            observation_id=expected_observation_id,
+            session_id=session_id,
+            requested_element_ref=target_ref,
+            require_editable=True,
         )
-
-    state.clear_cache()
-    return {
-        "characters": len(text),
-        "element_ref": target_ref,
-        "delivery_status": "delivered",
-        "verification_status": "unverified",
-        "evidence": {
-            "note": "delivery_only; final verification requires fresh observe"
-        },
-        "method": "send_input_unicode",
-        "execution_mode": execution_mode,
-    }
+        time.sleep(0.03)
+        if (
+            target.read(state) != before
+            or not _is_focused_control(info.control)
+            or windows_api.get_foreground_window() != target.hwnd
+        ):
+            return target.receipt(state, expected=None, mode=mode)
+        sent = windows_api.send_unicode_text(text)
+        time.sleep(0.05)
+        return target.receipt(
+            state,
+            # 旧协议没有光标和选区信息，只有空白字段能推导完整目标值。
+            expected=text if sent and not before else None,
+            mode=mode,
+            method="send_input_unicode",
+            execution_mode=execution_mode,
+            delivery="delivered" if sent else "failed",
+            characters=len(text) if sent else 0,
+        )
+    finally:
+        state.clear_cache()
 
 
 # ---------------------------------------------------------------------------

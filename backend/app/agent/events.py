@@ -157,6 +157,7 @@ class AgentEvent(BaseModel):
     run_budget_reason: str | None = None
     run_budget_chargeable_tokens: int | None = Field(default=None, ge=0)
     run_budget_model_calls: int | None = Field(default=None, ge=0)
+    run_budget_unknown_requests: int | None = Field(default=None, ge=0)
     run_budget_warning_tokens: int | None = Field(default=None, ge=1)
     run_budget_finalization_tokens: int | None = Field(default=None, ge=1)
     run_budget_hard_tokens: int | None = Field(default=None, ge=1)

@@ -160,6 +160,7 @@ class ArtifactService:
         task_id: str | None = None,
         operation_id: str | None = None,
         expected_version: str | None = None,
+        validate_copy: Callable[[FileSnapshot], Awaitable[None]] | None = None,
     ) -> Artifact:
         """把 workspace 内的文件复制成不可变 Artifact。
 
@@ -223,13 +224,17 @@ class ArtifactService:
                 source_url=None,
                 created_at=datetime.now(UTC),
             )
-            await self.readback(artifact, max_content_bytes=0)
+            candidate = await self.readback(
+                artifact, max_content_bytes=_CONTENT_LIMIT if validate_copy else 0
+            )
             if expected_version is not None:
                 current = await self.inspect_file(path, max_content_bytes=0)
                 if current.path != snapshot.path or current.version != expected_version:
                     raise ValueError(
                         "artifact source version changed before publication"
                     )
+            if validate_copy:
+                await validate_copy(candidate)
             try:
                 await self.store.create(artifact)
                 stored = True

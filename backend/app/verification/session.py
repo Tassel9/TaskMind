@@ -17,9 +17,11 @@ from app.artifact import (
     snapshot_file,
 )
 from app.models.types import AgentMode
+from app.tools.base import ToolNotApplied
 from app.tools.builtin.shell import ShellCommandTool
 from app.tools.builtin.write_file import WriteFileTool
 
+from .csv_sum import MAX_REPORT, check_sum, read_source
 from .models import (
     DeliveryRequirement,
     FrozenDelivery,
@@ -29,10 +31,10 @@ from .models import (
     VerificationStatus,
     workspace_id,
 )
-from .parser import parse_delivery_requirement
+from .parser import parse_csv_task, parse_delivery_requirement
 
 if TYPE_CHECKING:
-    from app.checkpoint import RunCheckpoint, SQLiteCheckpointStore
+    from app.checkpoint import RunCheckpoint, SQLiteCheckpointStore, ToolOperation
     from app.task import FileTaskStore
     from app.tools.hooks import ToolExecutionContext
     from app.tools.registry import ToolRegistry
@@ -48,12 +50,14 @@ current_delivery: ContextVar[DeliverySession | None] = ContextVar(
 )
 
 
-async def _inspect(root: Path | None, path: str) -> tuple[str, FileSnapshot | None]:
+async def _inspect(
+    root: Path | None, path: str, *, max_content_bytes: int = 0
+) -> tuple[str, FileSnapshot | None]:
     if root is None:
         return "unknown", None
     try:
         snapshot = await asyncio.to_thread(
-            snapshot_file, root, path, max_content_bytes=0
+            snapshot_file, root, path, max_content_bytes=max_content_bytes
         )
         if Path(snapshot.path) != Path(path):
             return "unknown", None
@@ -111,6 +115,16 @@ class DeliverySession:
         )
         if not requirement:
             return None
+        if (
+            not frozen
+            and not requirement.csv_sum
+            and not requirement.content_uncertain
+            and requirement.exact_content is None
+            and parse_csv_task(user_input)
+        ):
+            # Older clients may identify the output without specifying how to
+            # check its contents. A write receipt alone cannot verify the sum.
+            requirement = requirement.model_copy(update={"content_uncertain": True})
         publisher = (
             registry.get("artifact_publish")
             if "artifact_publish" in registry.names()
@@ -145,12 +159,18 @@ class DeliverySession:
                 if recovery
                 else await _inspect(root, requirement.path)
             )
+            source = (
+                await asyncio.to_thread(read_source, root, requirement.csv_sum)
+                if requirement.csv_sum and not recovery
+                else None
+            )
             frozen = FrozenDelivery(
                 root_run_id=recovery.run_id if recovery else run_id,
                 workspace_id=workspace_id(root) if root else None,
                 requirement=requirement,
                 initial=initial,
                 initial_version=snapshot.version if snapshot else None,
+                input_version=source.version if source else None,
             )
         return cls(
             run_id=run_id,
@@ -163,6 +183,57 @@ class DeliverySession:
             enforce_tasks=enforce_tasks,
             plan=mode is AgentMode.PLAN,
             send_requirement=send_requirement,
+        )
+
+    def validate_report_write(self, target: Path) -> None:
+        req = self.frozen.requirement
+        if not self.root or not req.csv_sum:
+            raise ToolNotApplied("无法确认报告工作区")
+        if target == self.root / req.csv_sum.path:
+            raise ToolNotApplied("已确认的 CSV 输入只允许读取")
+        if (
+            target == self.root / req.path
+            and req.create
+            and self.frozen.initial != "missing"
+        ):
+            raise ToolNotApplied("要求新建报告，无法确认目标路径为空")
+
+    async def validate_copy(self, copy: FileSnapshot) -> None:
+        """Check the staged, immutable candidate before its receipt is committed."""
+        if Path(copy.path) != Path(self.frozen.requirement.path):
+            raise ToolNotApplied("待发布文件与确认的报告来源不符")
+        if not self.root or workspace_id(self.root) != self.frozen.workspace_id:
+            raise ToolNotApplied("无法确认原工作区")
+        req = self.frozen.requirement
+        if req.create and self.frozen.initial != "missing":
+            raise ToolNotApplied("运行前的目标路径并非已确认的空路径")
+        if req.require_write or req.create:
+            if (copy.sha256, copy.version) not in self.writes:
+                operations = (
+                    await self.checkpoints.operations(self.run_id)
+                    if self.checkpoints
+                    else ()
+                )
+                if not any(
+                    self._confirmed_write(op)
+                    and op.target_digest == copy.sha256
+                    and op.target_version == copy.version
+                    for op in operations
+                ):
+                    raise ToolNotApplied("缺少与报告版本相符的本次写入凭证")
+        checks = await asyncio.to_thread(check_sum, self.root, self.frozen, copy)
+        for check in checks:
+            if check.status != MET:
+                raise ToolNotApplied(check.detail)
+
+    def _confirmed_write(self, operation: ToolOperation) -> bool:
+        return bool(
+            operation.tool_name in {"write_file", "run_shell_command"}
+            and operation.state == "confirmed"
+            and operation.workspace
+            and workspace_id(operation.workspace) == self.frozen.workspace_id
+            and operation.relative_path
+            and Path(operation.relative_path) == Path(self.frozen.requirement.path)
         )
 
     def constrain_import(self, context: ToolExecutionContext) -> None:
@@ -214,6 +285,7 @@ class DeliverySession:
     async def _verify(self) -> VerificationReport:
         req = self.frozen.requirement
         checks: list[VerificationCheck] = []
+        preview = MAX_REPORT if req.csv_sum else 0
 
         def add(name: str, status: VerificationStatus, detail: str) -> None:
             checks.append(VerificationCheck(name=name, status=status, detail=detail))
@@ -243,12 +315,7 @@ class DeliverySession:
                 operation_ids.append(operation.operation_id)
                 if operation.state == "unknown":
                     add("operation", UNKNOWN, "操作已派发，结果待核实")
-                if (
-                    operation.tool_name in {"write_file", "run_shell_command"}
-                    and operation.state == "confirmed"
-                    and operation.workspace
-                    and workspace_id(operation.workspace) == self.frozen.workspace_id
-                ):
+                if self._confirmed_write(operation):
                     writes.add((operation.target_digest, operation.target_version))
 
         artifacts = []
@@ -283,14 +350,16 @@ class DeliverySession:
                 add("publication", UNKNOWN, "无法区分末次发布对象")
             else:
                 try:
-                    copy = await self.artifacts.readback(final, max_content_bytes=0)
+                    copy = await self.artifacts.readback(
+                        final, max_content_bytes=preview
+                    )
                 except (ValueError, OSError):
                     add("publication", UNKNOWN, "托管副本缺失或校验异常")
                 else:
                     add("publication", MET, "已从指定路径发布并回读托管副本")
         # 先读托管副本，最后重新打开工作区文件，覆盖同批后续写入。
         snapshot_only = bool(req.publish and not req.match_final)
-        state, current = await _inspect(self.root, req.path)
+        state, current = await _inspect(self.root, req.path, max_content_bytes=preview)
         if not snapshot_only:
             if current:
                 add("file", MET, "已回读工作区文件")
@@ -333,6 +402,14 @@ class DeliverySession:
                 )
             else:
                 add("content", UNKNOWN, "无法核对指定文本")
+        if req.csv_sum:
+            # Hash and version checks above establish equivalence for a current
+            # publication. Always judge the managed bytes when a copy exists.
+            checks.extend(
+                await asyncio.to_thread(
+                    check_sum, self.root, self.frozen, copy or current
+                )
+            )
         if req.content_uncertain:
             add("scope", UNKNOWN, "其他内容或质量要求需另行确认")
         states = {check.status for check in checks}

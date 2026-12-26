@@ -26,7 +26,8 @@ from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
 from app.verification.session import current_delivery
 
-from .budget import RunBudget, RunBudgetStatus, chargeable_tokens
+from .budget import RunBudgetStatus
+from .budget_scope import BudgetScope
 from .computer_guard import ComputerStagnationGuard
 from .context_session import RuntimeContextSession
 from .delivery import public_call
@@ -40,6 +41,7 @@ from .errors import (
 )
 from .event_stream import EventEmitter
 from .events import AgentEventType
+from .input_verification import ComputerInputChecks, public_input
 from .result import (
     AgentError,
     AgentResult,
@@ -56,7 +58,6 @@ from .runtime_helpers import (
     provider_name,
     run_budget_detail,
     run_budget_event_fields,
-    usage_call_count,
     without_legacy_fixed_date,
 )
 from .tool_hooks import AgentEventHook
@@ -135,7 +136,6 @@ class AgentLoop:
         memory_manager: MemoryManager | None,
         skill_store: SkillStore | None,
         skill_context_provider: SkillContextProvider | None,
-        run_budget: RunBudget,
         prefix_reuse_enabled: bool,
     ) -> None:
         self._model_registry = model_registry
@@ -153,7 +153,6 @@ class AgentLoop:
         self._memory_manager = memory_manager
         self._skill_store = skill_store
         self._skill_context_provider = skill_context_provider
-        self._run_budget = run_budget
         self._prefix_reuse_enabled = prefix_reuse_enabled
         self._tool_round_executor = ToolRoundExecutor(
             registry=tool_registry,
@@ -172,12 +171,15 @@ class AgentLoop:
         summary_state: ConversationSummaryState | None,
         recovery_checkpoint: RunCheckpoint | None,
         mode: AgentMode,
+        budget_scope: BudgetScope,
     ) -> AgentResult:
         """执行一次已分配 Run ID 的 Agent 循环。"""
 
         tool_event_hook = AgentEventHook(emitter)
         delivery = current_delivery.get()
-        hold_drafts = delivery.enforce if delivery else recovery_checkpoint is not None
+        hold_drafts = bool(delivery and delivery.enforce) or (
+            recovery_checkpoint is not None
+        )
         user_message = Message(role=MessageRole.USER, content=user_input)
         # 原始消息用于 AgentResult 和数据库持久化，始终保留完整工具协议。
         historical_message_count = len(history)
@@ -204,8 +206,6 @@ class AgentLoop:
         tool_rounds: list[ToolRound] = []
         tool_calls: list[ToolCallRecord] = []
         usage = ModelUsage()
-        main_model_calls = 0
-        budget_chargeable_tokens = 0
         current_summary_state = summary_state
         context_session = RuntimeContextSession(
             memory_manager=self._memory_manager,
@@ -235,7 +235,11 @@ class AgentLoop:
         plan_task_created = False
         plan_task_id: str | None = None
         finalization_pending = False
-        computer_verification_pending = False
+        computer_input = ComputerInputChecks()
+        if recovery_checkpoint and self._checkpoint_store:
+            await computer_input.restore(
+                recovery_checkpoint, self._checkpoint_store, run_id
+            )
         computer_guard = ComputerStagnationGuard()
         computer_halted = False
         budget_warning_emitted = False
@@ -265,6 +269,7 @@ class AgentLoop:
             """构造失败结果；公共 run() 在后置阶段结束后发射终止事件。"""
 
             return self._result(
+                computer_input=computer_input,
                 run_id=run_id,
                 final_message=self._error_message(error),
                 messages=messages,
@@ -286,6 +291,7 @@ class AgentLoop:
             )
             messages[-1] = final_message
             return self._result(
+                computer_input=computer_input,
                 run_id=run_id,
                 final_message=final_message,
                 messages=messages,
@@ -297,17 +303,16 @@ class AgentLoop:
                 summary_state=current_summary_state,
             )
 
+        def can_retry_summary(_summary_usage: ModelUsage) -> bool:
+            # The first attempt has already settled. Keep a slot for the answer.
+            return not budget_scope.decision(extra_calls=1).exceeded
+
         for step in range(1, self._max_steps + 2):
             finalization_step = step > self._max_steps
             if finalization_step and not finalization_pending:
                 break
-            budget_decision = self._run_budget.evaluate(
-                usage,
-                chargeable_tokens_override=budget_chargeable_tokens,
-                model_calls_override=main_model_calls,
-            )
+            budget_decision, budget_config = budget_scope.evaluate()
             budget_warning_in_request = budget_decision.should_warn
-            budget_config = self._run_budget.config
             if budget_decision.exceeded:
                 await emitter.emit(
                     AgentEventType.RUN_BUDGET_EXCEEDED,
@@ -549,6 +554,7 @@ class AgentLoop:
                     max_output_tokens=effective_max_output_tokens,
                     history_count=context_history_count,
                     summary_state=context_summary_state,
+                    can_retry_summary=can_retry_summary,
                 )
                 forced_compaction_reason = (
                     self._forced_compaction_reason(
@@ -583,6 +589,7 @@ class AgentLoop:
                             max_output_tokens=effective_max_output_tokens,
                             history_count=request_historical_message_count,
                             summary_state=request_summary_state,
+                            can_retry_summary=can_retry_summary,
                             compaction_target_tokens=(
                                 context_decision.forced_target_tokens
                                 if forced_compaction_reason != "blocks"
@@ -622,24 +629,21 @@ class AgentLoop:
                 -request_history_offset,
             )
             usage = add_usage(usage, context_decision.summary_usage)
-            main_model_calls += usage_call_count(context_decision.summary_usage)
-            budget_chargeable_tokens += chargeable_tokens(
-                context_decision.summary_usage
-            )
             request_messages = context_decision.messages
             request_tools = context_decision.tools
             # Context summary 也是 critical-path 模型调用；它可能让本 Run 在真正
             # 请求主模型前跨过预算线，因此准备完成后必须再评估一次。
-            prepared_budget_decision = self._run_budget.evaluate(
-                usage,
-                chargeable_tokens_override=budget_chargeable_tokens,
-                model_calls_override=main_model_calls,
-            )
-            budget_decision = prepared_budget_decision
+            budget_decision, budget_config = budget_scope.evaluate()
             if budget_decision.exceeded:
                 await emitter.emit(
                     AgentEventType.RUN_BUDGET_EXCEEDED,
                     step=step,
+                    summary_usage=context_decision.summary_usage,
+                    summary_provider=context_decision.summary_provider,
+                    summary_model=context_decision.summary_model,
+                    summary_duration_ms=context_decision.summary_duration_ms,
+                    summary_error=context_decision.summary_error,
+                    summary_updated=context_decision.summary_updated,
                     **run_budget_event_fields(budget_decision, budget_config),
                 )
                 return await stop_with_error(
@@ -701,6 +705,21 @@ class AgentLoop:
                     step=step,
                     **run_budget_event_fields(budget_decision, budget_config),
                 )
+            if request_messages is not context_decision.messages:
+                # 摘要开销可能让本轮新增预算提示或切换到收尾工具集。
+                try:
+                    context_decision = self._context_manager.recheck_request(
+                        context_decision,
+                        messages=request_messages,
+                        tools=request_tools,
+                        max_output_tokens=effective_max_output_tokens,
+                    )
+                except Exception as exc:
+                    return await stop_with_error(
+                        ContextPreparationError(f"{type(exc).__name__}: {exc}"),
+                        AgentStopReason.CONTEXT_ERROR,
+                        step=step,
+                    )
             if (
                 request_prefix_state is not None
                 and request_tools != request_prefix_state.tools
@@ -810,9 +829,18 @@ class AgentLoop:
             else:
                 request_prefix_state = None
 
+            # 目标观察有效时，文本可能先于输入调用到达。普通问答继续逐块推送。
+            defer_input = bool(computer_input.observation_id) and any(
+                tool.name == "computer_type" for tool in request_tools
+            )
+            deferred_text: list[str] = []
             try:
                 async def emit_text_delta(delta: str) -> None:
+                    budget_scope.ensure_active()
                     if not delta or hold_drafts:
+                        return
+                    if defer_input:
+                        deferred_text.append(delta)
                         return
                     await emitter.emit(
                         AgentEventType.MODEL_OUTPUT_DELTA,
@@ -822,6 +850,20 @@ class AgentLoop:
                         delta=delta,
                     )
 
+                request_id = await budget_scope.reserve("main")
+                if request_id is None:
+                    # Another branch spent the last available slot during prepare.
+                    budget_decision, budget_config = budget_scope.evaluate()
+                    await emitter.emit(
+                        AgentEventType.RUN_BUDGET_EXCEEDED,
+                        step=step,
+                        **run_budget_event_fields(budget_decision, budget_config),
+                    )
+                    return await stop_with_error(
+                        RunBudgetExceededError(run_budget_detail(budget_decision)),
+                        AgentStopReason.RUN_BUDGET,
+                        step=max(0, step - 1),
+                    )
                 response = await adapter.complete_stream(
                     ModelRequest(
                         messages=request_messages,
@@ -834,7 +876,9 @@ class AgentLoop:
                     # Desktop 事件流；可观察执行过程只使用结构化 AgentEvent。
                     on_reasoning_delta=None,
                 )
+                await budget_scope.settle(request_id, response.usage)
             except Exception as exc:
+                budget_scope.ensure_active()
                 return await stop_with_error(
                     ModelInvocationError(f"{type(exc).__name__}: {exc}"),
                     AgentStopReason.MODEL_ERROR,
@@ -842,14 +886,22 @@ class AgentLoop:
                 )
 
             usage = add_usage(usage, response.usage)
-            main_model_calls += max(1, response.usage.model_calls)
-            budget_chargeable_tokens += chargeable_tokens(response.usage)
             assistant_message = response.message.model_copy(
                 update={"reasoning": None}
             )
-            if hold_drafts and assistant_message.tool_calls:
+            tool_calls_in_message = assistant_message.tool_calls
+            typing = any(c.name == "computer_type" for c in tool_calls_in_message)
+            if deferred_text and not typing:
+                defer_input = False
+                await emit_text_delta("".join(deferred_text))
+            if (hold_drafts or typing) and tool_calls_in_message:
                 assistant_message = assistant_message.model_copy(
-                    update={"content": None}
+                    update={
+                        "content": None,
+                        "tool_calls": tuple(
+                            public_input(c) for c in tool_calls_in_message
+                        ),
+                    }
                 )
             # 单次响应修复提示只属于刚完成的 ModelRequest；无论模型返回文本
             # 还是工具调用，都不能进入原始聊天历史或后续请求。
@@ -860,10 +912,9 @@ class AgentLoop:
                 step=step,
                 provider=response.provider,
                 model=response.model,
-                message=None if hold_drafts else assistant_message,
+                message=None if hold_drafts or typing else assistant_message,
                 usage=response.usage,
             )
-            tool_calls_in_message = assistant_message.tool_calls
             if force_final_answer and tool_calls_in_message:
                 # 最终化请求没有提供工具定义；即使模型伪造工具调用也不执行。
                 if budget_forces_final:
@@ -963,16 +1014,21 @@ class AgentLoop:
                         AgentStopReason.MODEL_ERROR,
                         step=step,
                     )
-                if computer_verification_pending and not computer_halted:
-                    if hold_drafts:
-                        messages.pop()
+                if (
+                    computer_input.needs_observation
+                    and not force_final_answer
+                    and not closing_can_deliver
+                    and step < self._max_steps
+                ):
+                    computer_input.needs_observation = False
+                    messages.pop()
                     messages.append(
                         Message(
                             role=MessageRole.SYSTEM,
                             content=(
                                 "最近一次 computer_type 只确认输入事件已投递，尚未"
-                                "确认界面效果。必须先调用 computer_observe 获取新证据，"
-                                "不能直接向用户宣称操作完成。"
+                                "确认界面效果。可以调用 computer_observe 查看当前状态。"
+                                "不要重试输入或声称完成，请提示用户核实原目标。"
                             ),
                         )
                     )
@@ -1024,6 +1080,7 @@ class AgentLoop:
                         plan_task_id = None
                         messages[-1] = final_message
                 return self._result(
+                    computer_input=computer_input,
                     run_id=run_id,
                     final_message=final_message,
                     messages=messages,
@@ -1049,7 +1106,7 @@ class AgentLoop:
                 context_session=context_session,
                 computer_guard=computer_guard,
                 computer_halted=computer_halted,
-                computer_verification_pending=computer_verification_pending,
+                computer_input=computer_input,
                 previous_signature=previous_signature,
                 repeated_count=repeated_count,
                 skill_tool_scope=skill_tool_scope,
@@ -1060,16 +1117,16 @@ class AgentLoop:
             if delivery and delivery.enforce_tasks:
                 # 失败的 task_update 可把声明带入后续压缩摘要或历史。
                 assistant_message = assistant_message.model_copy(update={
-                    "tool_calls": tuple(public_call(c) for c in tool_calls_in_message)
+                    "tool_calls": tuple(
+                        public_call(c) for c in assistant_message.tool_calls
+                    )
                 })
                 messages[-1] = assistant_message
             messages.extend(round_outcome.result_messages)
             previous_signature = round_outcome.previous_signature
             repeated_count = round_outcome.repeated_count
             computer_halted = round_outcome.computer_halted
-            computer_verification_pending = (
-                round_outcome.computer_verification_pending
-            )
+            hold_drafts = hold_drafts or computer_input.blocked
             plan_task_created = (
                 plan_task_created or round_outcome.plan_task_created
             )
@@ -1077,6 +1134,7 @@ class AgentLoop:
                 plan_task_id = round_outcome.plan_task_id
             if round_outcome.repeated_error is not None:
                 return self._result(
+                    computer_input=computer_input,
                     run_id=run_id,
                     final_message=self._error_message(
                         round_outcome.repeated_error
@@ -1112,16 +1170,13 @@ class AgentLoop:
                         call.name == "computer_observe"
                         for call in tool_calls_in_message
                     )
-                    or self._run_budget.evaluate(
-                        usage,
-                        chargeable_tokens_override=budget_chargeable_tokens,
-                        model_calls_override=main_model_calls,
-                    ).should_finalize
+                    or budget_scope.decision().should_finalize
                 )
             )
 
         error = MaxStepsExceededError(self._max_steps)
         return self._result(
+            computer_input=computer_input,
             run_id=run_id,
             final_message=self._error_message(error),
             messages=messages,
@@ -1191,6 +1246,7 @@ class AgentLoop:
     @staticmethod
     def _result(
         *,
+        computer_input: ComputerInputChecks,
         run_id: str,
         final_message: Message,
         messages: Sequence[Message],
@@ -1207,7 +1263,7 @@ class AgentLoop:
         if not complete_messages or complete_messages[-1] != final_message:
             complete_messages = (*complete_messages, final_message)
 
-        return AgentResult(
+        result = AgentResult(
             run_id=run_id,
             final_message=final_message,
             messages=complete_messages,
@@ -1224,6 +1280,7 @@ class AgentLoop:
             summary_state=summary_state,
             plan_task_id=plan_task_id,
         )
+        return computer_input.finalize(result)
 
 
 __all__ = ["AgentLoop"]

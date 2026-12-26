@@ -158,6 +158,7 @@ class _FailingContextManager(ContextManager):
         max_output_tokens: int | None = None,
         history_count: int | None = None,
         summary_state=None,
+        can_retry_summary=None,
     ) -> ContextDecision:
         raise RuntimeError("context estimator unavailable")
 

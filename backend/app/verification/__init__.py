@@ -1,6 +1,7 @@
 """宿主冻结的文件要求与可序列化核验报告。"""
 
 from .models import (
+    CsvSum,
     DeliveryRequirement,
     FrozenDelivery,
     TaskDecision,
@@ -12,6 +13,7 @@ from .models import (
 from .parser import parse_delivery_requirement
 
 __all__ = [
+    "CsvSum",
     "DeliveryRequirement",
     "FrozenDelivery",
     "TaskDecision",

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.models.types import ToolDefinition
+from app.run_scope import ensure_active
 
 from ..base import BaseTool, ToolNotApplied
 from ..hooks import ToolExecutionContext
@@ -57,7 +58,14 @@ class WriteFileTool(BaseTool):
         if not isinstance(content, str):
             raise ValueError("'content' must be a string")
 
-        return resolve_workspace_path(self._workspace_root, relative_path), content
+        from app.sandbox.windows import is_protected_output
+
+        target = resolve_workspace_path(self._workspace_root, relative_path)
+        if is_protected_output(relative_path) or is_protected_output(
+            target.relative_to(self._workspace_root).as_posix()
+        ):
+            raise ValueError("禁止写入自动加载的配置或受保护文件")
+        return target, content
 
     async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
         target, content = self.prepare(arguments)
@@ -71,9 +79,13 @@ class WriteFileTool(BaseTool):
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
         from app.artifact.service import file_version
+        from app.verification.session import current_delivery
 
         target, content = self.prepare(arguments)
         relative = target.relative_to(self.workspace_root).as_posix()
+        delivery = current_delivery.get()
+        if delivery and delivery.enforce and delivery.frozen.requirement.csv_sum:
+            delivery.validate_report_write(target)
         digest = text_digest(content)
         metadata = context.metadata
         store = metadata.get("operation_store")
@@ -108,6 +120,7 @@ class WriteFileTool(BaseTool):
                 ):
                     raise ToolNotApplied("write target changed while staging")
                 # No await between the last cancellation point and commit.
+                ensure_active()
                 os.replace(staged, target)
             finally:
                 staged.unlink(missing_ok=True)

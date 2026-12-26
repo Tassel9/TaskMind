@@ -19,6 +19,7 @@ from uuid import uuid4
 import aiosqlite
 
 from app.conversation import DEFAULT_DATABASE_PATH
+from app.sandbox.authorization import ExecutionInfo
 
 from .models import ApprovalRequest, ApprovalRequestStatus
 
@@ -30,6 +31,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     tool_name TEXT NOT NULL,
     tool_call_id TEXT NOT NULL,
     arguments_json TEXT NOT NULL DEFAULT '{}',
+    execution_info_json TEXT,
     reason TEXT NOT NULL DEFAULT '',
     ui_scope TEXT NOT NULL DEFAULT 'sandbox',
     status TEXT NOT NULL,
@@ -64,6 +66,10 @@ class SQLiteApprovalStore:
                     "ALTER TABLE approvals "
                     "ADD COLUMN ui_scope TEXT NOT NULL DEFAULT 'sandbox'"
                 )
+            if not any(row[1] == "execution_info_json" for row in columns):
+                await database.execute(
+                    "ALTER TABLE approvals ADD COLUMN execution_info_json TEXT"
+                )
             await database.commit()
 
     async def create(
@@ -76,20 +82,27 @@ class SQLiteApprovalStore:
         arguments: dict[str, Any] | None = None,
         reason: str = "",
         ui_scope: str = "sandbox",
+        execution_info: ExecutionInfo | None = None,
     ) -> ApprovalRequest:
         """创建一个 PENDING ApprovalRequest 并返回完整记录。"""
 
         approval_id = uuid4().hex
         now = _now()
         arguments = arguments or {}
+        if execution_info is not None or tool_name == "computer_type":
+            # Raw commands, provider descriptions and inline arguments belong
+            # to the pending interaction only. Persist host metadata instead.
+            arguments = {}
+            reason = ""
         async with self._connect() as database:
             await database.execute("BEGIN IMMEDIATE")
             await database.execute(
                 """
                 INSERT INTO approvals (
                     id, run_id, conversation_id, tool_name, tool_call_id,
-                    arguments_json, reason, ui_scope, status, created_at, resolved_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    arguments_json, execution_info_json, reason, ui_scope,
+                    status, created_at, resolved_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     approval_id,
@@ -102,6 +115,7 @@ class SQLiteApprovalStore:
                         ensure_ascii=False,
                         separators=(",", ":"),
                     ),
+                    execution_info.model_dump_json() if execution_info else None,
                     reason or "",
                     ui_scope or "sandbox",
                     ApprovalRequestStatus.PENDING.value,
@@ -358,6 +372,11 @@ def _approval_from_row(row: aiosqlite.Row) -> ApprovalRequest:
         tool_name=row["tool_name"],
         tool_call_id=row["tool_call_id"],
         arguments=json.loads(row["arguments_json"] or "{}"),
+        execution_info=(
+            ExecutionInfo.model_validate_json(row["execution_info_json"])
+            if row["execution_info_json"] is not None
+            else None
+        ),
         reason=row["reason"] or "",
         ui_scope=row["ui_scope"] or "sandbox",
         status=ApprovalRequestStatus(row["status"]),

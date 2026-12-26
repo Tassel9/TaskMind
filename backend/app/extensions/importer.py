@@ -19,6 +19,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 import httpx
+from pydantic import ValidationError
 
 from app.mcp import MCPServerConfig
 from app.skills import SkillParseError, SkillScope, parse_skill_document
@@ -91,22 +92,24 @@ class ExtensionImportPlan:
                 )
             )
         for server in self.mcp_servers:
-            command = shlex.join((server.command, *server.args))
+            # 参数可能含令牌。完整命令留在用户刚粘贴的输入中。
             items.append(
                 {
                     "kind": "mcp",
                     "name": server.name,
                     "source": "外部 MCP 配置",
-                    "summary": f"写入 stdio Server；重启 Host 后运行 {command}",
+                    "summary": (
+                        f"stdio · {server.command} · {len(server.args)} 个参数"
+                    ),
                     "command": server.command,
-                    "args": list(server.args),
+                    "argument_count": len(server.args),
                     "cwd": server.cwd,
                     "env_names": sorted(server.env),
                     "permission": server.permission.value,
                     "sandbox": server.sandbox.model_dump(mode="json"),
                 }
             )
-            actions.append(f"写入 MCP {server.name}：{command}")
+            actions.append(f"写入 MCP {server.name} 的配置")
         return {
             "fingerprint": self.fingerprint,
             "items": items,
@@ -161,7 +164,7 @@ def parse_import_plan(
                 )
             try:
                 mcp_servers.append(
-                    MCPServerConfig.model_validate(
+                    MCPServerConfig.for_installation(
                         {
                             "name": normalized_name,
                             "transport": "stdio",
@@ -183,9 +186,9 @@ def parse_import_plan(
                         }
                     )
                 )
-            except (TypeError, ValueError) as exc:
+            except ValidationError as exc:
                 raise ExtensionImportError(
-                    f"MCP {external_name!r} 配置无效：{exc}"
+                    f"MCP {external_name!r} 配置无效，{mcp_validation_message(exc)}"
                 ) from exc
 
     _ensure_unique(skill_sources, mcp_servers)
@@ -239,6 +242,14 @@ async def apply_import_plan(
         "mcp_servers": [server.name for server in plan.mcp_servers],
         "restart_required": bool(plan.mcp_servers),
     }
+
+
+def mcp_validation_message(exc: ValidationError) -> str:
+    """过滤 Pydantic 默认附加的输入值，避免回传凭据。"""
+    return "；".join(
+        f"{'.'.join(map(str, error['loc']))} {error['msg']}"
+        for error in exc.errors(include_input=False, include_context=False)
+    )
 
 
 def _try_json(value: str) -> dict[str, Any] | None:

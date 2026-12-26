@@ -38,6 +38,7 @@ docs/*
 !docs/images/
 !docs/images/**
 !docs/sandbox.md
+!docs/run-budget.md
 
 # Desktop (Electron / Vite)
 desktop/node_modules/

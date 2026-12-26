@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,6 +19,26 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
+
+from app.sandbox.authorization import ExecutionInfo
+
+_CREDENTIAL_FIELD = re.compile(
+    r"token|secret|password|passwd|api[_-]?key|authorization|cookie|"
+    r"credential|private[_-]?key|access[_-]?key",
+    re.IGNORECASE,
+)
+
+
+def _preview(value: Any) -> Any:
+    """Hide credential fields in the live UI. Never persist this preview."""
+    if isinstance(value, dict):
+        return {
+            key: "••••" if _CREDENTIAL_FIELD.search(key) else _preview(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_preview(item) for item in value]
+    return value
 
 
 class ApprovalDecision(StrEnum):
@@ -58,20 +79,44 @@ class ApprovalRequest:
     conversation_id: str | None = None
     # 声明式审批落点：sandbox（进 Chat）/ desktop（跟随用户注意力，可进浮窗）。
     ui_scope: str = "sandbox"
+    execution_info: ExecutionInfo | None = None
+
+    @property
+    def display_arguments(self) -> dict[str, Any]:
+        if self.execution_info is not None:
+            return _preview(self.arguments)
+        return self.arguments
 
     def summary(self, *, max_arguments: int = 500) -> str:
         serialized = json.dumps(
-            self.arguments,
+            self.display_arguments,
             ensure_ascii=False,
             separators=(",", ":"),
         )
-        if len(serialized) > max_arguments:
+        info = self.execution_info
+        if info is None and len(serialized) > max_arguments:
             serialized = serialized[:max_arguments] + "…"
         lines = [
             f"工具: {self.tool_name}",
             f"说明: {self.description or '(无)'}",
             f"参数: {serialized}",
         ]
+        if info is not None:
+            mode = "隔离执行" if info.sandboxed else "在本机用户权限下执行"
+            inputs = ", ".join(
+                f"{item.path} ({item.size} B, {item.sha256[:12]})"
+                for item in info.input_files
+            )
+            lines.extend(
+                (
+                    f"{mode} ({info.backend}, {info.policy_version})",
+                    f"程序 {info.program} (SHA-256 {info.program_sha256})",
+                    f"工作区 {info.workspace}，工作目录 {info.working_directory}",
+                    f"文件权限 {info.filesystem}，网络 {info.network}",
+                    f"点名输入 {inputs or '无'}，导入目标 {info.output_file or '无'}",
+                    f"调用参数 SHA-256 {info.arguments_sha256}",
+                )
+            )
         return "\n".join(lines)
 
 
@@ -114,10 +159,23 @@ class ConsoleApprovalGate(ApprovalGate):
         self._rule_label_factory = rule_label_factory
 
     async def request_approval(self, request: ApprovalRequest) -> ApprovalResponse:
+        if request.tool_name == "computer_type":
+            prompt = (
+                f"\n{self._prompt_prefix}\n{request.summary()}\n"
+                "1. 仅允许这一次\n4. 拒绝\n请选择 [1/4] "
+            )
+            answer = (await asyncio.to_thread(input, prompt)).strip()
+            return ApprovalResponse(
+                decision=(
+                    ApprovalDecision.APPROVED
+                    if answer == "1"
+                    else ApprovalDecision.DENIED
+                )
+            )
         label = (
             self._rule_label_factory(request)
             if self._rule_label_factory is not None
-            else "当前工作记住该安全规则（相同参数自动通过）"
+            else "当前会话允许完全相同的操作"
         )
         prompt = (
             f"\n{self._prompt_prefix}\n"

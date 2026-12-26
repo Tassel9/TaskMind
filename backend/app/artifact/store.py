@@ -16,6 +16,7 @@ from typing import Any
 import aiosqlite
 
 from app.conversation import DEFAULT_DATABASE_PATH
+from app.run_scope import ensure_active
 
 from .models import Artifact, ArtifactKind
 
@@ -80,6 +81,7 @@ class SQLiteArtifactStore:
         """写入一条不可变 Artifact 元数据。"""
 
         async with self._connect() as database:
+            ensure_active()
             await database.execute(
                 """
                 INSERT INTO artifacts (
@@ -107,6 +109,7 @@ class SQLiteArtifactStore:
                     artifact.operation_id,
                 ),
             )
+            ensure_active()
             await database.commit()
         return artifact
 

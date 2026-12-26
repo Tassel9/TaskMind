@@ -152,7 +152,7 @@ async def test_product_tools_without_supervisor_refuse(tmp_path):
         await ShellCommandTool(tmp_path).execute({"command": "echo no"})
     client = StdioMCPClient(MCPServerConfig(name="missing", command=sys.executable))
     with pytest.raises(SandboxUnavailableError):
-        client._prepare_launch({})
+        client._prepare_launch()
 
 
 def test_unsupported_network_and_domain_policy(tmp_path):

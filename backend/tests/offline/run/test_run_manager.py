@@ -339,6 +339,57 @@ async def test_cancel_running_run_during_model_request(
     assert finalized == [run_id]
 
 
+async def test_cancel_before_first_tick_closes_scope_without_dispatch():
+    from types import SimpleNamespace
+
+    row = SimpleNamespace(id="first", status=RunStatus.RUNNING)
+
+    class Store:
+        async def create(self, **kwargs):
+            return row
+
+        async def mark_started(self, run_id):
+            pass
+
+        async def get(self, run_id):
+            return row
+
+        require = get
+
+        async def mark_cancelled(self, run_id, **kwargs):
+            row.status = RunStatus.CANCELLED
+
+    finalized = []
+    manager = RunManager(Store(), None, None, run_finalizers=(finalized.append,))
+    rid, task = await manager.start("stop")
+    assert (await manager.cancel(rid)).status is RunStatus.CANCELLED
+    assert task.done() and finalized == [rid]
+    assert not manager.active_run_ids and not manager._scopes
+
+
+async def test_cancelling_observer_preserves_run_and_other_waiters(manager_factory):
+    registry, _ = fake_registry([model_response(tool_calls=(
+        ToolCall(id="b", name="blocking_tool", arguments={}),
+    ))])
+    tool = BlockingTool()
+    tools = ToolRegistry()
+    tools.register(tool)
+    manager, _, _ = await manager_factory(registry, tools)
+    rid, task = await manager.start("observe")
+    await asyncio.wait_for(tool.started.wait(), 5)
+    observer = asyncio.create_task(manager.wait(rid))
+    other = asyncio.create_task(manager.wait(rid))
+    await asyncio.sleep(0)
+    observer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await observer
+    assert not tool.cancelled and not task.done()
+    assert (await manager.get_run(rid)).status is RunStatus.RUNNING
+    await manager.cancel(rid)
+    assert (await other).status is RunStatus.CANCELLED
+    assert tool.cancelled and not manager.active_run_ids
+
+
 async def test_cancel_running_run_during_tool_execution(manager_factory) -> None:
     build_manager = manager_factory
     call = ToolCall(id="uncertain-tool", name="blocking_tool", arguments={})

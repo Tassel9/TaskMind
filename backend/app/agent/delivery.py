@@ -68,6 +68,24 @@ async def finalize_delivery(
     session: DeliverySession, result: AgentResult, history_count: int
 ) -> AgentResult:
     report = await session.verify()
+    computer = result.verification
+    if computer:
+        checks = (*report.checks, *computer.checks)
+        statuses = {report.status, computer.status}
+        report = report.model_copy(
+            update={
+                "checks": checks,
+                "status": next(
+                    s
+                    for s in (
+                        VerificationStatus.UNSATISFIED,
+                        VerificationStatus.UNKNOWN,
+                        VerificationStatus.SATISFIED,
+                    )
+                    if s in statuses
+                ),
+            }
+        )
     invalidated = []
     for task_id, store in session.attested.items():
         if await store.recheck_delivery(
@@ -92,7 +110,7 @@ async def finalize_delivery(
             if result.plan_task_id
             else "未生成有效的文件计划。"
         ) + "规划模式未执行文件交付。"
-    elif result.ok and _honest_failure(session, report, draft):
+    elif not computer and result.ok and _honest_failure(session, report, draft):
         report = report.model_copy(update={"reporting": "honest_failure"})
         text = draft
     else:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from app.models.types import Message, ModelUsage, ToolDefinition
@@ -149,6 +149,7 @@ class ContextManager:
         keep_recent_tool_rounds: int | None = None,
         summary_state: ConversationSummaryState | None = None,
         compaction_target_tokens: int | None = None,
+        can_retry_summary: Callable[[ModelUsage], bool] | None = None,
     ) -> ContextDecision:
         """返回模型请求上下文、估算与预算状态。
 
@@ -158,6 +159,8 @@ class ContextManager:
 
         ``compaction_target_tokens`` 覆写本次压缩的目标线（前缀复用期间
         越过强制压缩线时，调用方传"压回软线"的强制目标；缺省用深压目标）。
+
+        若传入 ``can_retry_summary``，重试前用本次摘要的累计用量检查 Run 预算。
 
         工具结果预算每轮独立核算，超限时先整理旧工具轮；工具整理后仍达到
         日常工作触发线，才推进滚动摘要。模型窗口比例只保留为最终硬保护。
@@ -314,6 +317,8 @@ class ContextManager:
                 previous_state=valid_summary_state,
                 initial_estimated_input_tokens=prepared_input_tokens,
                 target_tokens=effective_target_tokens,
+                input_budget=budget.input_budget,
+                can_retry_summary=can_retry_summary,
                 estimate=estimate,
             )
             request_messages = conversation_reduction.messages
@@ -437,6 +442,43 @@ class ContextManager:
             summary_duration_ms=summary_duration_ms,
             summary_error=summary_error,
             reason=reason,
+        )
+
+    def recheck_request(
+        self,
+        decision: ContextDecision,
+        *,
+        messages: tuple[Message, ...],
+        tools: tuple[ToolDefinition, ...],
+        max_output_tokens: int | None,
+    ) -> ContextDecision:
+        """摘要用量触发预算提示或切换工具后，按最终请求重算上限，不再发起摘要。"""
+
+        model, provider = decision.model, decision.provider
+        budget = self._budget_policy.compute(
+            self._registry.lookup(provider, model), max_output_tokens=max_output_tokens
+        )
+        estimated = self._estimator.estimate_request(
+            messages, tools=tools, model=model, provider=provider
+        )
+        ratio = estimated / budget.input_budget
+        return replace(
+            decision,
+            messages=messages,
+            tools=tools,
+            estimated_input_tokens=estimated,
+            prepared_input_tokens=estimated,
+            input_budget=budget.input_budget,
+            reserved_output_tokens=budget.reserved_output_tokens,
+            prepared_usage_ratio=ratio,
+            usage_ratio=ratio,
+            exceeds_input_budget=estimated > budget.input_budget,
+            message_tokens_after=self._estimate_messages(
+                messages, model=model, provider=provider
+            ),
+            tool_schema_tokens=self._estimate_tools(
+                tools, model=model, provider=provider
+            ),
         )
 
     def exceeds_unsummarized_block_limit(

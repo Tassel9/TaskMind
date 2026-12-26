@@ -24,6 +24,7 @@ from app.agent.runtime import AgentRuntime
 from app.checkpoint import CheckpointStatus, SQLiteCheckpointStore
 from app.context import ConversationSummaryState
 from app.models.types import AgentMode
+from app.run_scope import RunScope, current_run_scope, ensure_active
 from app.verification import DeliveryRequirement
 
 if TYPE_CHECKING:  # 仅类型引用，避免运行时耦合
@@ -57,6 +58,7 @@ class RunManager:
         self._run_finalizers = tuple(run_finalizers)
         # 进程内正在执行的 Run → asyncio.Task（用于 cancel / wait）。
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
+        self._scopes: dict[str, RunScope] = {}
         # 会话内最近一次执行完成的 AgentResult（供 CLI 读取，不持久化）。
         self._last_results: dict[str, AgentResult] = {}
 
@@ -164,6 +166,7 @@ class RunManager:
         执行的模式（NORMAL / PLAN），一并持久化。
         """
 
+        ensure_active()
         if recovery_run_id is None:
             recovery_run_id = recovered_from_run_id
         if recovery_run_id is not None:
@@ -181,6 +184,7 @@ class RunManager:
             mode=mode,
         )
         await self._run_store.mark_started(run.id)
+        self._scopes[run.id] = RunScope(parent=current_run_scope.get())
         task = asyncio.create_task(
             self._execute(
                 run.id,
@@ -202,11 +206,23 @@ class RunManager:
 
         task = self._active_tasks.get(run_id)
         if task is not None:
+            scope = self._scopes[run_id]
+            parent = current_run_scope.get()
             try:
-                await task
+                await asyncio.shield(task)
             except asyncio.CancelledError:
-                # 取消后的 Run 状态已由 _execute 更新为 CANCELLED。
-                pass
+                # A cancelled observer must not kill a shared Run. A cancelled
+                # delegator owns its child and must join it before unwinding.
+                caller = asyncio.current_task()
+                if caller is not None and caller.cancelling():
+                    if (
+                        parent is not None
+                        and scope.parent is parent
+                        and not task.done()
+                    ):
+                        await self.cancel(run_id)
+                    raise
+                # Only the observed Run stopped. Its terminal state is readable.
         return await self._run_store.require(run_id)
 
     def result(self, run_id: str) -> AgentResult | None:
@@ -294,14 +310,24 @@ class RunManager:
             await self._cancel_pending_approvals(run_id)
             await self._run_finalizers_for(run_id)
             return updated
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        await self._stop_active(run_id, task)
         updated = await self._run_store.require(run_id)
         await self._cancel_pending_approvals(run_id)
         return updated
+
+    async def _stop_active(self, run_id: str, task: asyncio.Task[None]) -> None:
+        scope = self._scopes[run_id]
+        if not scope.stopped:
+            scope.stopped = True
+            # A Task cancelled before its first tick never runs its finally
+            # block. Let _execute enter once and fail its opening scope check.
+            if scope.started:
+                task.cancel()
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not task.done():
+                raise
 
     async def cancel_for_conversation(
         self,
@@ -345,11 +371,7 @@ class RunManager:
         )
         task = self._active_tasks.get(run_id)
         if task is not None and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+            await self._stop_active(run_id, task)
             # 取消可能早于 Runtime 创建首个检查点。此时后继仍需可恢复，
             # 原始 Run 已有中断后继，无法再次从原始 Run 分叉。
             if run.recovered_from_run_id is not None:
@@ -443,9 +465,13 @@ class RunManager:
         mode: AgentMode,
         delivery_requirement: DeliveryRequirement | None,
     ) -> None:
+        scope = self._scopes[run_id]
+        scope.started = True
+        token = current_run_scope.set(scope)
         try:
             result: AgentResult | None = None
             try:
+                ensure_active()
                 async for event in self._runtime.run_stream(
                     user_message,
                     history=history,
@@ -462,6 +488,10 @@ class RunManager:
                 ):
                     if event.result is not None:
                         result = event.result
+                ensure_active()
+                # The loop has produced its terminal result. Finish the SQLite
+                # transition without accepting another cancellation mid-commit.
+                scope.stopped = True
             except asyncio.CancelledError:
                 # cancel（终止）：RUNNING → CANCELLED；
                 # interrupt（暂停）：已先标为 INTERRUPTED，保持可恢复，不覆盖。
@@ -504,8 +534,13 @@ class RunManager:
                     verification=result.verification,
                 )
         finally:
-            await self._run_finalizers_for(run_id)
-            self._active_tasks.pop(run_id, None)
+            scope.stopped = True
+            current_run_scope.reset(token)
+            try:
+                await self._run_finalizers_for(run_id)
+            finally:
+                self._active_tasks.pop(run_id, None)
+                self._scopes.pop(run_id, None)
 
 
 __all__ = ["RunManager"]

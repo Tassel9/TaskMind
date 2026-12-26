@@ -130,7 +130,8 @@ class SQLitePermissionRuleStore(PermissionRuleStore):
             # 初始化时使危险旧规则失效，同时迁移安全的精确参数规则。
             await database.execute(
                 "DELETE FROM permission_rules "
-                "WHERE matcher_type IN ('command_prefix', 'command_contains', "
+                "WHERE effect = 'allow' "
+                "AND matcher_type IN ('command_prefix', 'command_contains', "
                 "'host_exact')"
             )
             await database.execute(

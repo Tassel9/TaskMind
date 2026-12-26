@@ -34,12 +34,45 @@ _NO_PUBLISH = re.compile(
     re.I,
 )
 _PUBLISH = re.compile(r"发布|\bpublish\b", re.I)
+_CSV_TASK = re.compile(
+    r"^(?:(?:请|麻烦|帮我)\s*)*(?:汇总|合计|统计|计算|求和)\s*"
+    r"""["“‘']?[\w./\\-]+\.csv["”’']?(?=\s|的|，|,)"""
+    r"[^。！？\n]{0,160}?(?P<action>新建|创建|写入|生成|保存为)\s*"
+    r"""["“‘']?(?P<path>[\w./\\-]+\.[a-zA-Z0-9]{1,12})["”’']?"""
+    r"(?=$|[\s，,。；;（(：:]|\.$)",
+    re.I,
+)
+
+
+def parse_csv_task(text: str) -> DeliveryRequirement | None:
+    """识别复合指令中的单一输出。不从自然语言授予读取输入的权限。"""
+    text = text.strip().replace("\x60", "")
+    if _SKIP.search(text) or len(_OTHER_FILE.findall(text)) != 2:
+        return None
+    match = _CSV_TASK.match(text)
+    if not match or re.search(r"不(?:要|必|用|需)?(?:新建|创建|写入|生成|保存)", text):
+        return None
+    tail = text[match.end():]
+    forbidden = _NO_PUBLISH.search(tail)
+    publish = bool(_PUBLISH.search(_NO_PUBLISH.sub("", tail)))
+    if forbidden and publish:
+        return None
+    try:
+        return DeliveryRequirement(
+            path=match["path"],
+            create=match["action"] in {"新建", "创建"},
+            require_write=True,
+            publish=True if publish else False if forbidden else None,
+            content_uncertain=True,
+        )
+    except ValueError:
+        return None
 
 
 def parse_delivery_requirement(text: str) -> DeliveryRequirement | None:
     request = _REQUEST.match(text.strip())
     if not request:
-        return None
+        return parse_csv_task(text)
     tail = text.strip()[request.end() :]
     # 文件名和指定正文都是数据。正文中出现“发布”、问号或路径不改变要求。
     content = _EXACT.search(tail)

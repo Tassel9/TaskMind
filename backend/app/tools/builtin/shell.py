@@ -10,6 +10,7 @@ import asyncio
 import os
 import signal
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -17,18 +18,35 @@ from typing import Any
 from app.models.types import ToolDefinition, ToolPermission
 from app.sandbox import (
     SandboxConfig,
+    SandboxLaunchSpec,
     SandboxNetworkMode,
     SandboxPolicyError,
     SandboxSupervisor,
     SandboxUnavailableError,
 )
-from app.sandbox.windows import BACKEND, activate, checked_file, collect_output
+from app.sandbox.authorization import ExecutionInfo, describe_execution, verify_launch
+from app.sandbox.windows import (
+    BACKEND,
+    activate,
+    checked_file,
+    collect_output,
+    stop_launcher,
+)
 
 from ..base import BaseTool
 from ..hooks import ToolExecutionContext
 from ._workspace import resolve_workspace_path, workspace_root_path
 
 MAX_SHELL_TIMEOUT_SECONDS = 120.0
+
+
+@dataclass(frozen=True)
+class _ShellLaunch:
+    spec: SandboxLaunchSpec
+    config: SandboxConfig
+    cwd: Path
+    timeout: float
+    output: str | None
 
 
 class ShellCommandTool(BaseTool):
@@ -101,9 +119,21 @@ class ShellCommandTool(BaseTool):
     ) -> dict[str, Any]:
         return await self._run(arguments, context.metadata)
 
-    async def _run(
-        self, arguments: dict[str, Any], metadata: dict[str, Any]
-    ) -> dict[str, Any]:
+    def execution_info(self, arguments: dict[str, Any]) -> ExecutionInfo:
+        launch = self._prepare(arguments)
+        return describe_execution(
+            launch.spec,
+            self._workspace_root,
+            launch.config,
+            arguments,
+            configuration={
+                "timeout": launch.timeout,
+                "permission": self.definition.permission,
+            },
+            output_file=launch.output,
+        )
+
+    def _prepare(self, arguments: dict[str, Any]) -> _ShellLaunch:
         command = arguments.get("command")
         if not isinstance(command, str) or not command.strip():
             raise ValueError("'command' must be a non-empty string")
@@ -134,26 +164,42 @@ class ShellCommandTool(BaseTool):
             if not isinstance(output, str) or not output:
                 raise ValueError("output_file must be a relative path")
             target = checked_file(self._workspace_root, output, new=True)
-            if "expected_path" in metadata and target != metadata["expected_path"]:
-                raise SandboxPolicyError("output outside frozen delivery goal")
+            output = target.relative_to(self._workspace_root).as_posix()
         executable = (
             str(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe")
             if os.name == "nt"
             else "/bin/sh"
+        )
+        config = SandboxConfig(
+            network=SandboxNetworkMode.DENIED, input_files=tuple(inputs)
         )
         spec = self._sandbox_supervisor.prepare_launch(
             command=executable,
             args=("-c", command),
             env=_shell_environment(),
             cwd=str(cwd),
-            config=SandboxConfig(network=SandboxNetworkMode.DENIED),
+            config=config,
         )
         if (output or inputs) and spec.backend != BACKEND:
             raise SandboxPolicyError("staged file transfer is unavailable")
+        return _ShellLaunch(spec, config, cwd, timeout, output)
+
+    async def _run(
+        self, arguments: dict[str, Any], metadata: dict[str, Any]
+    ) -> dict[str, Any]:
+        prepared = self._prepare(arguments)
+        spec = prepared.spec
+        output = prepared.output
+        if output and "expected_path" in metadata:
+            if self._workspace_root / output != metadata["expected_path"]:
+                raise SandboxPolicyError("output outside frozen delivery goal")
+        verify_launch(spec)
         started_at = perf_counter()
         timed_out = False
         transferred = None
-        with activate(spec, self._workspace_root, tuple(inputs)) as launch:
+        with activate(
+            spec, self._workspace_root, prepared.config.input_files
+        ) as launch:
             process = await asyncio.create_subprocess_exec(
                 launch.command,
                 *launch.args,
@@ -175,7 +221,7 @@ class ShellCommandTool(BaseTool):
                 asyncio.create_task(_capture(process.stderr, stderr)),
             ]
             try:
-                async with asyncio.timeout(timeout):
+                async with asyncio.timeout(prepared.timeout):
                     await asyncio.gather(*readers)
                     await process.wait()
             except TimeoutError:
@@ -184,10 +230,14 @@ class ShellCommandTool(BaseTool):
                 for reader in readers:
                     if not reader.done():
                         reader.cancel()
-                if process.returncode is None:
-                    _terminate_process(process)
-                await asyncio.gather(*readers, return_exceptions=True)
-                await process.communicate()
+                try:
+                    await stop_launcher(launch, process)
+                finally:
+                    # A second cancellation must still close the only Job handle.
+                    if process.returncode is None:
+                        _terminate_process(process)
+                    await asyncio.gather(*readers, return_exceptions=True)
+                    await process.communicate()
             if output and not timed_out and process.returncode == 0:
                 transferred = await collect_output(
                     Path(launch.cwd) / "work",
@@ -198,8 +248,8 @@ class ShellCommandTool(BaseTool):
 
         encoding = "mbcs" if os.name == "nt" else "utf-8"
         return {
-            "command": command,
-            "working_directory": str(cwd),
+            "command": arguments["command"],
+            "working_directory": str(prepared.cwd),
             "exit_code": process.returncode,
             "timed_out": timed_out,
             "stdout": stdout.decode(encoding, errors="replace"),

@@ -417,9 +417,13 @@ class ComputerHelperRuntime:
         self,
         text: str,
         element_ref: str | None = None,
+        *,
+        mode: str = "insert",
     ) -> ActionResult:
         if not isinstance(text, str):
             raise ValueError("'text' must be a string")
+        if mode not in ("insert", "replace", "append"):
+            raise ValueError("unsupported text input mode")
         observation_id, observation = self._require_fresh()
         target_ref = self._resolve_editable_target(observation, element_ref)
         params: dict[str, object] = {
@@ -427,8 +431,10 @@ class ComputerHelperRuntime:
             "expected_observation_id": observation_id,
             "element_ref": target_ref,
         }
+        if mode != "insert":
+            params["mode"] = mode
         result = await self._mutation_call("type_text", params)
-        if text:
+        if text or mode != "insert" or result.get("evidence"):
             self._invalidate()
         verification_status = VerificationStatus(
             result.get("verification_status", VerificationStatus.UNVERIFIED)

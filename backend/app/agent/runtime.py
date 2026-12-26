@@ -46,6 +46,7 @@ from .budget import (
     RunBudget,
     RunBudgetConfig,
 )
+from .budget_scope import BudgetScope
 from .delivery import finalize_delivery
 from .event_stream import (
     STREAM_FINISHED as _STREAM_FINISHED,
@@ -170,7 +171,6 @@ class AgentRuntime:
             memory_manager=memory_manager,
             skill_store=skill_store,
             skill_context_provider=skill_context_provider,
-            run_budget=self._run_budget,
             prefix_reuse_enabled=prefix_reuse_enabled,
         )
 
@@ -262,16 +262,23 @@ class AgentRuntime:
                     await reconcile_operations(
                         self._tool_registry, self._checkpoint_store, run_id
                     )
-                result = await self._loop.run(
-                    run_id,
-                    user_input,
-                    history=history,
-                    conversation_id=conversation_id,
-                    emitter=emitter,
-                    summary_state=summary_state,
-                    recovery_checkpoint=recovery_checkpoint,
-                    mode=mode,
+                scope = BudgetScope(
+                    run_id, self._run_budget,
+                    self._checkpoint_store.model_requests
+                    if self._checkpoint_store else None,
                 )
+                async with scope.activate(recovering=recovery_checkpoint is not None):
+                    result = await self._loop.run(
+                        run_id,
+                        user_input,
+                        history=history,
+                        conversation_id=conversation_id,
+                        emitter=emitter,
+                        summary_state=summary_state,
+                        recovery_checkpoint=recovery_checkpoint,
+                        mode=mode,
+                        budget_scope=scope,
+                    )
                 if delivery:
                     result = await finalize_delivery(delivery, result, len(history))
                 elif recovery_checkpoint and self._checkpoint_store:
@@ -321,6 +328,7 @@ class AgentRuntime:
                 step=result.steps or None,
                 message=result.final_message,
                 usage=result.usage,
+                run_budget_unknown_requests=scope.unknown,
                 stop_reason=result.stop_reason,
                 error=result.error,
                 result=result,
@@ -354,6 +362,7 @@ class AgentRuntime:
         """以事件流方式执行任务，内部复用同一个 ``run()`` 循环。"""
 
         queue_handler = _QueueEventHandler()
+        consumer_closed = False
         handler: AgentEventHandler = queue_handler
         if event_handler is not None:
             handler = CompositeEventHandler(queue_handler, event_handler)
@@ -372,7 +381,9 @@ class AgentRuntime:
                     delivery_requirement=delivery_requirement,
                 )
             finally:
-                await queue_handler.finish()
+                # A full bounded queue cannot accept a sentinel after aclose().
+                if not consumer_closed:
+                    await queue_handler.finish()
 
         task = asyncio.create_task(execute())
         try:
@@ -384,6 +395,7 @@ class AgentRuntime:
                     yield item
             await task
         finally:
+            consumer_closed = True
             if not task.done():
                 task.cancel()
                 with suppress(asyncio.CancelledError):
