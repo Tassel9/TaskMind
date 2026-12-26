@@ -24,6 +24,7 @@ from app.agent.runtime import AgentRuntime
 from app.checkpoint import CheckpointStatus, SQLiteCheckpointStore
 from app.context import ConversationSummaryState
 from app.models.types import AgentMode
+from app.verification import DeliveryRequirement
 
 if TYPE_CHECKING:  # 仅类型引用，避免运行时耦合
     from app.approval import SQLiteApprovalStore
@@ -150,6 +151,7 @@ class RunManager:
         scheduled_for: datetime | None = None,
         triggered_at: datetime | None = None,
         mode: AgentMode = AgentMode.NORMAL,
+        delivery_requirement: DeliveryRequirement | None = None,
     ) -> tuple[str, asyncio.Task[None]]:
         """创建一个新 Run 并开始异步执行，返回 (run_id, task)。
 
@@ -162,6 +164,12 @@ class RunManager:
         执行的模式（NORMAL / PLAN），一并持久化。
         """
 
+        if recovery_run_id is None:
+            recovery_run_id = recovered_from_run_id
+        if recovery_run_id is not None:
+            if recovered_from_run_id not in (None, recovery_run_id):
+                raise ValueError("recovery source IDs must match")
+            recovered_from_run_id = recovery_run_id
         run = await self._run_store.create(
             conversation_id=conversation_id,
             user_message=user_message,
@@ -183,6 +191,7 @@ class RunManager:
                 event_handler=event_handler,
                 recovery_run_id=recovery_run_id,
                 mode=mode,
+                delivery_requirement=delivery_requirement,
             )
         )
         self._active_tasks[run.id] = task
@@ -341,6 +350,12 @@ class RunManager:
                 await task
             except asyncio.CancelledError:
                 pass
+            # 取消可能早于 Runtime 创建首个检查点。此时后继仍需可恢复，
+            # 原始 Run 已有中断后继，无法再次从原始 Run 分叉。
+            if run.recovered_from_run_id is not None:
+                await self._checkpoint_store.preserve_early_recovery(
+                    run_id, source_run_id=run.recovered_from_run_id
+                )
         updated = await self._run_store.require(run_id)
         await self._cancel_pending_approvals(run_id)
         return updated
@@ -381,9 +396,8 @@ class RunManager:
           Checkpoint；
         - 以同一个 conversation 启动一个新的 Run，把旧 Run 的 Checkpoint 通过
           ``recovery_run_id`` 交给 AgentRuntime；
-        - AgentRuntime 会注入恢复证据（render_checkpoint_context），让模型基于
-          completed_tool_results 继续、把 pending_tool_calls 视为不确定，
-          不会重复已确认完成的 Tool Call；
+        - RunStore 原子检查同一来源的后继并创建新 Run；后继再次中断时，
+          从该后继继续恢复。AgentRuntime 注入已完成结果及未决调用核对提示；
         - 新 Run 正常结束后，Checkpoint 层 ``mark_recovered`` 把旧中断标记为已处理；
         - 旧 Run 保持 INTERRUPTED（生命周期事实），新 Run 记录
           recovered_from_run_id 指向旧 Run。
@@ -427,6 +441,7 @@ class RunManager:
         event_handler: AgentEventHandler | None,
         recovery_run_id: str | None,
         mode: AgentMode,
+        delivery_requirement: DeliveryRequirement | None,
     ) -> None:
         try:
             result: AgentResult | None = None
@@ -440,6 +455,10 @@ class RunManager:
                     run_id=run_id,
                     recovery_run_id=recovery_run_id,
                     mode=mode,
+                    **(
+                        {"delivery_requirement": delivery_requirement}
+                        if delivery_requirement is not None else {}
+                    ),
                 ):
                     if event.result is not None:
                         result = event.result
@@ -471,6 +490,7 @@ class RunManager:
                 await self._run_store.mark_completed(
                     run_id,
                     stop_reason=result.stop_reason.value,
+                    verification=result.verification,
                 )
             else:
                 await self._run_store.mark_failed(
@@ -481,6 +501,7 @@ class RunManager:
                         else result.stop_reason.value
                     ),
                     stop_reason=result.stop_reason.value,
+                    verification=result.verification,
                 )
         finally:
             await self._run_finalizers_for(run_id)

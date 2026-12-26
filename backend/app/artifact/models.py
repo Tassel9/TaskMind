@@ -35,6 +35,10 @@ class Artifact(BaseModel):
     conversation_id: str | None = None
     task_id: str | None = None
     source_url: str | None = None
+    # Internal receipts never enter tool output, RPC, or artifact notifications.
+    source_path: str | None = None
+    source_version: str | None = None
+    operation_id: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @field_validator("id")

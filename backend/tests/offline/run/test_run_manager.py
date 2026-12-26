@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from collections.abc import Sequence
 
 import pytest
@@ -214,15 +215,24 @@ async def manager_factory(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-async def test_start_running_to_completed(manager_factory) -> None:
-    build_manager = manager_factory
-    registry, _ = fake_registry([model_response(content="完成")])
-    manager, run_store, _ = await build_manager(registry)
+async def test_start_running_to_completed(manager_factory, monkeypatch) -> None:
+    registry, adapter = fake_registry([model_response(content="完成")])
+    manager, _, _ = await manager_factory(registry)
+    # 模型立即返回时，数据库查询可能晚于完成事件。先停在模型调用边界。
+    release = asyncio.Event()
+    complete = adapter.complete
 
-    run_id, task = await manager.start("你好", conversation_id="conv-1")
-    # start() 之后立即是 RUNNING（PENDING 是瞬时状态）。
-    running = await manager.get_run(run_id)
-    assert running is not None and running.status is RunStatus.RUNNING
+    async def wait_for_inspection(request: ModelRequest) -> ModelResponse:
+        await release.wait()
+        return await complete(request)
+
+    monkeypatch.setattr(adapter, "complete", wait_for_inspection)
+    run_id, _ = await manager.start("你好", conversation_id="conv-1")
+    try:
+        running = await manager.get_run(run_id)
+        assert running is not None and running.status is RunStatus.RUNNING
+    finally:
+        release.set()
 
     run = await manager.wait(run_id)
     assert run.status is RunStatus.COMPLETED
@@ -945,3 +955,152 @@ async def _make_interrupted_run_with_checkpoint(
         "checkpoint_store": checkpoint_store,
         "database": str(database),
     }
+
+
+async def test_concurrent_recovery_starts_one_run_across_managers(
+    tmp_path, manager_factory
+) -> None:
+    """两个独立管理器共享 SQLite，四次请求同时恢复同一来源。"""
+
+    old = await _make_interrupted_run_with_checkpoint(tmp_path)
+    managers = []
+    adapters = []
+    for _ in range(2):
+        registry, adapter = fake_registry([model_response(content="已完成")])
+        manager, store, ck = await manager_factory(registry)
+        await manager.initialize()
+        managers.append(manager)
+        adapters.append(adapter)
+    attempts = await asyncio.gather(
+        *(mgr.recover(old["run_id"]) for mgr in managers * 2),
+        return_exceptions=True,
+    )
+    accepted = [a for a in attempts if isinstance(a, tuple)]
+    assert sum(isinstance(a, ValueError) for a in attempts) == 3
+    assert len(accepted) == 1
+    new_id, worker = accepted[0]
+    await worker
+    assert (await store.require(new_id)).status is RunStatus.COMPLETED
+    assert len(await store.list_runs()) == 2
+    assert sum(len(a.requests) for a in adapters) == 1
+    assert (await ck.get(old["run_id"])).recovered_by_run_id == new_id
+
+
+async def test_pending_and_completed_recovery_block_even_without_backlink(
+    tmp_path, manager_factory
+) -> None:
+    """覆盖创建后启动前、成功后恢复标记丢失两段窗口。"""
+
+    old = await _make_interrupted_run_with_checkpoint(tmp_path)
+    registry, adapter = fake_registry([])
+    manager, store, ck = await manager_factory(registry)
+    await manager.initialize()
+    child = await store.create(
+        conversation_id="conv-1", recovered_from_run_id=old["run_id"]
+    )
+    for status in (RunStatus.PENDING, RunStatus.RUNNING, RunStatus.COMPLETED):
+        if status is not RunStatus.PENDING:
+            await store.update_status(child.id, status)
+        with pytest.raises(ValueError, match=child.id):
+            await manager.recover(old["run_id"])
+    assert await ck.get_unrecovered(old["run_id"]) is not None
+    assert len(await store.list_runs()) == 2
+    assert adapter.requests == []
+
+
+async def test_recovery_can_retry_after_failure(tmp_path, manager_factory) -> None:
+    old = await _make_interrupted_run_with_checkpoint(tmp_path)
+    registry, _ = fake_registry(
+        [RuntimeError("model unavailable"), model_response(content="重试完成")]
+    )
+    manager, _, ck = await manager_factory(registry)
+    await manager.initialize()
+    first, _ = await manager.recover(old["run_id"])
+    assert (await manager.wait(first)).status is RunStatus.FAILED
+    assert await ck.get_unrecovered(old["run_id"]) is not None
+    second, _ = await manager.recover(old["run_id"])
+    assert (await manager.wait(second)).status is RunStatus.COMPLETED
+    assert (await ck.get(old["run_id"])).recovered_by_run_id == second
+
+
+async def test_recovery_must_continue_from_interrupted_child(
+    tmp_path, manager_factory
+) -> None:
+    old = await _make_interrupted_run_with_checkpoint(tmp_path)
+    registry, adapter = fake_registry([model_response(content="最新检查点已核对")])
+    manager, store, ck = await manager_factory(registry)
+    await manager.initialize()
+    child = await store.create(
+        conversation_id="conv-1", recovered_from_run_id=old["run_id"]
+    )
+    await store.mark_started(child.id)
+    await ck.start(
+        child.id,
+        conversation_id="conv-1",
+        user_message=Message(role=MessageRole.USER, content="统计"),
+    )
+    await ck.before_model(child.id, step=1)
+    await manager.reconcile()
+    with pytest.raises(ValueError, match=child.id):
+        await manager.recover(old["run_id"])
+    latest, _ = await manager.recover(child.id)
+    assert (await manager.wait(latest)).status is RunStatus.COMPLETED
+    with pytest.raises(ValueError, match=child.id):
+        await manager.recover(old["run_id"])
+    assert len(adapter.requests) == 1
+
+
+async def test_existing_duplicate_recovery_rows_survive_initialization(tmp_path):
+    old = await _make_interrupted_run_with_checkpoint(tmp_path)
+    store = old["run_store"]
+    await store.mark_interrupted(old["run_id"])
+    # 旧版本可能存在多个成功后继；升级不应重写或丢弃历史。
+    for _ in range(2):
+        run = await store.create(conversation_id="conv-1")
+        await store.mark_started(run.id)
+        await store.mark_completed(run.id)
+    db = sqlite3.connect(old["database"])
+    try:
+        db.execute(
+            "UPDATE runs SET recovered_from_run_id = ? WHERE status = 'completed'",
+            (old["run_id"],),
+        )
+        db.commit()
+    finally:
+        db.close()
+    await store.initialize()
+    with pytest.raises(ValueError, match="already has a recovery run"):
+        await store.create(
+            conversation_id="conv-1", recovered_from_run_id=old["run_id"]
+        )
+    assert len(await store.list_runs()) == 3
+
+
+async def test_interrupt_before_recovery_checkpoint_keeps_source_evidence(
+    tmp_path, manager_factory, monkeypatch
+) -> None:
+    """把中断精准放在读取来源之后、创建后继检查点之前。"""
+
+    old = await _make_interrupted_run_with_checkpoint(tmp_path)
+    registry, adapter = fake_registry([model_response(content="已核对")])
+    manager, _, ck = await manager_factory(registry)
+    await manager.initialize()
+    starting = asyncio.Event()
+
+    async def delayed_start(*args, **kwargs):
+        starting.set()
+        await asyncio.Event().wait()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ck, "start", delayed_start)
+        child, _ = await manager.recover(old["run_id"])
+        await asyncio.wait_for(starting.wait(), timeout=5)
+        await manager.interrupt(child)
+
+    saved = await ck.get_unrecovered(child)
+    assert saved is not None and old["run_id"] in saved.error
+    assert saved.completed_tool_results[0].tool_call_id == "done-x"
+    latest, _ = await manager.recover(child)
+    assert (await manager.wait(latest)).status is RunStatus.COMPLETED
+    assert len(adapter.requests) == 1
+    assert any("done-x" in (m.content or "") for m in adapter.requests[0].messages)

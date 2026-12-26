@@ -119,7 +119,8 @@ class ToolRoundExecutor:
                 step=step,
                 tool_call=tool_call,
                 metadata={
-                    "active_skill_names": context_session.active_skill_names
+                    "active_skill_names": context_session.active_skill_names,
+                    "operation_store": self._checkpoint_store,
                 },
                 mode=mode,
             )

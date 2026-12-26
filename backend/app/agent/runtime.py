@@ -36,6 +36,7 @@ from app.tools.observability import ToolExecutionRecord
 from app.tools.output import ToolOutputRecorder
 from app.tools.permissions.policy import PermissionPolicyEngine
 from app.tools.permissions.store import PermissionRuleStore
+from app.tools.recovery import reconcile_operations
 from app.tools.registry import ToolRegistry
 
 from .budget import (
@@ -120,6 +121,7 @@ class AgentRuntime:
         )
         self._context_manager = context_manager or ContextManager()
         self._checkpoint_store = checkpoint_store
+        self._tool_registry = tool_registry
         self._post_run = PostRunMemoryCoordinator(
             manager=memory_manager,
             reflector=memory_reflector,
@@ -198,15 +200,18 @@ class AgentRuntime:
         )
         try:
             recovery_checkpoint: RunCheckpoint | None = None
+            if recovery_run_id is not None:
+                if self._checkpoint_store is None:
+                    raise ValueError("recovery requires a checkpoint store")
+                recovery_checkpoint = await self._checkpoint_store.get_unrecovered(
+                    recovery_run_id
+                )
+                if recovery_checkpoint is None:
+                    raise ValueError("recovery checkpoint unavailable")
             if self._checkpoint_store is not None:
-                if recovery_run_id is not None:
-                    recovery_checkpoint = (
-                        await self._checkpoint_store.get_unrecovered(
-                            recovery_run_id
-                        )
-                    )
                 await self._checkpoint_store.start(
                     run_id,
+                    recovery_run_id=recovery_run_id,
                     conversation_id=conversation_id,
                     user_message=Message(
                         role=MessageRole.USER,
@@ -214,6 +219,10 @@ class AgentRuntime:
                     ),
                 )
             try:
+                if recovery_checkpoint and self._checkpoint_store:
+                    await reconcile_operations(
+                        self._tool_registry, self._checkpoint_store, run_id
+                    )
                 result = await self._loop.run(
                     run_id,
                     user_input,

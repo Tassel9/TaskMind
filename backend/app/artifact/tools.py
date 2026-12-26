@@ -23,6 +23,10 @@ class ArtifactPublishTool(BaseTool):
         self._service = service
 
     @property
+    def service(self) -> ArtifactService:
+        return self._service
+
+    @property
     def definition(self) -> ToolDefinition:
         return ToolDefinition(
             name="artifact_publish",
@@ -84,6 +88,8 @@ class ArtifactPublishTool(BaseTool):
         if path is not None:
             artifact = await self._service.publish_file(
                 path=str(path),
+                operation_id=context.metadata.get("operation_id"),
+                expected_version=context.metadata.get("expected_version"),
                 title=title,
                 description=description,
                 run_id=context.run_id,
@@ -92,6 +98,7 @@ class ArtifactPublishTool(BaseTool):
         else:
             artifact = await self._service.publish_url(
                 url=str(url),
+                operation_id=context.metadata.get("operation_id"),
                 title=title,
                 description=description,
                 run_id=context.run_id,

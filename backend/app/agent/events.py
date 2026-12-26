@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.types import Message, ModelUsage, ToolCall, ToolResult
 from app.tools.approval import ApprovalDecision
+from app.verification import VerificationReport
 
 from .result import AgentError, AgentResult, AgentStopReason
 
@@ -68,6 +69,7 @@ class AgentEvent(BaseModel):
     stop_reason: AgentStopReason | None = None
     error: AgentError | None = None
     result: AgentResult | None = None
+    verification: VerificationReport | None = None
     approval_decision: ApprovalDecision | None = None
     rule_id: str | None = None
     rule_description: str | None = None
