@@ -5,6 +5,7 @@
 */
 
 import type { ReactElement, ReactNode } from 'react'
+import '../pages/management.css'
 
 export interface PageShellProps {
   title: string
@@ -12,7 +13,7 @@ export interface PageShellProps {
   /** 页面级操作（如“新建”按钮），渲染在标题右侧。 */
   actions?: ReactNode
   children?: ReactNode
-  /** 内容区最大宽度（px）；不设则铺满。 */
+  /** 标题与内容区共享最大宽度（px），设为 0 时铺满。 */
   maxWidth?: number
 }
 
@@ -21,11 +22,11 @@ export function PageShell({
   subtitle,
   actions,
   children,
-  maxWidth = 960,
+  maxWidth = 1040,
 }: PageShellProps): ReactElement {
   return (
-    <div className="page-shell">
-      <header className="page-shell__header">
+    <section className="page-shell management" aria-label={title}>
+      <header className="page-shell__header" style={maxWidth ? { maxWidth } : undefined}>
         <div className="page-shell__heading">
           <h1 className="page-shell__title">{title}</h1>
           {subtitle ? <p className="page-shell__subtitle">{subtitle}</p> : null}
@@ -35,6 +36,6 @@ export function PageShell({
       <div className="page-shell__body" style={maxWidth ? { maxWidth } : undefined}>
         {children}
       </div>
-    </div>
+    </section>
   )
 }

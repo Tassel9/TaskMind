@@ -113,6 +113,17 @@ describe('MessageList', () => {
     expect(html.match(/message-assistant__avatar/g)).toHaveLength(1)
   })
 
+  it('进度摘要只放在最后一轮署名和首段回复之间', () => {
+    const html = renderToStaticMarkup(<MessageList
+      messages={[userMsg, reasoningMsg, userMsg, { role: 'assistant', content: '本轮第一段' },
+        { role: 'assistant', content: '本轮第二段' }]}
+      beforeLastReply={<div>已完成 3/3 步</div>}
+    />)
+    expect(html.match(/已完成 3\/3 步/g)).toHaveLength(1)
+    expect(html.lastIndexOf('message-assistant__avatar')).toBeLessThan(html.indexOf('已完成'))
+    expect(html.indexOf('已完成')).toBeLessThan(html.indexOf('本轮第一段'))
+  })
+
   it('完整 Agent turn：tool 消息一律不渲染，只显示 user 与最终回答', () => {
     const html = renderToStaticMarkup(
       <MessageList

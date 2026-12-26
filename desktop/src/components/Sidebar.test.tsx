@@ -1,100 +1,86 @@
-/** App Shell：Sidebar 导航 + Host 状态渲染测试（renderToStaticMarkup）。 */
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
-import { describe, expect, it } from 'vitest'
-import { renderToStaticMarkup } from 'react-dom/server'
+import Sidebar, { type SidebarProps } from './Sidebar'
 
-import Sidebar from './Sidebar'
+afterEach(cleanup)
 
-describe('Sidebar (App Shell)', () => {
-  it('渲染全部导航项', () => {
-    const html = renderToStaticMarkup(
-      <Sidebar current="chat" onNavigate={() => {}} connected />,
-    )
-    for (const label of [
-      '工作区',
-      '执行历史',
-      '自动化',
-      '审批',
-      '长期记忆',
-      '交付物',
-      '电脑',
-      '设置',
-    ]) {
-      expect(html).toContain(label)
+function show(props: Partial<SidebarProps> = {}) {
+  const defaults: SidebarProps = {
+    connected: true,
+    current: 'chat',
+    onNavigate: vi.fn(),
+    onNew: vi.fn(),
+    onToggle: vi.fn(),
+    open: true,
+    children: <div>会话列表</div>,
+  }
+  render(<Sidebar {...defaults} {...props} />)
+  return defaults
+}
+
+describe('工作区侧栏', () => {
+  it('包含品牌、会话列表、常用页面与更多工具', () => {
+    show()
+    expect(screen.getByText('TaskMind')).toBeTruthy()
+    expect(screen.getByText('会话列表')).toBeTruthy()
+    const more = screen.getByText('更多工具')
+    expect(more.parentElement?.hasAttribute('open')).toBe(false)
+    fireEvent.click(more)
+    for (const label of ['新建任务', '执行历史', '待审批', '交付物', '自动化', '长期记忆', '电脑控制', '设置']) {
+      expect(screen.getByRole('button', { name: label })).toBeTruthy()
     }
-    expect(html).toContain('TaskMind')
   })
 
-  it('当前页有 active 状态', () => {
-    const html = renderToStaticMarkup(
-      <Sidebar current="runs" onNavigate={() => {}} connected />,
-    )
-    expect(html).toContain('nav-item active')
+  it('管理页标记当前位置，可收起侧栏', () => {
+    const { onToggle } = show({ current: 'runs' })
+    expect(screen.getByText('执行历史').getAttribute('aria-current')).toBe('page')
+    fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
+    expect(onToggle).toHaveBeenCalledOnce()
   })
 
-  it('connected 显示 Host 就绪', () => {
-    const html = renderToStaticMarkup(
-      <Sidebar current="chat" onNavigate={() => {}} connected />,
-    )
-    expect(html).toContain('Host 就绪')
-    expect(html).toContain('status-dot--ready')
-    expect(html).not.toContain('Host 离线')
+  it('连接状态用文字标明', () => {
+    show()
+    expect(screen.getByRole('status').textContent).toBe('已连接')
   })
 
-  it('断开连接显示 Host 离线', () => {
-    const html = renderToStaticMarkup(
-      <Sidebar current="chat" onNavigate={() => {}} connected={false} />,
-    )
-    expect(html).toContain('Host 离线')
-    expect(html).toContain('status-dot--offline')
+  it('离线时保留入口和会话列表', () => {
+    show({ connected: false })
+    expect(screen.getByRole('status').textContent).toBe('已离线')
+    expect(screen.getByText('会话列表')).toBeTruthy()
   })
 
-  it('图标导航提供 title 与无障碍名称，不在窄栏展示版本噪声', () => {
-    const html = renderToStaticMarkup(
-      <Sidebar current="chat" onNavigate={() => {}} connected />,
-    )
-    expect(html).toContain('title="工作区"')
-    expect(html).toContain('aria-label="工作区"')
-    expect(html).not.toContain('v0.1.0')
+  it('点击品牌返回原工作区，点击新建进入独立草稿', () => {
+    const { onNavigate, onNew } = show({ current: 'settings' })
+    fireEvent.click(screen.getByRole('button', { name: '返回工作区' }))
+    expect(onNavigate).toHaveBeenCalledWith('chat')
+    fireEvent.click(screen.getByRole('button', { name: '新建任务' }))
+    expect(onNew).toHaveBeenCalledOnce()
   })
 
-  it('提供 badges 时在对应导航项渲染徽标', () => {
-    const html = renderToStaticMarkup(
-      <Sidebar
-        current="chat"
-        onNavigate={() => {}}
-        connected
-        badges={{ runs: 2, approvals: 3 }}
-      />,
-    )
-    expect(html).toContain('nav-badge')
-    expect(html).toContain('>2</span>')
-    expect(html).toContain('>3</span>')
+  it('运行数与待审批数对应各自入口，大数收起显示', () => {
+    show({ badges: { runs: 2, approvals: 105 } })
+    expect(screen.getByLabelText('2 项运行中').textContent).toBe('2')
+    expect(screen.getByLabelText('105 项待审批').textContent).toBe('99+')
   })
 
-  it('badges 为 0 或缺失时不渲染徽标', () => {
-    const html = renderToStaticMarkup(
-      <Sidebar
-        current="chat"
-        onNavigate={() => {}}
-        connected
-        badges={{ runs: 0, approvals: undefined }}
-      />,
-    )
-    expect(html).not.toContain('nav-badge')
+  it('没有运行和待审批时隐藏数字', () => {
+    show({ badges: { runs: 0 } })
+    expect(screen.queryByLabelText(/项运行中|项待审批/)).toBeNull()
   })
 
-  it('dots 为 true 时在对应导航项渲染状态点', () => {
-    const html = renderToStaticMarkup(
-      <Sidebar current="chat" onNavigate={() => {}} connected dots={{ chat: true }} />,
-    )
-    expect(html).toContain('nav-badge--dot')
+  it('电脑占用和交付物提示有辅助名称', () => {
+    show({ dots: { computer: true, artifacts: true } })
+    expect(screen.getByLabelText('电脑使用中')).toBeTruthy()
+    expect(screen.getByLabelText('有交付记录')).toBeTruthy()
   })
 
-  it('无 dots 时不渲染状态点', () => {
-    const html = renderToStaticMarkup(
-      <Sidebar current="chat" onNavigate={() => {}} connected />,
-    )
-    expect(html).not.toContain('nav-badge--dot')
+  it('进入工具页后展开分组，选中态跟随页面', () => {
+    const { onNavigate } = show({ current: 'memory' })
+    expect(screen.getByText('更多工具').parentElement?.hasAttribute('open')).toBe(true)
+    expect(screen.getByText('长期记忆').getAttribute('aria-current')).toBe('page')
+    fireEvent.click(screen.getByText('电脑控制'))
+    expect(onNavigate).toHaveBeenCalledWith('computer')
   })
 })

@@ -1,15 +1,22 @@
-/** ChatEmptyState：品牌入口与四个示例任务测试。 */
+// @vitest-environment happy-dom
+import { expect, it, vi } from 'vitest'
+import { render, fireEvent } from '@testing-library/react'
 
-import { describe, expect, it } from 'vitest'
-import { renderToStaticMarkup } from 'react-dom/server'
+import ChatEmptyState from './ChatEmptyState'
 
-import ChatEmptyState, { EXAMPLE_PROMPTS } from './ChatEmptyState'
-
-describe('ChatEmptyState', () => {
-  it('渲染欢迎信息和四个可点击示例', () => {
-    const html = renderToStaticMarkup(<ChatEmptyState onSelectPrompt={() => {}} />)
-    expect(html).toContain('今天想让 TaskMind 帮你完成什么？')
-    expect(html.match(/<button/g)).toHaveLength(4)
-    for (const prompt of EXAMPLE_PROMPTS) expect(html).toContain(prompt)
-  })
+it('三个示例填入草稿，发送中不可替换原文', () => {
+  const pick = vi.fn()
+  const renderHome = (busy: boolean) => (
+    <ChatEmptyState onSelectPrompt={pick} busy={busy}>
+      <textarea aria-label="消息输入框" />
+    </ChatEmptyState>
+  )
+  const page = render(renderHome(false))
+  expect(page.getByRole('heading').textContent).toBe('要完成什么任务？')
+  expect(page.getAllByRole('button')).toHaveLength(3)
+  fireEvent.click(page.getByText('汇总表格'))
+  expect(pick).toHaveBeenCalledWith(expect.stringContaining('sales.csv'))
+  page.rerender(renderHome(true))
+  expect(page.getAllByRole('button').every(button => button.hasAttribute('disabled'))).toBe(true)
+  page.unmount()
 })

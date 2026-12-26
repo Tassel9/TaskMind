@@ -72,7 +72,7 @@ const ACTION_DESCRIPTIONS: Record<string, string> = {
 
 /** 主要动作名（如“输入文本”）；未知 computer_* 使用通用电脑操作文案。 */
 export function computerActionLabel(approval: ApprovalRequest): string {
-  return ACTION_LABELS[approval.tool_name] ?? '操作这台 Mac'
+  return ACTION_LABELS[approval.tool_name] ?? '操作这台电脑'
 }
 
 /** 面向用户的电脑操作描述。 */
@@ -84,7 +84,7 @@ export function computerActionDescription(approval: ApprovalRequest): string {
   }
   return (
     ACTION_DESCRIPTIONS[approval.tool_name] ??
-    'TaskMind 准备操作这台 Mac。'
+    'TaskMind 准备操作这台电脑。'
   )
 }
 
@@ -103,13 +103,13 @@ const MODIFIER_SYMBOLS: Record<string, string> = {
 }
 
 const NAMED_KEYS: Record<string, string> = {
-  enter: 'Return',
-  return: 'Return',
+  enter: 'Enter',
+  return: 'Enter',
   tab: 'Tab',
   escape: 'Esc',
   space: 'Space',
-  backspace: '⌫',
-  delete: '⌫',
+  backspace: 'Backspace',
+  delete: 'Delete',
   up: '↑',
   down: '↓',
   left: '←',

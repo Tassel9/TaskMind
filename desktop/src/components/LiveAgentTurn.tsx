@@ -1,130 +1,130 @@
-/** Persistent AgentTurn：同一组件承载实时执行与完成后的 Work Record。 */
+import { useMemo, useState } from 'react'
 
-import type { AgentEvent } from '../api/types'
-import {
-  buildTurnView,
-  formatCacheHitRate,
-  formatDuration,
-  formatTokens,
-} from '../agent/turnPresentation'
+import type { AgentEvent, Task, VerificationReport } from '../api/types'
+import { buildTurnView, humanizeRunError, type TurnView } from '../agent/turnPresentation'
 import { useEventsStore } from '../stores/events'
+import AssistantAuthor from './AssistantAuthor'
 import { AssistantContent } from './AssistantContent'
+import CurrentTaskPanel from './CurrentTaskPanel'
+import { Icon } from './Icon'
+import './ConversationTurn.css'
 
-const STATUS = {
-  thinking: { label: '正在思考', tone: 'working' },
-  working: { label: '正在思考', tone: 'working' },
-  waiting_approval: { label: '正在思考', tone: 'working' },
-  verifying: { label: '正在思考', tone: 'working' },
-  completed: { label: '已完成', tone: 'completed' },
-  failed: { label: '已停止', tone: 'failed' },
-  interrupted: { label: '已中断', tone: 'failed' },
-  cancelled: { label: '已取消', tone: 'cancelled' },
-} as const
-
-export default function LiveAgentTurn({
-  runId,
-  step,
-  events,
-  settling = false,
-  streamText,
-  onRecover,
-  onInspect,
-}: {
+interface LiveAgentTurnProps {
   runId: string | null
+  runStatus?: string
   step: number | null
   events: AgentEvent[]
-  settling?: boolean
+  verification?: VerificationReport | null
+  tasks?: Task[]
+  awaitingReceipt?: boolean
+  historyOnly?: boolean
   streamText?: string
-  onRecover?: () => void
-  onInspect?: () => void
-}): React.JSX.Element {
+  onRecover?: () => void | Promise<void>
+}
+
+// 断线后可能只收到 run.list，不能继续显示旧的“正在执行”或沿用过期增量。
+function effectiveStatus(view: TurnView, persisted?: string): TurnView['status'] {
+  switch (persisted) {
+    case 'interrupted':
+    case 'cancelled':
+    case 'failed':
+    case 'completed':
+      return persisted
+    default:
+      return view.status
+  }
+}
+
+export default function LiveAgentTurn({
+  runId, step, events, runStatus, verification, tasks = [], historyOnly = false,
+  streamText, onRecover, awaitingReceipt,
+}: LiveAgentTurnProps): React.JSX.Element | null {
   const liveText = useEventsStore((state) =>
-    runId && step !== null && step !== undefined
-      ? (state.streamTextByRun[runId]?.[step] ?? '')
-      : '',
+    runId && step !== null ? (state.streamTextByRun[runId]?.[step] ?? '') : '',
   )
-  const view = buildTurnView(events, { now: Date.now() })
-  const status = STATUS[view.status]
-  const terminal = ['completed', 'failed', 'interrupted', 'cancelled'].includes(
-    view.status,
+  const [recovering, setRecovering] = useState(false)
+  const view = useMemo(() => buildTurnView(events), [events])
+  const status = effectiveStatus(view, runStatus)
+  const pendingPublication = status === 'interrupted' && view.tools.some(
+    (tool) => tool.name === 'artifact_publish' && tool.state === 'active',
   )
-  // A terminal report supersedes every buffered fragment, including after reconnect.
-  const text = view.verification || (terminal && view.finalText)
-    ? view.finalText
-    : streamText ?? liveText
+  const report = verification ?? view.verification
+  const terminal = ['completed', 'failed', 'interrupted', 'cancelled'].includes(status)
+  const text = terminal || report ? view.finalText : streamText ?? liveText
+  const error = status === 'interrupted' || status === 'failed'
+    ? (view.status === status ? view.error : null) ?? humanizeRunError(status === 'failed' ? null : status)
+    : null
+  // 进度摘要不显示正在输入的文字或工具参数，审批细节由对应的审批控件呈现。
+  const operatingComputer = view.tools.some((tool) => tool.state === 'active' && tool.isComputer)
+  const action = operatingComputer ? '正在操作电脑' : view.currentAction
+  const labels: Record<TurnView['status'], string | null> = {
+    thinking: text ? '正在生成回复' : '正在思考',
+    working: action || '正在执行',
+    waiting_approval: '等待审批',
+    verifying: '正在核实操作结果',
+    completed: report ? null : awaitingReceipt ? '运行结束 · 正在同步回执' : '运行结束 · 未启用核验',
+    failed: error?.title ?? '执行失败',
+    interrupted: '执行已中断',
+    cancelled: '执行已取消',
+  }
+  const label = labels[status]
+  const showTask = Boolean(runId && tasks.length)
+  const statusIcon = status === 'interrupted' ? 'pause' : error || status === 'cancelled' ? 'alert' : null
+  const showAuthor = !historyOnly && (!terminal || Boolean(text) || Boolean(error))
+  const recover = async (): Promise<void> => {
+    if (recovering || status !== 'interrupted' || !onRecover) return
+    setRecovering(true)
+    try {
+      await onRecover()
+    } finally {
+      setRecovering(false)
+    }
+  }
+  if (historyOnly && !runStatus && !events.length) return null
+  if (!showTask && !showAuthor && !label) return null
 
   return (
-    <section
-      className={`agent-turn live-turn agent-turn--${view.status}${settling ? ' live-turn--settling' : ''}`}
-      aria-live="polite"
-      aria-label="TaskMind Agent Turn"
-      data-status={view.status}
-    >
-      <header className="agent-turn__header">
-        <div className="message-assistant__author">
-          <span
-            className={`message-assistant__avatar${!terminal ? ' message-assistant__avatar--busy' : ''}`}
-            aria-hidden="true"
-          />
-          TaskMind
+    <section className="tm-turn" aria-label="本轮执行" data-status={status}>
+      {showAuthor && <AssistantAuthor />}
+      {showTask ? (
+        <CurrentTaskPanel
+          runId={runId}
+          tasks={tasks}
+          statusLabel={label}
+          statusIcon={statusIcon}
+          terminal={terminal}
+          recentTools={view.tools}
+        />
+      ) : label && (
+        <div className="tm-turn-state" role="status">
+          {statusIcon
+            ? <Icon name={statusIcon} size={15} />
+            : !terminal && <span className="tm-thinking" aria-hidden="true" />}
+          {label}
         </div>
-        {view.status !== 'completed' ? (
-          <span className={`agent-turn__status agent-turn__status--${status.tone}`}>
-            {status.label}
-          </span>
-        ) : null}
-      </header>
-
-      {view.error ? (
-        <div className="agent-turn__error">
-          <strong>{view.error.title}</strong>
-          <p>{view.error.message}</p>
-          {view.verification && view.finalText ? (
-            <AssistantContent content={view.finalText} streaming={false} />
-          ) : null}
-          {view.error.technical ? (
-            <details className="agent-turn__error-details">
+      )}
+      {error && (
+        <div className="tm-turn-error">
+          <p>{pendingPublication ? '发布回执尚未收到，继续后请先核对发布结果。' : error.message}</p>
+          {error.technical && status === 'failed' && (
+            <details>
               <summary>查看技术详情</summary>
-              <code>{view.error.technical}</code>
+              <code>{error.technical}</code>
             </details>
-          ) : null}
-          <div className="agent-turn__error-actions">
-            {view.status === 'interrupted' && onRecover ? (
-              <button className="btn btn-primary btn-sm" onClick={onRecover}>
-                恢复执行
-              </button>
-            ) : null}
-            {onInspect ? (
-              <button className="btn btn-sm" onClick={onInspect}>查看详情</button>
-            ) : null}
-          </div>
+          )}
         </div>
-      ) : text ? (
-        <div className="live-turn__response agent-turn__response">
+      )}
+      {!historyOnly && text && (
+        <div className="tm-response">
           <AssistantContent content={text} streaming={!terminal} />
-          {!terminal ? <span className="stream-cursor" aria-hidden="true" /> : null}
+          {!terminal && <span className="stream-cursor" aria-hidden="true" />}
         </div>
-      ) : !terminal ? (
-        <div className="live-turn__waiting">
-          正在思考
-        </div>
-      ) : null}
-
-      {view.steps > 0 || view.toolCount > 0 || view.usage || view.durationMs !== null ? (
-        <footer className="turn-usage agent-turn__footer">
-          第 {view.steps} 步
-          {' · '}{view.toolCount} 次操作
-          {view.usage ? (
-            <>
-              {' · '}输入 {formatTokens(view.usage.inputTokens)}
-              {' · '}输出 {formatTokens(view.usage.outputTokens)}
-              {' · '}缓存 {formatCacheHitRate(view.usage.cacheHitRate)}
-            </>
-          ) : null}
-          {view.durationMs !== null ? ` · ${formatDuration(view.durationMs)}` : ''}
-          {view.targetApp ? ` · 目标 ${view.targetApp}` : ''}
-        </footer>
-      ) : null}
+      )}
+      {status === 'interrupted' && onRecover && (
+        <button type="button" className="tm-resume" disabled={recovering} onClick={() => void recover()}>
+          {recovering ? '正在恢复…' : '从断点继续'}
+        </button>
+      )}
     </section>
   )
 }

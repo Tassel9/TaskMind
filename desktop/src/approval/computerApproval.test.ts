@@ -148,7 +148,7 @@ describe('动作文案', () => {
 
   it('未知 computer_* → 通用中文文案', () => {
     expect(computerActionLabel(approval({ tool_name: 'computer_hack' }))).toBe(
-      '操作这台 Mac',
+      '操作这台电脑',
     )
   })
 
@@ -218,7 +218,9 @@ describe('formatKeyShortcut', () => {
   it('modifier 符号 + 键名', () => {
     expect(formatKeyShortcut('n', ['control'])).toBe('Ctrl N')
     expect(formatKeyShortcut('c', ['control', 'shift'])).toBe('Ctrl Shift C')
-    expect(formatKeyShortcut('enter', ['control'])).toBe('Ctrl Return')
+    expect(formatKeyShortcut('enter', ['control'])).toBe('Ctrl Enter')
+    expect(formatKeyShortcut('backspace', [])).toBe('Backspace')
+    expect(formatKeyShortcut('delete', [])).toBe('Delete')
   })
 })
 

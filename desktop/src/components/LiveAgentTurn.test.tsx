@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
 /** LiveAgentTurn：实时执行过程与流式正文测试。 */
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import type { AgentEvent } from '../api/types'
@@ -27,13 +29,15 @@ function event(partial: Partial<AgentEvent>): AgentEvent {
   }
 }
 
+afterEach(cleanup)
+
 describe('LiveAgentTurn', () => {
   it('无事件时显示中文等待提示', () => {
     const html = renderToStaticMarkup(<LiveAgentTurn runId="run-1" step={1} events={[]} />)
     expect(html).toContain('TaskMind')
     expect(html).not.toContain('live-turn__pulse')
     expect(html).toContain('正在思考')
-    expect(html).toContain('live-turn__waiting')
+    expect(html).toContain('role="status"')
   })
 
   it('不再内联展示英文工具活动，只渲染流式正文', () => {
@@ -107,10 +111,10 @@ describe('LiveAgentTurn', () => {
     expect(html).not.toContain('turn-timeline')
     expect(html).not.toContain('agent-action')
     expect(html).not.toContain('已输入 “测试”')
-    expect(html).toContain('正在思考')
+    expect(html).toContain('正在核实操作结果')
   })
 
-  it('sandbox 审批期间消息仍只显示正在思考', () => {
+  it('sandbox 审批期间消息显示明确的等待状态', () => {
     const html = renderToStaticMarkup(
       <LiveAgentTurn
         runId="run-1"
@@ -128,7 +132,7 @@ describe('LiveAgentTurn', () => {
       />,
     )
     expect(html).not.toContain('agent-action--waiting')
-    expect(html).toContain('正在思考')
+    expect(html).toContain('等待审批')
   })
 
   it('desktop 审批期间消息不重复浮窗中的操作过程', () => {
@@ -149,7 +153,7 @@ describe('LiveAgentTurn', () => {
       />,
     )
     expect(html).not.toContain('等待电脑操作确认')
-    expect(html).toContain('正在思考')
+    expect(html).toContain('等待审批')
   })
 
   it('computer 验证状态不内嵌到聊天消息', () => {
@@ -178,59 +182,57 @@ describe('LiveAgentTurn', () => {
       />,
     )
     expect(html).not.toContain('操作已发送 · 等待验证')
-    expect(html).toContain('正在思考')
+    expect(html).toContain('正在核实操作结果')
   })
 
-  it('usage footer 使用中文字段显示步骤、操作、用量和耗时', () => {
-    const html = renderToStaticMarkup(
-      <LiveAgentTurn
-        runId="run-1"
-        step={1}
-        events={[
-          event({ type: 'agent_started', event_time: '2026-08-20T00:00:00+00:00' }),
-          event({ type: 'model_started', step: 1 }),
-          event({
-            type: 'model_completed',
-            step: 1,
-            usage: {
-              input_tokens: 500,
-              output_tokens: 300,
-              total_tokens: 800,
-              cached_input_tokens: 400,
-            },
-          }),
-          event({ type: 'agent_completed', event_time: '2026-08-20T00:00:10+00:00' }),
-        ]}
-      />,
-    )
-    expect(html).toContain('turn-usage')
-    expect(html).toContain('第 1 步')
-    expect(html).toContain('0 次操作')
-    expect(html).toContain('输入 500')
-    expect(html).toContain('输出 300')
-    expect(html).toContain('缓存 80%')
-    expect(html).toContain('10.0s')
+  it('历史中断在没有事件时也可恢复，等待期间只发出一次请求', async () => {
+    let finish!: () => void
+    const recover = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+    render(<LiveAgentTurn
+      runId="run-1" step={null} events={[]} historyOnly runStatus="interrupted" onRecover={recover}
+    />)
+    const button = screen.getByRole('button', { name: '从断点继续' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(recover).toHaveBeenCalledOnce()
+    expect(screen.getByText('正在恢复…')).toBeTruthy()
+    finish()
+    await waitFor(() => expect(screen.getByText('从断点继续')).toBeTruthy())
   })
 
-  it('Provider 未报告缓存细分时明确显示暂无', () => {
-    const html = renderToStaticMarkup(
-      <LiveAgentTurn
-        runId="run-1"
-        step={1}
-        events={[
-          event({
-            type: 'model_completed',
-            step: 1,
-            usage: { input_tokens: 500, output_tokens: 20, total_tokens: 520 },
-          }),
-        ]}
-      />,
-    )
-
-    expect(html).toContain('缓存 暂无')
+  it('中断时发布回执缺失要先核对结果', () => {
+    const html = renderToStaticMarkup(<LiveAgentTurn
+      runId="run-1" step={1} events={[
+        event({ type: 'tool_started', tool_call: { id: 't1', name: 'artifact_publish', arguments: {} } }),
+        event({ type: 'agent_failed', stop_reason: 'interrupted' }),
+      ]}
+    />)
+    expect(html).toContain('发布回执尚未收到')
+    expect(html).not.toContain('交付已核实')
   })
 
-  it('完成后不重复显示右侧完成状态（仅保留 data-status）', () => {
+  it('历史终态覆盖早到的工具事件与旧草稿，取消的运行无法继续', () => {
+    const html = renderToStaticMarkup(<LiveAgentTurn
+      runId="run-1" step={1} events={[event({
+        type: 'tool_started', tool_call: { id: 't1', name: 'computer_type', arguments: { text: '隐私文本' } },
+      })]} streamText="旧草稿" runStatus="cancelled" historyOnly onRecover={() => {}}
+    />)
+    expect(html).toContain('执行已取消')
+    expect(html).not.toContain('从断点继续')
+    expect(html).not.toContain('隐私文本')
+    expect(html).not.toContain('旧草稿')
+  })
+
+  it('历史回复与实时回复各有一个渲染来源', () => {
+    const props = {
+      runId: 'run-1', step: 1,
+      events: [event({ type: 'agent_completed', message: { role: 'assistant', content: '执行结论' } })],
+    }
+    expect(renderToStaticMarkup(<LiveAgentTurn {...props} />)).toContain('执行结论')
+    expect(renderToStaticMarkup(<LiveAgentTurn {...props} historyOnly />)).not.toContain('执行结论')
+  })
+
+  it('完成后明确显示未启用核验，不标记交付成功', () => {
     const html = renderToStaticMarkup(
       <LiveAgentTurn
         runId="run-1"
@@ -246,7 +248,8 @@ describe('LiveAgentTurn', () => {
     )
     expect(html).toContain('data-status="completed"')
     expect(html).not.toContain('agent-turn__status')
-    expect(html).not.toContain('已完成')
+    expect(html).not.toContain('交付已核实')
+    expect(html).toContain('运行结束 · 未启用核验')
   })
 
   it.each([

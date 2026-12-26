@@ -1,93 +1,70 @@
-/** RunStatusBar：Agent Command Workspace 顶部 Run 状态条测试。 */
-
-import { describe, expect, it } from 'vitest'
-import { renderToStaticMarkup } from 'react-dom/server'
-
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import RunStatusBar from './RunStatusBar'
 
 const base = {
-  title: '打开备忘录输入你好',
+  title: '核对销售汇总',
   conversationSidebarOpen: true,
   onToggleConversationSidebar: () => {},
   activityOpen: false,
   onToggleActivity: () => {},
 }
+afterEach(cleanup)
 
 describe('RunStatusBar', () => {
-  it('无 Run 时显示就绪与标题', () => {
-    const html = renderToStaticMarkup(<RunStatusBar {...base} />)
-    expect(html).toContain('就绪')
-    expect(html).toContain('打开备忘录输入你好')
-    expect(html).toContain('详情')
+  it('空态只保留本地工作区和侧栏入口', () => {
+    const toggle = vi.fn()
+    render(<RunStatusBar {...base} home title="本地工作区" onToggleConversationSidebar={toggle} />)
+    expect(screen.getByText('本地工作区')).toBeTruthy()
+    expect(screen.queryByText('执行详情')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
+    expect(toggle).toHaveBeenCalledOnce()
   })
 
-  it('运行中使用中文字段展示阶段、步骤、操作、用量和耗时', () => {
-    const html = renderToStaticMarkup(
-      <RunStatusBar
-        {...base}
-        runStatus="running"
-        step={4}
-        toolCount={3}
-        totalTokens={8400}
-        durationMs={7200}
-        currentAction="Typing in Notes"
-      />,
-    )
-    expect(html).toContain('正在执行')
-    expect(html).toContain('第 4 步')
-    expect(html).toContain('3 次操作')
-    expect(html).toContain('用量 8.4k Token')
-    expect(html).toContain('7.2s')
-    expect(html).toContain('Typing in Notes')
-    expect(html).toContain('>停止</button>')
+  it('已创建会话没有运行记录时隐藏详情入口', () => {
+    render(<RunStatusBar {...base} />)
+    expect(screen.getByText(base.title)).toBeTruthy()
+    expect(screen.queryByText('执行详情')).toBeNull()
   })
 
-  it('完成时显示已完成且无停止按钮', () => {
-    const html = renderToStaticMarkup(
-      <RunStatusBar
-        {...base}
-        runStatus="completed"
-        step={10}
-        toolCount={8}
-        totalTokens={21400}
-      />,
-    )
-    expect(html).toContain('已完成')
-    expect(html).toContain('10')
-    expect(html).not.toContain('>停止</button>')
+  it('有运行编号时可在状态加载期间打开详情', () => {
+    render(<RunStatusBar {...base} hasRun />)
+    expect(screen.getByRole('button', { name: '执行详情' })).toBeTruthy()
   })
 
-  it('失败显示中文原因和统计', () => {
-    const html = renderToStaticMarkup(
-      <RunStatusBar
-        {...base}
-        runStatus="failed"
-        step={10}
-        toolCount={8}
-        totalTokens={24100}
-        stopReason="max_steps"
-      />,
-    )
-    expect(html).toContain('已停止')
-    expect(html).toContain('已达到最大执行步数')
-    expect(html).toContain('10 步')
-    expect(html).toContain('8 次操作')
-    expect(html).toContain('用量 24.1k Token')
-    expect(html).toContain('详情')
+  it('执行详情入口传递开启状态，页头不重复本轮进度', () => {
+    const toggle = vi.fn()
+    render(<RunStatusBar {...base} activityOpen runStatus="running" onToggleActivity={toggle} />)
+    expect(screen.getByText(base.title)).toBeTruthy()
+    expect(screen.queryByText('正在执行')).toBeNull()
+    const button = screen.getByRole('button', { name: '执行详情' })
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(button)
+    expect(toggle).toHaveBeenCalledOnce()
   })
 
-  it('中断后提供恢复动作', () => {
-    const html = renderToStaticMarkup(
-      <RunStatusBar {...base} runStatus="interrupted" onRecover={() => {}} />,
-    )
-    expect(html).toContain('已中断')
-    expect(html).toContain('恢复')
+  it.each(['completed', 'failed', 'interrupted', 'cancelled'])('终态 %s 不提供取消菜单或第二个恢复入口', (status) => {
+    render(<RunStatusBar {...base} runStatus={status} onStop={() => {}} />)
+    expect(screen.queryByText('取消运行')).toBeNull()
+    expect(screen.queryByText('从断点继续')).toBeNull()
   })
 
-  it('Plan 模式显示中文规划标识', () => {
-    const html = renderToStaticMarkup(
-      <RunStatusBar {...base} mode="plan" runStatus="running" />,
-    )
-    expect(html).toContain('规划模式')
+  it('菜单和快捷命令都需要确认才会真正取消，等待中禁止连点', async () => {
+    let finish!: () => void
+    const stop = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+    const { container } = render(<RunStatusBar {...base} runStatus="running" onStop={stop} />)
+    fireEvent.click(screen.getByLabelText('更多运行操作'))
+    fireEvent.click(screen.getByText('取消运行'))
+    expect(stop).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('返回'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(container.querySelector('[data-cancel-run]')!)
+    const confirm = screen.getByText('确认取消运行')
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    expect(stop).toHaveBeenCalledOnce()
+    finish()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })

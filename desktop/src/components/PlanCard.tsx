@@ -4,6 +4,7 @@ import type { ReactElement } from 'react'
 
 import type { Task } from '../api/types'
 import { Icon } from './Icon'
+import './ConversationTurn.css'
 
 export default function PlanCard({
   task,
@@ -20,7 +21,7 @@ export default function PlanCard({
     <section className="plan-card" data-testid="plan-card">
       <div className="plan-card__eyebrow">
         <Icon name="runs" size={14} />
-        Plan
+        等待确认计划
       </div>
       <h2>{task.title}</h2>
       {task.goal ? <p className="plan-card__goal">{task.goal}</p> : null}
@@ -39,7 +40,7 @@ export default function PlanCard({
           disabled={busy}
           onClick={() => onAccept(task.id)}
         >
-          Accept plan
+          接受计划
         </button>
         <button
           type="button"
@@ -47,7 +48,7 @@ export default function PlanCard({
           disabled={busy}
           onClick={() => onReject(task.id)}
         >
-          Reject
+          拒绝计划
         </button>
       </div>
     </section>

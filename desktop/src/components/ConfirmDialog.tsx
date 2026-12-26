@@ -1,6 +1,6 @@
 /** 二次确认对话框（危险 / 重要操作，如 cancel run、删除 automation）。 */
 
-import type { ReactElement, ReactNode } from 'react'
+import { useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 
 import { Button } from './ui'
 
@@ -20,17 +20,25 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel = '确认',
+  cancelLabel = '取消',
   tone = 'danger',
   busy = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps): ReactElement | null {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const element = dialog.current
+    if (!open || !element) return
+    element.showModal()
+    return () => element.close()
+  }, [open])
   if (!open) return null
   return (
-    <div className="dialog-overlay" role="presentation">
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
+    <dialog className="dialog-overlay" ref={dialog} aria-label={title}
+      onCancel={(event) => { event.preventDefault(); if (!busy) onCancel() }}>
+      <div className="dialog">
         <h3 className="dialog__title">{title}</h3>
         {message ? <div className="dialog__message">{message}</div> : null}
         <div className="dialog__actions">
@@ -47,6 +55,6 @@ export function ConfirmDialog({
           </Button>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

@@ -1,0 +1,113 @@
+import { useIsMutating, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
+
+import { createConversation, sendMessage } from '../api/conversations'
+import type { AgentMode, DeliveryRequirement, Run, VerificationReport } from '../api/types'
+import { useEventsStore } from '../stores/events'
+import type { DeliveryDraft } from '../agent/deliveryDraft'
+
+export type Drafts = Record<string, {
+  text: string
+  mode: AgentMode
+  review?: DeliveryDraft
+  error?: string
+}>
+interface Submission {
+  id: string
+  content: string
+  mode: AgentMode
+  delivery?: DeliveryRequirement
+  review?: DeliveryDraft
+  previousRun: string | null
+  previousCount: number
+}
+
+// 恢复会生成新的运行 ID，同一运行的终态不能被迟到的进行中快照覆盖。
+export function rememberRuns(runs: Run[]): void {
+  const store = useEventsStore.getState()
+  const updates: Record<string, string> = {}
+  const reports: Record<string, VerificationReport> = {}
+  for (const run of runs) {
+    const current = store.runStatuses[run.id]
+    if (current && current !== 'running' && current !== 'pending' &&
+        (run.status === 'running' || run.status === 'pending')) continue
+    updates[run.id] = run.status
+    if (run.verification) reports[run.id] = run.verification
+  }
+  store.syncRunStatuses(updates, reports)
+}
+
+const createKey = ['chat-create']
+const sendKey = ['chat-send']
+
+/** 草稿由应用持有，在途请求按会话隔离。导航离开后只更新原会话的记录。 */
+export function useChatSubmission(
+  selectedId: string | null,
+  onConversationChange: (id: string) => void,
+  setDrafts: Dispatch<SetStateAction<Drafts>>,
+) {
+  const client = useQueryClient()
+  const active = useRef<string | null | undefined>(selectedId)
+  useEffect(() => {
+    active.current = selectedId
+    return () => { active.current = undefined }
+  }, [selectedId])
+
+  const creating = useIsMutating({ mutationKey: createKey }) > 0
+  const pending = useMutationState({
+    filters: { mutationKey: sendKey, status: 'pending' },
+    select: mutation => mutation.state.variables as Submission,
+  }).find(item => item.id === selectedId)
+
+  function failed(id: string, { content, mode, review }: Omit<Submission, 'id'>, cause: unknown): void {
+    const error = cause instanceof Error ? cause.message : String(cause)
+    setDrafts(prev => prev[id]?.text ? prev : { ...prev, [id]: { text: content, mode, review, error } })
+  }
+
+  const create = useMutation({ mutationKey: createKey, mutationFn: createConversation, retry: false })
+  const send = useMutation({
+    mutationKey: sendKey,
+    retry: false,
+    gcTime: 0,
+    mutationFn: ({ id, content, mode, delivery }: Submission) => sendMessage(id, content, mode, delivery),
+    onSuccess: (data, { id }) => {
+      rememberRuns([data.run])
+      // 旧的 run.list 快照可能仍在路上，不能覆盖刚返回的运行。
+      void client.cancelQueries({ queryKey: ['chat-latest', id] })
+      client.setQueryData<Run>(['chat-latest', id], current =>
+        current && current.created_at > data.run.created_at ? current : data.run)
+      if (data.plan_task_id && data.run.mode === 'plan') {
+        client.setQueryData(['chat-plan', id], data.plan_task_id)
+      }
+    },
+    onError: (error, params) => failed(params.id, params, error),
+    onSettled: (_, __, { id }) => {
+      for (const key of [['conversations'], ['runs'], ['tasks', id], ['chat-artifacts']]) {
+        void client.invalidateQueries({ queryKey: key })
+      }
+      return client.invalidateQueries({ queryKey: ['conversation', id] })
+    },
+  })
+
+  async function submit(params: Omit<Submission, 'id'>): Promise<void> {
+    let id = selectedId
+    if (!id) {
+      if (client.isMutating({ mutationKey: createKey })) return
+      try {
+        const conversation = await create.mutateAsync()
+        id = conversation.id
+        setDrafts(prev => ({ ...prev, '': { text: '', mode: 'normal' }, [conversation.id]: { text: '', mode: params.mode } }))
+        client.setQueryData(['conversation', id], { conversation, messages: [] })
+        // 用户已切走时仍发送已确认的原请求，但不夺回焦点。
+        if (active.current === null) onConversationChange(id)
+        void client.invalidateQueries({ queryKey: ['conversations'] })
+      } catch (cause) {
+        failed('', params, cause)
+        throw cause
+      }
+    }
+    await send.mutateAsync({ ...params, id })
+  }
+
+  return { submit, pending, sending: selectedId ? !!pending : creating }
+}

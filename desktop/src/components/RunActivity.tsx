@@ -1,21 +1,25 @@
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
 import { listArtifacts } from '../api/artifacts'
 import { getRun, getRunTrace } from '../api/runs'
 import type { AgentEvent, Run, RunUsageSummary } from '../api/types'
-import { buildContextSteps, mergeRunEvents } from '../agent/runAnalysis'
+import { mergeRunEvents } from '../agent/runAnalysis'
 import {
   buildTurnView,
   deliveryLabel,
   formatDuration,
   formatTokens,
+  formatCacheHitRate,
   toolActiveLabel,
   toolDoneLabel,
 } from '../agent/turnPresentation'
 import { useEventsStore } from '../stores/events'
 import { Icon } from './Icon'
-import DeliveryEvidence from './DeliveryEvidence'
-import { EmptyState, StatusDot, type StatusTone } from './ui'
+import ContextInspector from './ContextInspector'
+import UsageInspector from './UsageInspector'
+import { EmptyState } from './ui'
+import './RunInspector.css'
 
 export type ActivityState = 'active' | 'done' | 'failed' | 'waiting' | 'neutral'
 
@@ -37,11 +41,11 @@ export function describeActivity(event: AgentEvent): string {
     case 'model_completed':
       return event.message?.tool_calls?.length ? '选择下一步动作' : '生成回复'
     case 'run_budget_warning':
-      return 'Run 用量进入预警区'
+      return '执行用量达到预警线'
     case 'run_budget_finalizing':
       return '达到用量收口线，生成最终答复'
     case 'run_budget_exceeded':
-      return 'Run 用量达到硬上限'
+      return '执行用量达到上限'
     case 'tool_started':
       return `运行 ${event.tool_call?.name ?? '工具'}`
     case 'tool_completed':
@@ -51,7 +55,7 @@ export function describeActivity(event: AgentEvent): string {
     case 'tool_approval_required':
       return '等待审批'
     case 'tool_approval_completed':
-      return '已批准'
+      return event.approval_decision === 'approved' ? '已批准' : '已拒绝'
     case 'memory_reflection_started':
       return '保存有用上下文'
     case 'memory_reflection_completed':
@@ -66,8 +70,10 @@ export function describeActivity(event: AgentEvent): string {
       const report = event.verification ?? event.result?.verification
       return report ? deliveryLabel(report) : '执行完成'
     }
+    case 'agent_cancelled':
+      return '执行已取消'
     case 'agent_failed':
-      return '执行失败'
+      return event.stop_reason === 'interrupted' ? '执行已中断' : '执行失败'
     default:
       return event.type.replaceAll('_', ' ')
   }
@@ -87,7 +93,7 @@ export function buildActivityEntries(events: AgentEvent[]): ActivityEntry[] {
     if (event.type === 'tool_started' && event.tool_call) {
       const entry: ActivityEntry = {
         id: event.tool_call.id,
-        label: toolActiveLabel(event.tool_call.name, event.tool_call.arguments),
+        label: toolActiveLabel(event.tool_call.name, event.tool_call.name === 'computer_type' ? {} : event.tool_call.arguments),
         meta: event.tool_call.name,
         state: 'active',
         time: formatEventTime(event.event_time),
@@ -223,12 +229,17 @@ export function buildActivityEntries(events: AgentEvent[]): ActivityEntry[] {
       continue
     }
 
-    if (event.type === 'agent_completed' || event.type === 'agent_failed') {
+    if (event.type === 'agent_completed' || event.type === 'agent_failed' || event.type === 'agent_cancelled') {
+      // 中断时没有回执的操作保持未知，避免在终态继续显示加载或成功标记。
+      for (const entry of entries) {
+        if (entry.state === 'active') entry.state = 'neutral'
+      }
       const report = event.verification ?? event.result?.verification
       entries.push({
         id: event.event_id,
         label: describeActivity(event),
-        state: event.type === 'agent_failed' || report?.status === 'unsatisfied' ? 'failed'
+        state: event.type === 'agent_cancelled' || event.stop_reason === 'interrupted' ? 'neutral'
+          : event.type === 'agent_failed' || report?.status === 'unsatisfied' ? 'failed'
           : report?.status === 'unknown' ? 'neutral' : 'done',
         time: formatEventTime(event.event_time),
       })
@@ -281,11 +292,19 @@ export function ActivityTechnicalDetails({
 export function ActivityItems({
   events,
   limit,
+  terminal = false,
 }: {
   events: AgentEvent[]
   limit?: number
+  terminal?: boolean
 }): React.JSX.Element {
   const entries = buildActivityEntries(events)
+  if (terminal) {
+    // 重连后的终态有时先于对应事件到达。没有回执的操作保持未确认。
+    for (const entry of entries) {
+      if (entry.state === 'active') entry.state = 'neutral'
+    }
+  }
   if (entries.length === 0) {
     return <EmptyState title="暂无活动" hint="运行进度会显示在这里。" />
   }
@@ -293,33 +312,26 @@ export function ActivityItems({
   const hiddenCount = entries.length - visible.length
   return (
     <>
-    <ol className="activity-list">
-      {visible.map((entry) => (
-        <li key={entry.id} className={`activity-item activity-item--${entry.state}`}>
-          <span className="activity-item__marker">
-            {entry.state === 'done' ? <Icon name="check" size={11} /> : null}
-          </span>
-          <div className="activity-item__content">
-            <div>{entry.label}</div>
-            {entry.time ? <time>{entry.time}</time> : null}
-          </div>
-        </li>
-      ))}
-    </ol>
-    {hiddenCount > 0 ? (
-      <p className="activity-list__more">另有 {hiddenCount} 条活动，可在完整详情中查看</p>
-    ) : null}
+      <ol className="activity-list">
+        {visible.map((entry) => (
+          <li key={entry.id} className={`activity-item activity-item--${entry.state}`}>
+            <span className="activity-item__marker">
+              {entry.state === 'done' && <Icon name="check" size={12} />}
+              {entry.state === 'failed' && <Icon name="alert" size={13} />}
+              {entry.state === 'waiting' && <Icon name="pause" size={12} />}
+            </span>
+            <div className="activity-item__content">
+              <div>{entry.label}</div>
+              {entry.time ? <time>{entry.time}</time> : null}
+            </div>
+          </li>
+        ))}
+      </ol>
+      {hiddenCount > 0 ? (
+        <p className="activity-list__more">另有 {hiddenCount} 条活动，可在完整详情中查看</p>
+      ) : null}
     </>
   )
-}
-
-const STATUS_TONE: Record<string, StatusTone> = {
-  running: 'running',
-  completed: 'completed',
-  failed: 'failed',
-  pending: 'waiting',
-  cancelled: 'offline',
-  interrupted: 'waiting',
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -331,202 +343,162 @@ const STATUS_LABEL: Record<string, string> = {
   interrupted: '已中断',
 }
 
+function isRunning(status?: string): boolean {
+  return status === 'running' || status === 'pending'
+}
+
+type InspectorTab = '过程' | '上下文' | '用量'
+const INSPECTOR_TABS: InspectorTab[] = ['过程', '上下文', '用量']
+
 export function RunInspectorOverview({
   events,
   verification,
   artifactCount = 0,
   usageSummary,
+  status,
+  finishedAt,
+  recordedSteps,
 }: {
   events: AgentEvent[]
+  status?: string
+  finishedAt?: string | null
+  recordedSteps?: number
   verification?: Run['verification']
   artifactCount?: number
   usageSummary?: RunUsageSummary | null
 }): React.JSX.Element {
-  const view = buildTurnView(events, { now: Date.now() })
-  const context = buildContextSteps(events).at(-1)
-  const postRunTokens = usageSummary
-    ? usageSummary.memory_reflection.total_tokens
-      + usageSummary.memory_maintenance.total_tokens
-    : 0
-  const traceEvents = events.filter(
-    (event) => event.type !== 'model_output_delta' && event.type !== 'model_reasoning_delta',
+  const [selected, setSelected] = useState<InspectorTab>('过程')
+  const end = finishedAt && Date.parse(finishedAt)
+  const terminal = Boolean(status && !isRunning(status))
+  const view = buildTurnView(events, { now: end || Date.now() })
+  const missingEnd = terminal && !end && !events.some((event) =>
+    ['agent_completed', 'agent_failed', 'agent_cancelled'].includes(event.type),
   )
+  const report = verification ?? view.verification
   return (
-    <div className="run-inspector-overview">
-      <DeliveryEvidence report={verification ?? view.verification} />
-      <section className="inspector-section">
-        <h3>Run</h3>
-        <dl className="activity-overview activity-overview--compact">
-          <div><dt>步骤</dt><dd>{view.steps}</dd></div>
-          <div><dt>动作</dt><dd>{view.toolCount}</dd></div>
-          <div><dt>耗时</dt><dd>{formatDuration(view.durationMs) || '—'}</dd></div>
-          {view.targetApp ? <div><dt>目标</dt><dd>{view.targetApp}</dd></div> : null}
-        </dl>
-      </section>
-      <section className="inspector-section">
-        <div className="inspector-section__heading">
-          <h3>Usage</h3>
-          <span>{usageSummary?.run_budget_status ?? '—'}</span>
-        </div>
-        <dl className="inspector-signal-grid">
-          <div>
-            <dt>Main（Provider 实际）</dt>
-            <dd>{usageSummary ? formatTokens(usageSummary.main_agent.total_tokens) : '—'}</dd>
-          </div>
-          <div><dt>预算计入</dt><dd>{usageSummary ? formatTokens(usageSummary.main_agent_chargeable_tokens) : '—'}</dd></div>
-          <div><dt>调用</dt><dd>{usageSummary?.main_agent.model_calls ?? '—'}</dd></div>
-          <div>
-            <dt>Post-Run</dt>
-            <dd className={postRunTokens > 0 ? undefined : 'is-empty'}>
-              {postRunTokens > 0 ? formatTokens(postRunTokens) : '暂无后台处理'}
-            </dd>
-          </div>
-        </dl>
-      </section>
-      {context ? (
-        <section className="inspector-section">
-          <div className="inspector-section__heading">
-            <h3>Context</h3>
-            <span>Step {context.step}</span>
-          </div>
-          <dl className="inspector-signal-grid">
-            <div>
-              <dt>Input（估算）</dt>
-              <dd>{formatTokens(context.preparedInputTokens)}</dd>
-            </div>
-            <div><dt>Working budget</dt><dd>{formatTokens(context.workingInputBudget)}</dd></div>
-            <div>
-              <dt>Tool results</dt>
-              <dd className={context.toolResultTokensBefore > 0 ? undefined : 'is-empty'}>
-                {context.toolResultTokensBefore > 0
-                  ? `${formatTokens(context.toolResultTokensBefore)} → ${formatTokens(context.toolResultTokensAfter)}`
-                  : '暂无工具结果'}
-              </dd>
-            </div>
-            <div>
-              <dt>Compaction</dt>
-              <dd className={context.compactionStage === 'none' ? 'is-empty' : undefined}>
-                {context.compactionStage === 'none' ? '暂无压缩' : '已执行'}
-              </dd>
-            </div>
-          </dl>
-        </section>
-      ) : null}
-      {view.error ? (
-        <section className="inspector-error">
-          <strong>{view.error.title}</strong>
-          <p>{view.error.message}</p>
-        </section>
-      ) : null}
-      <section className="inspector-section">
-        <div className="inspector-section__heading">
-          <h3>Trace</h3>
-          <span>{traceEvents.length} events</span>
-        </div>
-        <ActivityItems events={events} limit={5} />
-      </section>
-      {artifactCount > 0 ? (
-        <section className="inspector-result-summary">
-          <Icon name="artifacts" size={15} />
-          <div><strong>{artifactCount} 个文件或链接</strong><span>可在运行详情中打开</span></div>
-        </section>
-      ) : null}
-    </div>
+    <>
+      <div className="tm-inspector-nav" role="group" aria-label="执行详情栏目">
+        {INSPECTOR_TABS.map((tab) => (
+          <button key={tab} type="button" aria-pressed={tab === selected} onClick={() => setSelected(tab)}>
+            {tab}
+          </button>
+        ))}
+      </div>
+      <div className="tm-inspector-body" key={selected}>
+        {selected === '过程' && (
+          <>
+            <dl className="tm-inspector-overview">
+              <div><dt>模型步骤</dt><dd>{view.steps || recordedSteps || 0}</dd></div>
+              <div><dt>工具调用</dt><dd>{view.toolCount}</dd></div>
+              <div><dt>耗时</dt><dd>{formatDuration(missingEnd ? null : view.durationMs) || '—'}</dd></div>
+              {view.targetApp && <div><dt>目标</dt><dd>{view.targetApp}</dd></div>}
+            </dl>
+            {view.error && <p className="tm-inspector-note">{view.error.message}</p>}
+            {report && <p className="tm-inspector-note">{deliveryLabel(report)} · {report.path}</p>}
+            {artifactCount > 0 && <p className="tm-inspector-note">已登记 {artifactCount} 个文件或链接</p>}
+            <h3>最近活动</h3>
+            <ActivityItems events={events} limit={8} terminal={terminal} />
+          </>
+        )}
+        {selected === '上下文' && <ContextInspector events={events} />}
+        {selected === '用量' && (
+          <>
+            {view.usage && (
+              <p className="tm-inspector-note">
+                输入 {formatTokens(view.usage.inputTokens)} · 输出 {formatTokens(view.usage.outputTokens)}
+                {' · '}缓存命中率 {formatCacheHitRate(view.usage.cacheHitRate)}
+              </p>
+            )}
+            {(usageSummary || !view.usage) && <UsageInspector summary={usageSummary} />}
+          </>
+        )}
+      </div>
+    </>
   )
 }
 
 export default function RunActivity({
   runId,
   onClose,
-  onStop,
-  onRecover,
   onOpenFullDetail,
 }: {
   runId: string | null
   onClose?: () => void
-  onStop?: () => void
-  onRecover?: () => void
   onOpenFullDetail?: (runId: string) => void
 }): React.JSX.Element {
-  const eventsByRun = useEventsStore((state) => state.eventsByRun)
-  const runStatuses = useEventsStore((state) => state.runStatuses)
-  const liveEvents = runId ? (eventsByRun[runId] ?? []) : []
-  const liveStatus = runId ? runStatuses[runId] : undefined
-  const running = liveStatus === 'running' || liveStatus === 'pending'
+  const liveEvents = useEventsStore((state) => runId ? state.eventsByRun[runId] : undefined)
+  const liveStatus = useEventsStore((state) => runId ? state.runStatuses[runId] : undefined)
   const runQuery = useQuery({
     queryKey: ['run', runId],
     queryFn: () => getRun(runId!),
     enabled: runId !== null,
-    refetchInterval: (query) => {
-      const current = query.state.data as Run | undefined
-      return running || current?.status === 'running' || current?.status === 'pending'
-        ? 2500
-        : false
-    },
+    refetchInterval: (query) => isRunning(query.state.data?.status ?? liveStatus) ? 2500 : false,
   })
-  const durableRunning = runQuery.data?.status === 'running' || runQuery.data?.status === 'pending'
+  const run = runQuery.data
+  const status = isRunning(run?.status) && liveStatus ? liveStatus : run?.status ?? liveStatus
+  const running = isRunning(status)
   const traceQuery = useQuery({
     queryKey: ['run-trace', runId],
     queryFn: () => getRunTrace(runId!),
     enabled: runId !== null,
-    refetchInterval: running || durableRunning ? 2500 : false,
+    refetchInterval: running ? 2500 : false,
   })
   const artifactsQuery = useQuery({
     queryKey: ['artifacts', 'run', runId],
     queryFn: () => listArtifacts({ runId: runId!, limit: 100 }),
     enabled: runId !== null,
-    refetchInterval: running || durableRunning ? 3000 : false,
+    refetchInterval: running ? 3000 : false,
   })
-  const events = mergeRunEvents(traceQuery.data?.events ?? [], liveEvents)
-  const run = runQuery.data ?? null
-  const status = run?.status ?? liveStatus
-  const title = run?.user_message || '当前 Run'
+  const events = mergeRunEvents(traceQuery.data?.events ?? [], liveEvents ?? [])
+  const previous = useRef({ runId, running })
+  const refreshTrace = traceQuery.refetch
+  const refreshArtifacts = artifactsQuery.refetch
+  useEffect(() => {
+    // 最后一次定时刷新可能早于终态。核对本次用量和文件后停止轮询。
+    if (previous.current.runId === runId && previous.current.running && !running) {
+      void refreshTrace()
+      void refreshArtifacts()
+    }
+    previous.current = { runId, running }
+  }, [runId, running, refreshTrace, refreshArtifacts])
+  const report = useEventsStore((state) => runId ? state.verifications[runId] : null)
 
   return (
-    <aside className="activity run-inspector" aria-label="Run inspector">
-      <header className="run-inspector__header">
-        <div className="run-inspector__identity">
-          <strong>{title}</strong>
-          <span className="mono">{runId ? `Run ${runId.slice(0, 8)}` : '尚无 Run'}</span>
-        </div>
-        <div className="run-inspector__header-actions">
-          {status ? (
-            <span className="run-inspector__status">
-              <StatusDot tone={STATUS_TONE[status] ?? 'offline'} />
-              {STATUS_LABEL[status] ?? status}
-            </span>
-          ) : null}
-          {onClose ? (
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭 Run Inspector">
-              <Icon name="close" />
-            </button>
-          ) : null}
-        </div>
-      </header>
-      <div className="run-inspector__body">
-        {runQuery.isError || traceQuery.isError ? (
-          <div className="inspector-error"><strong>部分持久化数据暂时无法加载</strong><p>下面仍显示当前已收到的实时事件。</p></div>
-        ) : null}
-        {!runId ? (
-          <EmptyState title="暂无 Run" hint="开始执行任务后可在这里分析过程。" />
-        ) : (
-          <RunInspectorOverview
-            events={events}
-            verification={run?.verification}
-            artifactCount={artifactsQuery.data?.length ?? 0}
-            usageSummary={traceQuery.data?.usage}
-          />
+    <aside id="tm-execution-detail" className="tm-inspector" aria-label="执行详情">
+      <header>
+        <strong>执行详情</strong>
+        {status && <span>{STATUS_LABEL[status] ?? status}</span>}
+        {onClose && (
+          <button type="button" data-execution-close onClick={onClose} aria-label="关闭执行详情">
+            <Icon name="close" />
+          </button>
         )}
-      </div>
-      {runId ? (
-        <footer className="run-inspector__footer">
-          <div>
-            {status === 'running' && onStop ? <button type="button" className="btn btn-danger btn-sm" onClick={onStop}>Stop</button> : null}
-            {status === 'interrupted' && onRecover ? <button type="button" className="btn btn-primary btn-sm" onClick={onRecover}>Recover</button> : null}
-          </div>
-          {onOpenFullDetail ? <button type="button" className="btn btn-sm" onClick={() => onOpenFullDetail(runId)}>Open full detail</button> : null}
-        </footer>
+      </header>
+      {runQuery.isError || traceQuery.isError ? (
+        <p className="tm-inspector-note" role="status">部分历史数据暂时无法加载，已保留收到的实时事件。</p>
       ) : null}
+      {!runId ? (
+        <EmptyState title="暂无执行记录" hint="开始执行任务后可在这里查看过程。" />
+      ) : (
+        <RunInspectorOverview
+          key={runId}
+          events={events}
+          verification={run?.verification ?? report}
+          artifactCount={artifactsQuery.data?.length ?? 0}
+          usageSummary={traceQuery.data?.usage}
+          status={status}
+          recordedSteps={traceQuery.data?.run?.steps}
+          finishedAt={run?.completed_at ?? traceQuery.data?.run?.completed_at}
+        />
+      )}
+      {runId && onOpenFullDetail && (
+        <footer>
+          <span className="mono">{runId.slice(0, 8)}</span>
+          <button type="button" onClick={() => onOpenFullDetail(runId)}>
+            查看完整记录 <Icon name="external" size={14} />
+          </button>
+        </footer>
+      )}
     </aside>
   )
 }

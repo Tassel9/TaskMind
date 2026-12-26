@@ -1,22 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentMode, DeliveryRequirement } from '../api/types'
+import { ArrowUp, ChevronDown, ClipboardCheck, Pause, SlidersHorizontal } from 'lucide-react'
+
 import { suggestDelivery, type DeliveryDraft } from '../agent/deliveryDraft'
 import CommandPalette, { type ComposerCommand } from './CommandPalette'
 import DeliveryDialog from './DeliveryDialog'
-import { Icon } from './Icon'
+import './Composer.css'
 
 export type { ComposerCommand }
 
 export interface ComposerProps {
   disabled: boolean
+  home?: boolean
   sending?: boolean
   /** 当前 run 正在执行中：发送按钮转为暂停按钮。 */
   running?: boolean
   onStop?: () => void
   mode?: AgentMode
   onModeChange?: (mode: AgentMode) => void
-  onSend: (content: string, delivery?: DeliveryRequirement) => Promise<void>
+  onSend: (content: string, delivery?: DeliveryRequirement, review?: DeliveryDraft) => Promise<void>
+  retryDraft?: DeliveryDraft
   value?: string
   onValueChange?: (value: string) => void
   /** 轻量 Command palette 项（CtrlK）。 */
@@ -25,12 +29,14 @@ export interface ComposerProps {
 
 export default function Composer({
   disabled,
+  home = false,
   sending = false,
   running = false,
   onStop,
   mode = 'normal',
   onModeChange,
   onSend,
+  retryDraft,
   value,
   onValueChange,
   commands,
@@ -41,12 +47,13 @@ export default function Composer({
   const retry = useRef<{ content: string; draft: DeliveryDraft } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const draft = value ?? internalValue
+  const submitting = useRef(false)
   const busy = disabled || sending
   const canSend = draft.trim() !== '' && !busy && !running
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (!review && event.ctrlKey && event.key.toLowerCase() === 'k') {
+      if (!review && !event.isComposing && !document.querySelector('dialog[open]') && event.ctrlKey && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setCommandOpen((open) => !open)
       }
@@ -69,7 +76,7 @@ export default function Composer({
 
   const openReview = (manual: boolean): boolean => {
     const content = draft.trim()
-    const saved = retry.current
+    const saved = retryDraft ? { content, draft: retryDraft } : retry.current
     const suggestion = saved?.content === content
       ? { prompt: true, draft: saved.draft }
       : suggestDelivery(content)
@@ -80,24 +87,27 @@ export default function Composer({
 
   const submit = async (confirmed?: DeliveryDraft, delivery?: DeliveryRequirement): Promise<void> => {
     const content = draft.trim()
-    if (!canSend) return
+    if (!canSend || submitting.current) return
     if (mode === 'normal' && !confirmed && openReview(false)) return
+    submitting.current = true
     retry.current = null
     setReview(null)
     setDraft('')
     try {
-      await onSend(content, delivery)
+      await onSend(content, delivery, delivery ? confirmed : undefined)
     } catch {
       // 会话切换后组件已卸载，旧请求不能修改新会话草稿。
-      if (!textareaRef.current) return
+      if (!textareaRef.current || value !== undefined) return
       setDraft(content)
       // 断线时先让用户看见运行记录，只有再次点击发送才重新确认读取范围。
       if (confirmed && delivery) retry.current = { content, draft: confirmed }
+    } finally {
+      submitting.current = false
     }
   }
 
   return (
-    <div className="composer-dock">
+    <div className="composer-dock" data-home={home}>
       <div className={`composer ${busy ? 'composer--busy' : ''}`}>
         <textarea
           ref={textareaRef}
@@ -108,36 +118,28 @@ export default function Composer({
             setDraft(event.target.value)
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
               event.preventDefault()
               void submit()
             }
           }}
-          placeholder="告诉 TaskMind 你想完成什么…"
+          placeholder={home ? '描述目标、要处理的文件和交付要求…' : '继续补充任务要求…'}
+          autoFocus
           rows={1}
           disabled={busy}
           aria-label="消息输入框"
         />
         <div className="composer__footer">
-          <div className="mode-switch" aria-label="执行模式">
-            {(['normal', 'plan'] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                className={`mode-switch__item ${mode === item ? 'active' : ''}`}
-                onClick={() => onModeChange?.(item)}
-                aria-pressed={mode === item}
-                title={
-                  item === 'plan'
-                    ? '规划模式会先调查并生成计划，等待你确认后再执行。'
-                    : '普通模式会直接执行你的请求。'
-                }
-                disabled={busy || !onModeChange}
-              >
-                {item === 'normal' ? '普通' : '规划'}
-              </button>
-            ))}
-          </div>
+          <label className="composer__mode">
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            <select aria-label="执行模式" value={mode} disabled={busy || running || !onModeChange}
+              onChange={(event) => onModeChange?.(event.target.value as AgentMode)}>
+              <option value="normal">普通</option>
+              <option value="plan">规划</option>
+            </select>
+            <ChevronDown size={13} aria-hidden="true" />
+          </label>
+          {mode === 'plan' && <small>先调查并生成计划，等你确认后执行</small>}
           {mode === 'normal' && !running ? (
             <button
               type="button" className="composer__delivery"
@@ -145,7 +147,7 @@ export default function Composer({
               onClick={() => openReview(true)}
               title="填写消息后可设置文件、发布和内容要求"
             >
-              <Icon name="runs" size={14} />交付核验
+              <ClipboardCheck size={15} aria-hidden="true" />交付核验
             </button>
           ) : null}
           {running ? (
@@ -156,7 +158,7 @@ export default function Composer({
               aria-label="暂停"
               title="暂停"
             >
-              <Icon name="pause" size={16} />
+              <Pause size={16} aria-hidden="true" />
             </button>
           ) : (
             <button
@@ -167,7 +169,7 @@ export default function Composer({
               aria-label={sending ? '正在发送' : '发送'}
               title="发送"
             >
-              {sending ? <span className="spinner spinner--light" /> : <Icon name="send" size={16} />}
+              {sending ? <span className="spinner spinner--light" /> : <ArrowUp size={19} aria-hidden="true" />}
             </button>
           )}
         </div>

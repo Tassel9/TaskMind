@@ -5,19 +5,17 @@
  *  - 同步渲染 + 客户端异步高亮：SSR / 测试环境代码块回退为纯文本 <pre><code>。
  */
 
-import { Children, isValidElement, memo, useEffect, useRef, useState } from 'react'
+import { Children, isValidElement, memo, useEffect, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { createHighlighterCore } from 'shiki/core'
-import type { HighlighterCore } from 'shiki/core'
-import { createJavaScriptRegexEngine } from '@shikijs/engine-javascript'
+import type { HighlighterCore, LanguageRegistration } from 'shiki/core'
 
 const THEME = 'github-dark'
 
 /** 支持高亮的语言子路径 bundle（shiki 按需加载 grammar），含常用别名。 */
-const LANG_BUNDLES: Record<string, () => Promise<unknown>> = {
+const LANG_BUNDLES: Record<string, () => Promise<{ default: LanguageRegistration[] }>> = {
   typescript: () => import('@shikijs/langs/typescript'),
   ts: () => import('@shikijs/langs/typescript'),
   javascript: () => import('@shikijs/langs/javascript'),
@@ -45,14 +43,13 @@ let highlighterPromise: Promise<HighlighterCore> | null = null
 
 function getHighlighter(): Promise<HighlighterCore> {
   if (!highlighterPromise) {
-    const langs = Object.values(LANG_BUNDLES).map((load) => load()) as unknown as Parameters<
-      typeof createHighlighterCore
-    >[0]['langs']
-    highlighterPromise = createHighlighterCore({
-      themes: [import('@shikijs/themes/github-dark')],
-      langs,
-      engine: createJavaScriptRegexEngine(),
-    })
+    highlighterPromise = Promise.all([
+      import('shiki/core'),
+      import('@shikijs/engine-javascript'),
+      import('@shikijs/themes/github-dark'),
+    ]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }, theme]) =>
+      createHighlighterCore({ themes: [theme.default], engine: createJavaScriptRegexEngine() }),
+    )
   }
   return highlighterPromise
 }
@@ -70,34 +67,24 @@ function CodeBlock({
   streaming: boolean
 }): ReactElement {
   const [html, setHtml] = useState<string | null>(null)
-  const timerRef = useRef<number | null>(null)
 
   useEffect(() => {
+    setHtml(null)
     if (streaming) return
-    // 流式期间 code 会持续变化：做短 debounce，只在停顿后高亮一次，
-    // 避免每个 delta 都跑一遍 TextMate 正则高亮（大代码块会卡顿）。
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current)
-    }
-    timerRef.current = window.setTimeout(() => {
-      ;(async () => {
-        try {
-          const highlighter = await getHighlighter()
-          const out = highlighter.codeToHtml(code, {
-            lang,
-            theme: THEME,
-          })
-          setHtml(out)
-        } catch {
-          // 高亮失败：保留纯文本 <pre><code>，不影响回复内容。
-        }
-      })()
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const [highlighter, grammar] = await Promise.all([getHighlighter(), LANG_BUNDLES[lang]()])
+        if (cancelled) return
+        await highlighter.loadLanguage(grammar.default)
+        if (!cancelled) setHtml(highlighter.codeToHtml(code, { lang, theme: THEME }))
+      } catch {
+        // 保留纯文本代码块。
+      }
     }, 120)
     return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current)
-      }
-      timerRef.current = null
+      cancelled = true
+      window.clearTimeout(timer)
     }
   }, [code, lang, streaming])
 
@@ -125,7 +112,7 @@ const createComponents = (streaming: boolean): Components => ({
       if (match && match[1]) {
         const lang = match[1]
         const text = String(child.props.children ?? '').replace(/\n$/, '')
-        if (lang in LANG_BUNDLES) {
+        if (Object.hasOwn(LANG_BUNDLES, lang)) {
           return <CodeBlock code={text} lang={lang} streaming={streaming} />
         }
         return (

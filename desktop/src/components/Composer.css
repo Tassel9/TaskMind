@@ -1,0 +1,91 @@
+.composer-dock {
+  width: 100%;
+  text-align: left;
+}
+
+.composer {
+  border: 1px solid #d1d1d1;
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 16px 14px 12px 18px;
+  box-shadow: 0 6px 25px rgb(0 0 0 / 6%), 0 1px 3px rgb(0 0 0 / 4%);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.composer:focus-within {
+  border-color: #ababab;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 8%), 0 1px 4px rgb(0 0 0 / 4%);
+}
+
+.composer__input {
+  display: block;
+  width: 100%;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  resize: none;
+  font-size: 15px;
+  line-height: 24px;
+  padding: 0;
+  min-height: 36px;
+  max-height: 160px;
+}
+.composer-dock[data-home=true] .composer__input { min-height: 60px; }
+.composer__input:focus-visible { outline: none; }
+.composer__input::placeholder { color: var(--text-secondary); }
+.composer__footer, .composer__mode, .composer__delivery, .composer__send {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer__footer {
+  margin: 8px 0 0 -6px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.composer__footer small { font-size: 12px; }
+.composer__mode, .composer__delivery {
+  background: transparent;
+  color: inherit;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.composer__mode { position: relative; padding: 0; gap: 0; }
+.composer__mode svg { position: absolute; left: 8px; pointer-events: none; }
+.composer__mode svg:last-child { left: auto; right: 6px; }
+.composer__mode select {
+  border: 0;
+  appearance: none;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 6px 24px 6px 29px;
+}
+.composer__delivery:disabled { cursor: default; }
+.composer__mode:hover, .composer__delivery:enabled:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.composer__send {
+  color: #fff;
+  border: none;
+  border-radius: 50%;
+  margin-left: auto;
+  background: var(--accent);
+  width: 35px;
+  height: 35px;
+  flex: none;
+  justify-content: center;
+  cursor: pointer;
+}
+.composer__send:hover { background: #101010; }
+.composer__send:disabled {
+  cursor: default;
+  background: var(--border);
+  color: var(--text-secondary);
+}
+.composer__send .spinner { border-color: #ccc; border-top-color: #555; }

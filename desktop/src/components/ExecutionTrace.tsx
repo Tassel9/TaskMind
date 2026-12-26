@@ -10,11 +10,11 @@ import { EmptyState } from './ui'
 type TraceFilter = 'all' | 'model' | 'tools' | 'approval' | 'memory'
 
 const FILTERS: Array<{ id: TraceFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'model', label: 'Model' },
-  { id: 'tools', label: 'Tools' },
-  { id: 'approval', label: 'Approval' },
-  { id: 'memory', label: 'Memory' },
+  { id: 'all', label: '全部' },
+  { id: 'model', label: '模型' },
+  { id: 'tools', label: '工具' },
+  { id: 'approval', label: '审批' },
+  { id: 'memory', label: '记忆' },
 ]
 
 function matches(event: AgentEvent, filter: TraceFilter): boolean {
@@ -36,7 +36,7 @@ function eventMeta(event: AgentEvent): string {
   const parts: string[] = []
   if (event.tool_call?.name) parts.push(event.tool_call.name)
   if (event.tool_result) {
-    parts.push(event.tool_result.success ? 'success' : 'failed')
+    parts.push(event.tool_result.success ? '成功' : '失败')
     parts.push(formatDuration(event.tool_result.duration_ms))
   }
   if (event.usage) parts.push(`${formatTokens(event.usage.total_tokens)} tokens`)
@@ -53,7 +53,7 @@ export default function ExecutionTrace({ events }: { events: AgentEvent[] }): Re
 
   return (
     <div className="execution-trace">
-      <div className="trace-filters" aria-label="Trace filters">
+      <div className="trace-filters" aria-label="事件筛选">
         {FILTERS.map((item) => (
           <button
             key={item.id}
@@ -67,10 +67,10 @@ export default function ExecutionTrace({ events }: { events: AgentEvent[] }): Re
         ))}
       </div>
       {groups.length === 0 ? (
-        <EmptyState title="没有匹配的 Trace" hint="切换筛选条件查看其它事件。" />
+        <EmptyState title="没有匹配的事件" hint="切换筛选条件查看其它事件。" />
       ) : groups.map((group) => (
         <section key={group.id} className="trace-group">
-          <h3>{group.label}</h3>
+          <h3>{group.id === 'run' ? '运行记录' : `模型步骤 ${group.id.slice(5)}`}</h3>
           <div className="trace-events">
             {group.events.map((event) => (
               <details key={event.event_id} className={`trace-event trace-event--${event.type.includes('failed') ? 'failed' : 'normal'}`}>

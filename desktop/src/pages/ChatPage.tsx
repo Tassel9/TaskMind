@@ -1,706 +1,290 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 
 import { approveApproval, denyApproval, listApprovals } from '../api/approvals'
 import { listArtifacts } from '../api/artifacts'
-import {
-  createConversation,
-  deleteConversation,
-  getConversation,
-  listConversations,
-  renameConversation,
-  sendMessage,
-} from '../api/conversations'
+import { getConversation } from '../api/conversations'
 import { cancelRun, interruptRun, listRuns, recoverRun } from '../api/runs'
 import { getTask, listTasks, planAccept, planReject } from '../api/tasks'
-import type { AgentMode, ApprovalScope, DeliveryRequirement, Message, Run, Task, VerificationReport } from '../api/types'
+import type { AgentMode, ApprovalScope, Message, Run } from '../api/types'
 import { latestRunId } from '../agent/runAnalysis'
-import { buildTurnView } from '../agent/turnPresentation'
 import { chatShouldShowApproval } from '../approval/computerApproval'
 import ApprovalCard from '../components/ApprovalCard'
 import ChatEmptyState from '../components/ChatEmptyState'
 import RunStatusBar from '../components/RunStatusBar'
-import Composer from '../components/Composer'
-import type { ComposerCommand } from '../components/Composer'
-import ConversationList from '../components/ConversationList'
+import Composer, { type ComposerCommand } from '../components/Composer'
 import CurrentTaskPanel from '../components/CurrentTaskPanel'
 import DeliveryEvidence from '../components/DeliveryEvidence'
 import LiveAgentTurn from '../components/LiveAgentTurn'
 import MessageList from '../components/MessageList'
 import PlanCard from '../components/PlanCard'
-import ResultCard from '../components/ResultCard'
 import RunActivity from '../components/RunActivity'
-import { Icon } from '../components/Icon'
-import { SectionHeader } from '../components/ui'
 import { useEventsStore } from '../stores/events'
 import type { PageKey } from '../App'
+import { rememberRuns, useChatSubmission, type Drafts } from './useChatSubmission'
+import './ChatPage.css'
 
-function syncRuns(runs: Run[]): void {
-  const statuses: Record<string, string> = {}
-  const reports: Record<string, VerificationReport> = {}
-  for (const run of runs) {
-    statuses[run.id] = run.status
-    if (run.verification) reports[run.id] = run.verification
-  }
-  useEventsStore.getState().syncRunStatuses(statuses, reports)
+interface ChatProps {
+  selectedId: string | null
+  onConversationChange: (id: string) => void
+  onNewConversation: () => void
+  conversationSidebarOpen: boolean
+  onToggleConversationSidebar: () => void
+  onNavigate: (page: PageKey) => void
+  onOpenRun: (id: string) => void
+  drafts: Drafts
+  setDrafts: Dispatch<SetStateAction<Drafts>>
 }
 
-export default function ChatPage({
-  onNavigate,
-  onOpenRun,
-  initialConversationId,
-  onConversationChange,
-}: {
-  onNavigate?: (page: PageKey) => void
-  onOpenRun?: (runId: string) => void
-  initialConversationId?: string | null
-  onConversationChange?: (conversationId: string | null) => void
-}): React.JSX.Element {
-  const queryClient = useQueryClient()
-  const eventsByRun = useEventsStore((state) => state.eventsByRun)
-  const runStatuses = useEventsStore((state) => state.runStatuses)
-  const verifications = useEventsStore((state) => state.verifications)
-  const connected = useEventsStore((state) => state.connected)
-  const [selectedId, setSelectedId] = useState<string | null>(
-    initialConversationId ?? null,
-  )
-  const activeConversationRef = useRef(selectedId)
-  activeConversationRef.current = selectedId
-  const [lastRunId, setLastRunId] = useState<string | null>(null)
-  const [mode, setMode] = useState<AgentMode>('normal')
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const draft = selectedId ? drafts[selectedId] ?? '' : ''
-  const setDraft = (value: string): void => {
-    if (selectedId) setDrafts((prev) => ({ ...prev, [selectedId]: value }))
-  }
-  const [conversationSidebarOpen, setConversationSidebarOpen] = useState(true)
-  const [runInspectorOpen, setRunInspectorOpen] = useState(false)
-  const [planTask, setPlanTask] = useState<Task | null>(null)
-  const [planResolved, setPlanResolved] = useState<string | null>(null)
-  const [optimisticMessage, setOptimisticMessage] = useState<{
-    conversationId: string
-    message: Message
-  } | null>(null)
-  const [sendError, setSendError] = useState<string | null>(null)
-  // Persistent AgentTurn：完成后仍保留为本轮 Work Record。
-  const [liveTurnActive, setLiveTurnActive] = useState(false)
+export default function ChatPage(props: ChatProps): React.JSX.Element {
+  const submission = useChatSubmission(props.selectedId, props.onConversationChange, props.setDrafts)
+  // 会话切换时销毁旧弹窗、滚动位置和操作错误，保留按会话保存的草稿。
+  return <ConversationPane key={props.selectedId ?? ''} {...props} submission={submission} />
+}
 
-  const selectConversation = useCallback((conversationId: string | null): void => {
-    setSelectedId(conversationId)
-    onConversationChange?.(conversationId)
-  }, [onConversationChange])
+function ConversationPane({
+  selectedId: id, submission, drafts, setDrafts, onNewConversation, onOpenRun,
+  onNavigate, conversationSidebarOpen, onToggleConversationSidebar,
+}: ChatProps & { submission: ReturnType<typeof useChatSubmission> }): React.JSX.Element {
+  const client = useQueryClient()
+  const connected = useEventsStore(state => state.connected)
+  const eventsByRun = useEventsStore(state => state.eventsByRun)
+  const statuses = useEventsStore(state => state.runStatuses)
+  const [inspecting, setInspecting] = useState(false)
+  const [error, setError] = useState('')
+  const [planNotice, setPlanNotice] = useState('')
+  const root = useRef<HTMLDivElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  const { pending, sending } = submission
+  const draftKey = id ?? ''
+  const draft = drafts[draftKey] ?? { text: '', mode: 'normal' }
+  const mode = draft.mode
+  const setDraft = (text: string) => setDrafts(prev => ({ ...prev, [draftKey]: { text, mode } }))
+  const setMode = (mode: AgentMode) => setDrafts(prev => ({ ...prev, [draftKey]: { ...draft, mode } }))
 
-  const conversationsQuery = useQuery({
-    queryKey: ['conversations'],
-    queryFn: () => listConversations(),
+  const history = useQuery({
+    queryKey: ['conversation', id],
+    queryFn: () => getConversation(id!),
+    enabled: !!id,
   })
-  const conversations = conversationsQuery.data ?? []
-
-  useEffect(() => {
-    if (selectedId === null && conversations.length > 0) {
-      selectConversation(conversations[0].id)
-    }
-  }, [conversations, selectedId, selectConversation])
-
-  useEffect(() => {
-    if (initialConversationId && initialConversationId !== selectedId) {
-      setSelectedId(initialConversationId)
-      setLastRunId(null)
-      setPlanResolved(null)
-      setPlanTask(null)
-      setLiveTurnActive(false)
-    }
-  }, [initialConversationId, selectedId])
-
-  const conversationQuery = useQuery({
-    queryKey: ['conversation', selectedId],
-    queryFn: () => (selectedId ? getConversation(selectedId) : Promise.resolve(null)),
-    enabled: selectedId !== null,
+  const latest = useQuery({
+    queryKey: ['chat-latest', id],
+    queryFn: async ({ signal }) => {
+      const runs = await listRuns({ conversationId: id!, limit: 50 })
+      const latestId = latestRunId(runs)
+      const row = runs.find(run => run.id === latestId) ?? null
+      if (!signal.aborted) rememberRuns(runs)
+      const known = client.getQueryData<Run>(['chat-latest', id])
+      return known && (!row || known.created_at > row.created_at) ? known : row
+    },
+    enabled: !!id,
   })
-
-  // conversation.send 返回前也能从共享事件流识别当前 Run，不需要改 RPC。
-  const liveRunId = useMemo(() => {
-    if (!selectedId) return null
-    let candidate: { id: string; time: string } | null = null
-    for (const [runId, events] of Object.entries(eventsByRun)) {
-      const latest = events.at(-1)
-      if (!latest || latest.conversation_id !== selectedId) continue
-      if (!['pending', 'running'].includes(runStatuses[runId] ?? '')) continue
-      if (!candidate || latest.event_time > candidate.time) {
-        candidate = { id: runId, time: latest.event_time }
+  const wasConnected = useRef(connected)
+  useEffect(() => {
+    if (connected && !wasConnected.current && id) {
+      for (const key of ['conversation', 'chat-latest', 'tasks']) {
+        void client.invalidateQueries({ queryKey: [key, id] })
       }
     }
-    return candidate?.id ?? null
-  }, [eventsByRun, runStatuses, selectedId])
-  const activeRunId = liveRunId ?? lastRunId
-  const activeRunStatus = activeRunId ? runStatuses[activeRunId] : undefined
-  const isRunning = Boolean(activeRunId) &&
-    (activeRunStatus === 'running' || activeRunStatus === 'pending')
+    wasConnected.current = connected
+  }, [connected, client, id])
 
-  const tasksQuery = useQuery({
-    queryKey: ['tasks', selectedId],
-    queryFn: () => listTasks(selectedId!),
-    enabled: selectedId !== null,
-    refetchInterval: isRunning ? 1500 : 5000,
-  })
-  const conversationTasks = tasksQuery.data ?? []
-
-  // 实时 Run 一旦出现就记住 id；终态通知可能早于 conversation.send 返回，
-  // 不能因 running → completed 让 Persistent AgentTurn 短暂丢失事件。
-  useEffect(() => {
-    if (liveRunId) setLastRunId(liveRunId)
-  }, [liveRunId])
-
-  // 后端 SQLite 是权威：会话切换/挂载/断线重连（后端重启）时同步该会话 runs 的
-  // 真实状态，避免历史 run 因错过实时事件而长期停留在 running/pending（暂停
-  // 按钮、LiveAgentTurn 卡住的根源）；重连后同时刷新会话数据。
-  useEffect(() => {
-    if (!selectedId) return
-    let cancelled = false
-    void listRuns({ conversationId: selectedId, limit: 50 })
-      .then((runs) => {
-        if (cancelled) return
-        syncRuns(runs)
-        const persistedRunId = latestRunId(runs)
-        setLastRunId((current) => current ?? persistedRunId)
-      })
-      .catch(() => {
-        /* 同步失败不影响 UI；实时事件仍会工作 */
-      })
-    if (connected) {
-      void queryClient.invalidateQueries({ queryKey: ['conversation', selectedId] })
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['runs'] })
-    }
-    return () => {
-      cancelled = true
-    }
-  }, [selectedId, connected, queryClient])
-
-  // conversation → 最近 run 状态（让会话列表呈现 Agent workspace 状态）。
-  const { conversationStatus, conversationActivity } = useMemo(() => {
-    const map: Record<string, string> = {}
-    const activity: Record<string, string> = {}
-    const latestTimes: Record<string, string> = {}
+  // 完整回执晚于流式事件。比较每轮的起始时间，保留先到的终态，忽略旧轮次的迟到事件。
+  const last = latest.data
+  const candidate = useMemo(() => {
+    if (!id) return null
+    let current = last?.id ?? null
+    let time = last?.created_at ?? ''
     for (const [runId, events] of Object.entries(eventsByRun)) {
-      const latest = events.at(-1)
-      const conv = latest?.conversation_id
-      if (!conv) continue
-      if (latestTimes[conv] && latestTimes[conv] > latest.event_time) continue
-      latestTimes[conv] = latest.event_time
-      const status = runStatuses[runId]
-      const report = verifications[runId]
-      if (status) map[conv] = status === 'completed' && report && report.status !== 'satisfied'
-        ? report.status : status
-      const turn = buildTurnView(events, { now: Date.now() })
-      if (turn.currentAction) activity[conv] = turn.currentAction
-      else if (turn.targetApp) activity[conv] = turn.targetApp
+      const first = events[0]
+      if (!first || first.conversation_id !== id || !statuses[runId] || first.event_time <= time) continue
+      current = runId
+      time = first.event_time
     }
-    return { conversationStatus: map, conversationActivity: activity }
-  }, [eventsByRun, runStatuses, verifications])
-
-  const approvalsQuery = useQuery({
-    queryKey: ['chat-approvals', activeRunId],
-    queryFn: () => listApprovals('pending'),
-    refetchInterval: 2000,
-    enabled: activeRunId !== null,
+    return current
+  }, [eventsByRun, id, statuses, last])
+  const activeId = pending && candidate === pending.previousRun ? null : candidate
+  const status = activeId ? statuses[activeId] ?? (last?.id === activeId ? last.status : undefined) : undefined
+  const running = status === 'running' || status === 'pending'
+  const report = useEventsStore(state => activeId ? state.verifications[activeId] : undefined)
+  const events = activeId ? eventsByRun[activeId] ?? [] : []
+  const step = [...events].reverse().find(event => event.type === 'model_started')?.step ?? null
+  const tasks = useQuery({
+    queryKey: ['tasks', id], queryFn: () => listTasks(id!), enabled: !!id,
+    refetchInterval: running ? 1500 : 5000,
+  }).data ?? []
+  const approvals = useQuery({
+    queryKey: ['chat-approvals', activeId], queryFn: () => listApprovals('pending'),
+    enabled: !!activeId && running, refetchInterval: 2000,
   })
-  // Chat 只负责 sandbox 审批；desktop 审批始终归独立浮窗。
-  const pendingApproval =
-    approvalsQuery.data?.find(
-      (approval) => chatShouldShowApproval(approval, activeRunId),
-    ) ?? null
-
-  const artifactsQuery = useQuery({
-    queryKey: ['chat-artifacts', activeRunId],
-    queryFn: () =>
-      activeRunId ? listArtifacts({ runId: activeRunId }) : Promise.resolve([]),
-    refetchInterval: 3000,
-    enabled: activeRunId !== null,
+  const approval = running && approvals.data?.find(item => chatShouldShowApproval(item, activeId))
+  const artifacts = useQuery({
+    queryKey: ['chat-artifacts', activeId], queryFn: () => listArtifacts({ runId: activeId! }),
+    enabled: !!activeId, refetchInterval: running ? 3000 : false,
   })
-  const artifacts = artifactsQuery.data ?? []
-
-  const resolveApprovalMutation = useMutation({
-    mutationFn: (action: { id: string; decision: 'approve' | 'deny'; scope?: ApprovalScope }) =>
-      action.decision === 'approve'
-        ? approveApproval(action.id, action.scope)
-        : denyApproval(action.id),
+  const resolveApproval = useMutation({
+    mutationFn: ({ approvalId, allow, scope }: { approvalId: string; allow: boolean; scope?: ApprovalScope }) =>
+      allow ? approveApproval(approvalId, scope) : denyApproval(approvalId),
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['chat-approvals'] })
-      void queryClient.invalidateQueries({ queryKey: ['approvals'] })
+      for (const key of ['chat-approvals', 'approvals', 'sidebar-approvals']) {
+        void client.invalidateQueries({ queryKey: [key] })
+      }
+    },
+  })
+  const planId = client.getQueryData<string>(['chat-plan', id])
+  const plan = useQuery({
+    queryKey: ['pending-plan', id, planId],
+    queryFn: () => getTask(planId!), enabled: !!planId,
+  })
+  const pendingPlan = plan.data?.status === 'pending' ? plan.data :
+    tasks.find(task => task.status === 'pending' && (!!activeId && task.run_ids.includes(activeId)))
+  const resolvePlan = useMutation({
+    mutationFn: ({ taskId, accept }: { taskId: string; accept: boolean }) =>
+      accept ? planAccept(taskId) : planReject(taskId),
+    onSuccess: async (_, { accept }) => {
+      client.removeQueries({ queryKey: ['chat-plan', id] })
+      setPlanNotice(accept ? '已接受计划。用普通模式发送下一条指令即可开始执行。' : '已拒绝计划')
+      await client.invalidateQueries({ queryKey: ['tasks', id] })
     },
   })
 
-  const newConversationMutation = useMutation({
-    mutationFn: () => createConversation(),
-    onSuccess: (conversation) => {
-      selectConversation(conversation.id)
-      setLastRunId(null)
-      setPlanTask(null)
-      setPlanResolved(null)
-      setLiveTurnActive(false)
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+  const runAction = useMutation({
+    mutationFn: async ({ action, runId }: { action: 'pause' | 'cancel' | 'recover'; runId: string }) => {
+      if (action === 'recover') return (await recoverRun(runId)).run
+      return action === 'pause' ? interruptRun(runId) : cancelRun(runId)
+    },
+    onMutate: () => setError(''),
+    onSuccess: row => {
+      rememberRuns([row])
+      void client.cancelQueries({ queryKey: ['chat-latest', id] })
+      client.setQueryData<typeof row>(['chat-latest', id], current =>
+        current && current.created_at > row.created_at ? current : row)
+    },
+    onError: (cause) => {
+      setError(cause.message)
+      void client.invalidateQueries({ queryKey: ['chat-latest', id] })
+    },
+    onSettled: () => {
+      for (const key of [['runs'], ['conversations'], ['conversation', id], ['tasks', id], ['chat-artifacts']]) {
+        void client.invalidateQueries({ queryKey: key })
+      }
     },
   })
-
-  /** 重命名会话（接入后端）。 */
-  const renameConversationAction = async (id: string, title: string): Promise<void> => {
-    try {
-      await renameConversation(id, title)
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation', id] })
-    } catch (error) {
-      setSendError(error instanceof Error ? error.message : String(error))
-    }
+  async function act(action: 'pause' | 'cancel' | 'recover'): Promise<void> {
+    if (!activeId || (runAction.isPending && runAction.variables.runId === activeId) || (action === 'recover' ? status !== 'interrupted' : !running)) return
+    await runAction.mutateAsync({ action, runId: activeId }).catch(() => undefined)
   }
 
-  /** 删除会话（接入后端）；删除当前会话时切到下一个。失败保留会话并提示。 */
-  const deleteConversationAction = async (id: string): Promise<void> => {
-    try {
-      await deleteConversation(id)
-      setDrafts((prev) => {
-        const next = { ...prev }
-        delete next[id]
-        return next
-      })
-      if (id === selectedId) {
-        const next = conversations.find((c) => c.id !== id)?.id ?? null
-        selectConversation(next)
-        setLastRunId(null)
-        setPlanTask(null)
-        setPlanResolved(null)
-        setLiveTurnActive(false)
-        setRunInspectorOpen(false)
-      }
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation', id] })
-    } catch (error) {
-      // 失败保留当前会话（列表不失效），并给出明确错误来源。
-      setSendError(
-        `删除会话失败：${error instanceof Error ? error.message : String(error)}`,
-      )
-    }
-  }
-
-  const sendMutation = useMutation({
-    mutationFn: ({
-      conversationId,
-      content,
-      sendMode,
-      delivery,
-    }: {
-      conversationId: string
-      content: string
-      sendMode: AgentMode
-      delivery?: DeliveryRequirement
-    }) => sendMessage(conversationId, content, sendMode, delivery),
-    onSuccess: async (data, { conversationId }) => {
-      syncRuns([data.run])
-      // 切换会话后到达的回执仍归原运行，不覆盖当前聊天的核验、计划或审批。
-      if (activeConversationRef.current === conversationId) {
-        setLastRunId(data.run.id)
-        setPlanResolved(null)
-        setPlanTask(null)
-        if (data.run.mode === 'plan' && data.plan_task_id) {
-          const plan = await getTask(data.plan_task_id).catch(() => null)
-          if (activeConversationRef.current === conversationId) setPlanTask(plan)
-        }
-      }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] }),
-        queryClient.invalidateQueries({ queryKey: ['conversations'] }),
-        queryClient.invalidateQueries({ queryKey: ['runs'] }),
-        queryClient.invalidateQueries({ queryKey: ['chat-artifacts'] }),
-        queryClient.invalidateQueries({ queryKey: ['tasks', conversationId] }),
-      ])
-    },
-    onError: (error: unknown, { conversationId }) => {
-      if (activeConversationRef.current === conversationId) {
-        setSendError(error instanceof Error ? error.message : String(error))
-      }
-    },
-    onSettled: () => setOptimisticMessage(null),
-  })
-
-  // 断线重连兜底：若发送请求在断线期间未 settle（异常路径，正常断线 rpcClient
-  // 会 reject 挂起请求），连接恢复时重置，避免 Composer 输入框被 sending 锁死。
-  const prevConnectedRef = useRef(connected)
-  useEffect(() => {
-    const reconnected = !prevConnectedRef.current && connected
-    prevConnectedRef.current = connected
-    if (reconnected && sendMutation.isPending) {
-      setOptimisticMessage(null)
-      sendMutation.reset()
-    }
-  }, [connected, sendMutation])
-
-  const resolvePlanMutation = useMutation({
-    mutationFn: (action: { taskId: string; decision: 'accept' | 'reject' }) =>
-      action.decision === 'accept'
-        ? planAccept(action.taskId)
-        : planReject(action.taskId),
-    onSuccess: (_task, variables) => {
-      setPlanResolved(variables.decision === 'accept' ? 'Plan accepted' : 'Plan rejected')
-      setPlanTask(null)
-      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
-    },
-    onError: (error: unknown) => {
-      setPlanResolved(error instanceof Error ? error.message : String(error))
-    },
-  })
-
-  const stopRun = async (): Promise<void> => {
-    if (!activeRunId) return
-    try {
-      const updated = await cancelRun(activeRunId)
-      // 即使 run.status 广播错过，也立即用 RPC 响应里的权威状态覆盖 store。
-      useEventsStore
-        .getState()
-        .syncRunStatuses({ [activeRunId]: updated.status })
-      void queryClient.invalidateQueries({ queryKey: ['runs'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation', selectedId] })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      const stateMatch = /cannot cancel run in state (\w+)/.exec(message)
-      if (activeRunId && stateMatch) {
-        // run 已进入终态（状态广播延迟导致暂停按钮仍可点）：修正本地状态，
-        // 这是用户点暂停的正常收敛路径，不当作错误提示。
-        useEventsStore.getState().syncRunStatuses({ [activeRunId]: stateMatch[1] })
-        void queryClient.invalidateQueries({ queryKey: ['runs'] })
-        void queryClient.invalidateQueries({ queryKey: ['conversation', selectedId] })
-      } else {
-        setSendError(message)
-      }
-    }
-  }
-
-  const recoverRunAction = async (): Promise<void> => {
-    if (!activeRunId) return
-    try {
-      const result = await recoverRun(activeRunId)
-      syncRuns([result.run])
-      if (activeConversationRef.current === selectedId) setLastRunId(result.run.id)
-      void queryClient.invalidateQueries({ queryKey: ['runs'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation', selectedId] })
-    } catch (error) {
-      setSendError(error instanceof Error ? error.message : String(error))
-    }
-  }
-
-  /** 暂停（中断）Run：保留 Checkpoint，可从断点继续（Recover）。 */
-  const pauseRun = async (): Promise<void> => {
-    if (!activeRunId) return
-    try {
-      const updated = await interruptRun(activeRunId)
-      // 即使 run.status 广播错过，也立即用 RPC 响应里的权威状态覆盖 store。
-      useEventsStore
-        .getState()
-        .syncRunStatuses({ [activeRunId]: updated.status })
-      void queryClient.invalidateQueries({ queryKey: ['runs'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation', selectedId] })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      const stateMatch = /cannot interrupt run in state (\w+)/.exec(message)
-      if (activeRunId && stateMatch) {
-        // run 已进入终态（状态广播延迟）：修正本地状态，不当作错误提示。
-        useEventsStore.getState().syncRunStatuses({ [activeRunId]: stateMatch[1] })
-        void queryClient.invalidateQueries({ queryKey: ['runs'] })
-        void queryClient.invalidateQueries({ queryKey: ['conversation', selectedId] })
-      } else {
-        setSendError(message)
-      }
-    }
-  }
-
-  // Command palette（CtrlK）：轻量能力入口，不做永久按钮墙。
-  const composerCommands: ComposerCommand[] = [
-    { id: 'new', label: '新建会话', icon: 'plus', onSelect: () => newConversationMutation.mutate() },
-    {
-      id: 'plan',
-      label: mode === 'plan' ? '切换到普通模式' : '切换到规划模式',
-      icon: 'check',
-      onSelect: () => setMode((m) => (m === 'plan' ? 'normal' : 'plan')),
-    },
-    { id: 'computer', label: '打开电脑控制', icon: 'computer', onSelect: () => onNavigate?.('computer') },
-    {
-      id: 'runs',
-      label: '查看当前运行',
-      icon: 'runs',
-      onSelect: () => {
-        if (activeRunId) onOpenRun?.(activeRunId)
-      },
-    },
-    { id: 'stop', label: '停止运行', icon: 'close', onSelect: () => void stopRun() },
-    { id: 'artifacts', label: '查看产物', icon: 'artifacts', onSelect: () => onNavigate?.('artifacts') },
-    { id: 'settings', label: '打开设置', icon: 'settings', onSelect: () => onNavigate?.('settings') },
+  const commands: ComposerCommand[] = [
+    { id: 'new', label: '新建任务', icon: 'plus', onSelect: onNewConversation },
+    { id: 'plan', label: mode === 'plan' ? '切换到普通模式' : '切换到规划模式', icon: 'check',
+      disabled: sending || running, onSelect: () => setMode(mode === 'plan' ? 'normal' : 'plan') },
+    { id: 'runs', label: '查看当前运行', icon: 'runs', disabled: !activeId, onSelect: () => activeId && onOpenRun(activeId) },
+    { id: 'pause', label: '暂停运行', icon: 'pause', disabled: !running, onSelect: () => void act('pause') },
+    { id: 'stop', label: '取消运行', icon: 'close', disabled: !running,
+      onSelect: () => root.current?.querySelector<HTMLButtonElement>('[data-cancel-run]')?.click() },
+    { id: 'computer', label: '打开电脑控制', icon: 'computer', onSelect: () => onNavigate('computer') },
+    { id: 'artifacts', label: '查看交付物', icon: 'artifacts', onSelect: () => onNavigate('artifacts') },
+    { id: 'settings', label: '打开设置', icon: 'settings', onSelect: () => onNavigate('settings') },
   ]
-
-  const storedMessages = conversationQuery.data?.messages ?? []
-  const messages =
-    optimisticMessage?.conversationId === selectedId
-      ? [...storedMessages, optimisticMessage.message]
-      : storedMessages
-  const progressRunId = activeRunId
-  const activeEvents = progressRunId ? (eventsByRun[progressRunId] ?? []) : []
-  const turnView = buildTurnView(activeEvents, { now: Date.now() })
-  const verification = (activeRunId ? verifications[activeRunId] : null) ?? turnView.verification
-  // Reconnect may recover a terminal Run through RPC without the final event.
-  // In that case the durable conversation already holds the authoritative reply.
-  const showAgentTurn = (liveTurnActive || liveRunId !== null) &&
-    (isRunning || sendMutation.isPending || Boolean(turnView.finalText) || Boolean(turnView.error))
-  // Persistent AgentTurn 已承载最新 assistant reply，避免与落库消息重复。
-  const displayMessages =
-    showAgentTurn && messages.at(-1)?.role === 'assistant'
-      ? messages.slice(0, -1)
-      : messages
-  const selectedConversation = conversations.find((item) => item.id === selectedId)
-  const showNewConversationHome = selectedId !== null && messages.length === 0
-  const latestModelStep = [...activeEvents]
-    .reverse()
-    .find((event) => event.type === 'model_started')?.step
-  // 流式正文/思考由 LiveAgentTurn 内部按 run+step 细粒度订阅，ChatPage 不参与高频渲染。
-
-  // Run Status Bar 数据：当前最重要的执行状态 + 统计。
-  const currentAction = turnView.currentAction
-  const startedEvent = activeEvents.find((event) => event.type === 'agent_started')
-  const startedAt = startedEvent ? Date.parse(startedEvent.event_time) : null
-  const failedEvent = [...activeEvents]
-    .reverse()
-    .find((event) => event.type === 'agent_failed')
-  const stopReason = failedEvent?.stop_reason ?? null
-
-  // 流式揭示：已删除二次打字机（revealedText / setInterval / STREAM_TICK_MS / CHARS_PER_TICK）。
-  // Provider delta 由 events store 短时 batching（~33ms flush）批量提交，
-  // LiveAgentTurn 内部按 run+step 细粒度订阅，直接渲染最新文本；complete 时 store 立即 flush。
-
-  const chooseExamplePrompt = (prompt: string): void => {
-    setDraft(prompt)
-    if (selectedId === null && !newConversationMutation.isPending) {
-      newConversationMutation.mutate()
-    }
-  }
-
-  // stick-to-bottom：用户靠近底部时自动跟随，向上滚动后停止强制拉底；
-  // 滚动更新用 rAF 合并，避免每个字符增量都强制同步布局。
-  const conversationScrollRef = useRef<HTMLDivElement>(null)
-  const stickToBottomRef = useRef(true)
-  const scrollFrameRef = useRef<number | null>(null)
-
-  const handleConversationScroll = (): void => {
-    const el = conversationScrollRef.current
-    if (!el) return
-    stickToBottomRef.current =
-      el.scrollHeight - el.scrollTop - el.clientHeight < 120
-  }
-
-  const scheduleScroll = (): void => {
-    if (scrollFrameRef.current !== null) return
-    scrollFrameRef.current = requestAnimationFrame(() => {
-      scrollFrameRef.current = null
-      const el = conversationScrollRef.current
-      if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight
-    })
-  }
-
-  // 用聚合 key 而非原始引用，避免轮询 refetch（2s approvals / 3s artifacts）
-  // 每次返回新引用导致空闲时反复拽回底部。
-  const autoScrollKey = [
-    messages.length,
-    messages.at(-1)?.content?.length ?? 0,
-    activeEvents.length,
-    sendMutation.isPending,
-    artifacts.length,
-    pendingApproval?.id ?? null,
-    planTask?.id ?? null,
-    sendError,
-    selectedId,
-    showAgentTurn,
-  ].join('|')
+  const stored = history.data?.messages ?? []
+  const optimistic = pending && stored.length <= pending.previousCount
+  const messages: Message[] = optimistic ? [...stored, { role: 'user', content: pending.content }] : stored
+  const loading = !!id && !history.data && history.isPending && !pending
+  const home = !loading && !history.isError && !messages.length && !activeId && !tasks.length && !pendingPlan && !planNotice
+  const problem = error || draft.error || resolveApproval.error?.message || resolvePlan.error?.message
+  const hasReply = messages.at(-1)?.role === 'assistant' && !messages.at(-1)?.tool_calls?.length
+  const showLive = running || (!!pending && !hasReply)
+  const inspector = !!activeId && inspecting
+  const turn = activeId || showLive ? (
+    <LiveAgentTurn key={activeId ?? 'starting'} runId={activeId} step={step} events={events}
+      runStatus={status} verification={report} tasks={tasks} awaitingReceipt={!!pending}
+      historyOnly={hasReply && !showLive}
+      onRecover={() => act('recover')} />
+  ) : <CurrentTaskPanel tasks={tasks} />
+  const inlineTurn = hasReply && !showLive && status === 'completed'
   useEffect(() => {
-    scheduleScroll()
-    return () => {
-      if (scrollFrameRef.current !== null) {
-        cancelAnimationFrame(scrollFrameRef.current)
-        scrollFrameRef.current = null
-      }
+    if (!inspector) return
+    const box = root.current
+    const trigger = box?.querySelector<HTMLButtonElement>('[data-execution-toggle]')
+    box?.querySelector<HTMLButtonElement>('[data-execution-close]')?.focus()
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open], .command-palette-layer')) return
+      setInspecting(false)
     }
-  }, [autoScrollKey])
+    window.addEventListener('keydown', escape)
+    return () => {
+      window.removeEventListener('keydown', escape)
+      trigger?.focus()
+    }
+  }, [inspector])
+  useEffect(() => {
+    const el = scroll.current
+    if (!el) return
+    const follow = () => { if (following.current) el.scrollTop = el.scrollHeight }
+    const frame = requestAnimationFrame(follow)
+    const observer = new ResizeObserver(follow)
+    if (el.firstElementChild) observer.observe(el.firstElementChild)
+    return () => { cancelAnimationFrame(frame); observer.disconnect() }
+  }, [home, messages.length, activeId])
 
   return (
-    <div className="chat-workspace">
-      <aside
-        className={`conversation-sidebar ${conversationSidebarOpen ? 'open' : 'collapsed'}`}
-        aria-hidden={!conversationSidebarOpen}
-      >
-        <ConversationList
-          conversations={conversations}
-          selectedId={selectedId}
-          statusByConversation={conversationStatus}
-          activityByConversation={conversationActivity}
-          onSelect={(id) => {
-            selectConversation(id)
-            setLastRunId(null)
-            setPlanTask(null)
-            setPlanResolved(null)
-            setRunInspectorOpen(false)
-            setLiveTurnActive(false)
-          }}
-          onNew={() => newConversationMutation.mutate()}
-          onRename={(id, title) => void renameConversationAction(id, title)}
-          onDelete={(id) => void deleteConversationAction(id)}
-        />
-      </aside>
-
-      <div className="chat-right">
-        <RunStatusBar
-          title={selectedConversation?.title || '新会话'}
-          conversationSidebarOpen={conversationSidebarOpen}
-          onToggleConversationSidebar={() => setConversationSidebarOpen((open) => !open)}
-          runStatus={activeRunStatus}
-          verification={verification}
-          step={latestModelStep ?? turnView.steps}
-          toolCount={turnView.toolCount}
-          totalTokens={turnView.usage?.totalTokens ?? null}
-          durationMs={turnView.durationMs}
-          startedAt={startedAt}
-          currentAction={currentAction}
-          stopReason={stopReason}
-          mode={mode}
-          turnState={activeEvents.length > 0 ? turnView.status : undefined}
-          activityOpen={runInspectorOpen}
-          onToggleActivity={() => setRunInspectorOpen((open) => !open)}
-          onStop={() => void stopRun()}
-          onRecover={() => void recoverRunAction()}
-        />
-        <CurrentTaskPanel tasks={conversationTasks} />
-        <div className="chat-right__body">
-          <main className="conversation-main">
-            <div
-              ref={conversationScrollRef}
-          onScroll={handleConversationScroll}
-          className={`conversation-scroll ${showNewConversationHome ? 'conversation-scroll--empty' : ''}`}
-        >
-          <div className="message-thread">
-            {selectedId === null ? (
-              <section className="no-conversation">
-                <div className="chat-empty__mark">T</div>
-                <h1>开始一项新工作</h1>
-                <p>创建会话，然后告诉 TaskMind 你希望完成的结果。</p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => newConversationMutation.mutate()}
-                  disabled={newConversationMutation.isPending}
-                >
-                  <Icon name="plus" size={15} /> 新建会话
-                </button>
-              </section>
-            ) : showNewConversationHome ? (
-              <ChatEmptyState onSelectPrompt={chooseExamplePrompt} />
-            ) : (
-              <MessageList messages={displayMessages} />
-            )}
-
-            {showAgentTurn ? (
-              <LiveAgentTurn
-                runId={progressRunId}
-                step={latestModelStep ?? null}
-                events={activeEvents}
-                onRecover={() => void recoverRunAction()}
-                onInspect={() => setRunInspectorOpen(true)}
-              />
-            ) : null}
-
-            {sendError ? (
-              <div className="inline-notice inline-notice--error">{sendError}</div>
-            ) : null}
-
-            <DeliveryEvidence report={verification} />
-
-            {planTask ? (
-              <PlanCard
-                task={planTask}
-                busy={resolvePlanMutation.isPending}
-                onAccept={(taskId) =>
-                  resolvePlanMutation.mutate({ taskId, decision: 'accept' })
-                }
-                onReject={(taskId) =>
-                  resolvePlanMutation.mutate({ taskId, decision: 'reject' })
-                }
-              />
-            ) : null}
-            {planResolved ? <div className="inline-notice">{planResolved}</div> : null}
-
-            {pendingApproval ? (
-              <ApprovalCard
-                approval={pendingApproval}
-                busy={resolveApprovalMutation.isPending}
-                onApprove={(id, scope) => resolveApprovalMutation.mutate({ id, decision: 'approve', scope })}
-                onDeny={(id) => resolveApprovalMutation.mutate({ id, decision: 'deny' })}
-              />
-            ) : null}
-
-            {artifacts.length > 0 ? (
-              <section className="results-section">
-                <SectionHeader title="已登记的文件与链接" hint={`共 ${artifacts.length} 项`} />
-                <div className="results-list">
-                  {artifacts.map((artifact) => (
-                    <ResultCard key={artifact.id} artifact={artifact} />
-                  ))}
-                </div>
-              </section>
-            ) : null}
-          </div>
-        </div>
-
-        <Composer
-          key={selectedId}
-          disabled={selectedId === null}
-          sending={sendMutation.isPending}
-          running={isRunning}
-          onStop={() => void pauseRun()}
-          mode={mode}
-          onModeChange={setMode}
-          value={draft}
-          onValueChange={setDraft}
-          commands={composerCommands}
-          onSend={async (content, delivery) => {
-            if (!selectedId) return
-            setSendError(null)
-            setLastRunId(null)
-            setLiveTurnActive(true)
-            setOptimisticMessage({
-              conversationId: selectedId,
-              message: { role: 'user', content },
-            })
-            // 发送即定位到底部：避免先停留在上一条回复的位置，再等 live turn 出现。
-            requestAnimationFrame(() => {
-              const el = conversationScrollRef.current
-              if (el) el.scrollTop = el.scrollHeight
-            })
-            await sendMutation.mutateAsync({
-              conversationId: selectedId,
-              content,
-              sendMode: mode,
-              delivery,
-            })
-          }}
-          />
-          </main>
-          {runInspectorOpen ? (
-            <div className="chat-panels">
-              <div className="activity-drawer">
-                <RunActivity
-                  runId={activeRunId}
-                  onClose={() => setRunInspectorOpen(false)}
-                  onStop={() => void stopRun()}
-                  onRecover={() => void recoverRunAction()}
-                  onOpenFullDetail={onOpenRun}
-                />
+    <div className="chat-desk" ref={root}>
+      <RunStatusBar key={activeId ?? 'idle'} title={home ? '本地工作区' : history.data?.conversation.title || '新任务'}
+        home={home} hasRun={!!activeId} conversationSidebarOpen={conversationSidebarOpen}
+        onToggleConversationSidebar={onToggleConversationSidebar} runStatus={status}
+        activityOpen={inspector} onToggleActivity={() => setInspecting(value => !value)}
+        onStop={() => act('cancel')} />
+      <div className="chat-stage">
+        <main className="chat-column" data-home={home}>
+          {!home && (
+            <div className="chat-reading" ref={scroll} onScroll={e => {
+              const el = e.currentTarget
+              following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100
+            }}>
+              <div className="chat-body">
+                {loading && <div role="status">正在加载会话…</div>}
+                {history.isError && <p role="alert">无法读取会话。<button className="btn" onClick={() => void history.refetch()}>重试</button></p>}
+                {messages.length > 0 && <MessageList messages={messages} beforeLastReply={inlineTurn ? turn : null} />}
+                {!inlineTurn && turn}
+                <DeliveryEvidence key={`proof-${activeId}`} report={report} artifacts={artifacts.data} />
+                {pendingPlan && !planNotice && <PlanCard task={pendingPlan} busy={resolvePlan.isPending}
+                  onAccept={taskId => resolvePlan.mutate({ taskId, accept: true })}
+                  onReject={taskId => resolvePlan.mutate({ taskId, accept: false })} />}
+                {planNotice && <p role="status">{planNotice}</p>}
+                {approval && <ApprovalCard approval={approval} busy={resolveApproval.isPending}
+                  onApprove={(approvalId, scope) => resolveApproval.mutate({ approvalId, allow: true, scope })}
+                  onDeny={approvalId => resolveApproval.mutate({ approvalId, allow: false })} />}
               </div>
             </div>
-          ) : null}
-      </div>
+          )}
+          <ChatEmptyState home={home} busy={sending} onSelectPrompt={text => {
+            setDraft(text)
+            root.current?.querySelector('textarea')?.focus()
+          }}>
+            {problem && <div role="alert" className="chat-problem">{problem}</div>}
+            <Composer disabled={loading || history.isError || runAction.isPending}
+              home={home} sending={sending} running={running} onStop={() => void act('pause')}
+              mode={mode} onModeChange={setMode} commands={commands}
+              value={draft.text} onValueChange={setDraft} retryDraft={draft.review}
+              onSend={async (content, delivery, review) => {
+                setPlanNotice('')
+                setError('')
+                following.current = true
+                setInspecting(false)
+                await submission.submit({ content, mode, delivery, review, previousRun: activeId, previousCount: stored.length })
+              }} />
+          </ChatEmptyState>
+        </main>
+        {inspector && (
+          <>
+            <button className="chat-shade" aria-label="返回会话" onClick={() => setInspecting(false)} />
+            <div className="chat-inspector">
+              <RunActivity runId={activeId} onClose={() => setInspecting(false)} onOpenFullDetail={onOpenRun} />
+            </div>
+          </>
+        )}
       </div>
     </div>
   )

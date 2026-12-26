@@ -71,12 +71,12 @@ export default function ComputerObservationPanel({
 
       <div className="computer-preview">
         {observation.id ? (
-          <Screenshot observationId={observation.id} serverUrl={baseUrl} />
+          <Screenshot key={observation.id} observationId={observation.id} serverUrl={baseUrl} />
         ) : null}
         <dl className="computer-preview__meta">
           <div><dt>目标</dt><dd>{app?.name ?? '—'}</dd></div>
           <div><dt>窗口</dt><dd>{window?.title || '—'}</dd></div>
-          <div><dt>Run</dt><dd className="mono">{runId?.slice(0, 8) ?? '—'}</dd></div>
+          <div><dt>执行编号</dt><dd className="mono">{runId?.slice(0, 8) ?? '—'}</dd></div>
           <div><dt>快照</dt><dd className="mono">{observation.id.slice(0, 8)}</dd></div>
         </dl>
       </div>
@@ -86,7 +86,7 @@ export default function ComputerObservationPanel({
           <span>观察详情</span>
           <small>
             {observation.element_stats?.observed ?? observation.elements.length} 个元素
-            {' · '}{editableCount + actionableCount} 个可编辑/可操作
+            {' · '}{editableCount} 个可编辑 · {actionableCount} 个可操作
             {focused ? ` · 焦点：${focused.role.replaceAll('_', ' ')}` : ''}
           </small>
         </summary>
@@ -109,7 +109,7 @@ export default function ComputerObservationPanel({
             {elements.map((element) => (
               <div key={element.ref} className="inspector-row">
                 <code>{element.ref}</code>
-                <span>{element.role || 'element'} · {element.title ?? element.value ?? '—'}</span>
+                <span>{element.role || '元素'} · {element.title ?? element.value ?? '—'}</span>
                 <small>
                   {element.focused ? '已聚焦 ' : ''}
                   {element.editable ? '可编辑 ' : ''}

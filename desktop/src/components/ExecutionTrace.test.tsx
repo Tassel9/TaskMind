@@ -53,7 +53,7 @@ describe('ExecutionTrace', () => {
       }),
     ]
     const html = renderToStaticMarkup(<ExecutionTrace events={events} />)
-    expect(html).toContain('Step 1')
+    expect(html).toContain('模型步骤 1')
     expect(html).toContain('tool approval completed')
     expect(html).toContain('computer_type')
     expect(html).toContain('125ms')

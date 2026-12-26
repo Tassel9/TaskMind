@@ -1,10 +1,6 @@
 /** Computer Runtime 与权限的紧凑产品状态。 */
 
-import { leaseLabel } from '../api/computer'
-import type {
-  ComputerPermissionName,
-  ComputerStatus,
-} from '../api/computer'
+import type { ComputerStatus } from '../api/computer'
 import { StatusDot } from './ui'
 
 export default function ComputerStatusView({
@@ -13,15 +9,14 @@ export default function ComputerStatusView({
 }: {
   status: ComputerStatus | null
   loading?: boolean
-  onRequestPermission?: (permission: ComputerPermissionName) => void
 }): React.JSX.Element {
   if (loading && !status) return <div className="loading-inline"><span className="spinner" /> 正在检查电脑操作状态…</div>
   if (!status) return <div className="empty-inline empty-inline--error">无法获取电脑操作状态</div>
 
   const reason = status.reason === 'helper_not_found'
-    ? '未找到 Windows helper'
+    ? '未找到 Windows 电脑操作组件'
     : status.reason === 'helper_dependency_missing'
-      ? '缺少 helper 运行依赖'
+      ? '缺少电脑操作组件的运行依赖'
       : status.reason === 'unsupported_platform'
         ? `不支持当前平台（${status.platform}）`
         : status.reason
@@ -41,7 +36,9 @@ export default function ComputerStatusView({
               : reason ?? '运行时不可用'}
           </span>
         </div>
-        <small>{leaseLabel(status.lease)}</small>
+        <small>{status.lease?.busy
+          ? status.lease.owner_run_id ? `执行 ${status.lease.owner_run_id.slice(0, 8)} 占用中` : '占用中'
+          : '空闲'}</small>
       </div>
       {status.platform === 'win32' ? (
         <p className="empty-inline">Windows 上无需辅助功能或屏幕录制授权。</p>

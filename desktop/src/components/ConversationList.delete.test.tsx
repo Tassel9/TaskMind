@@ -48,7 +48,6 @@ describe('ConversationList 删除确认', () => {
         conversations={[makeConversation()]}
         selectedId="conv-1"
         onSelect={() => {}}
-        onNew={() => {}}
         onDelete={onDelete}
       />,
     )
@@ -65,7 +64,6 @@ describe('ConversationList 删除确认', () => {
         conversations={[makeConversation()]}
         selectedId="conv-1"
         onSelect={() => {}}
-        onNew={() => {}}
         onDelete={() => {}}
       />,
     )
@@ -99,7 +97,6 @@ describe('ConversationList 删除确认', () => {
         conversations={[makeConversation()]}
         selectedId="conv-1"
         onSelect={() => {}}
-        onNew={() => {}}
         onDelete={onDelete}
       />,
     )
@@ -136,7 +133,6 @@ describe('ConversationList 删除确认', () => {
         conversations={[makeConversation()]}
         selectedId="conv-1"
         onSelect={() => {}}
-        onNew={() => {}}
         onDelete={onDelete}
       />,
     )
@@ -155,7 +151,6 @@ describe('ConversationList 删除确认', () => {
         conversations={[makeConversation()]}
         selectedId="conv-1"
         onSelect={() => {}}
-        onNew={() => {}}
         onDelete={onDelete}
       />,
     )

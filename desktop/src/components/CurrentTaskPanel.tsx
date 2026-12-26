@@ -1,7 +1,9 @@
-/** 当前会话任务条：常驻显示主任务摘要，详细步骤按需展开。 */
+/** 任务步骤来自 Task，模型轮次和工具次数在执行详情中单独呈现。 */
 
 import type { Task, TaskStatus } from '../api/types'
+import { formatDuration, type ToolStepVM } from '../agent/turnPresentation'
 import { Icon } from './Icon'
+import './ConversationTurn.css'
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
   pending: '等待确认',
@@ -21,12 +23,6 @@ const STATUS_ORDER: Record<TaskStatus, number> = {
   cancelled: 5,
 }
 
-function progress(task: Task): { done: number; total: number; percent: number } {
-  const total = task.steps.length
-  const done = task.steps.filter((step) => step.status === 'done').length
-  return { done, total, percent: total > 0 ? Math.round((done / total) * 100) : 0 }
-}
-
 function currentStep(task: Task): string | null {
   return task.steps.find((step) => step.status === 'in_progress')?.title
     ?? task.steps.find((step) => step.status === 'blocked')?.title
@@ -41,61 +37,90 @@ export function orderConversationTasks(tasks: Task[]): Task[] {
   })
 }
 
-export default function CurrentTaskPanel({ tasks }: { tasks: Task[] }): React.JSX.Element | null {
+interface CurrentTaskPanelProps {
+  tasks: Task[]
+  runId?: string | null
+  statusLabel?: string | null
+  statusIcon?: 'alert' | 'pause' | null
+  terminal?: boolean
+  recentTools?: ToolStepVM[]
+}
+
+export default function CurrentTaskPanel({
+  tasks, runId, statusLabel, statusIcon, terminal, recentTools = [],
+}: CurrentTaskPanelProps): React.JSX.Element | null {
   const ordered = orderConversationTasks(tasks)
-  const current = ordered[0]
-  if (!current) return null
-  const currentProgress = progress(current)
-  const step = currentStep(current)
+  // 会话可包含先前已结束的任务，优先选择明确关联该次运行的任务。
+  const current = runId
+    ? ordered.find((task) => task.run_ids.includes(runId))
+      ?? ordered.find((task) => task.run_ids.length === 0 && task.status === 'active')
+    : ordered[0]
+  if (ordered.length === 0) return null
 
+  const steps = current?.steps ?? []
+  const done = steps.filter((step) => step.status === 'done').length
+  const progress = steps.length > 0 ? `已完成 ${done}/${steps.length} 步` : null
+  const step = current && !terminal ? currentStep(current) : null
+  const phase = step && (!statusLabel || statusLabel === '正在思考')
+    ? `当前步骤：${step}`
+    : statusLabel ?? (progress ? null : current?.title)
+  const summary = [progress, phase].filter(Boolean).join(' · ')
+
+  const visibleTasks = current ? [current, ...ordered.filter((task) => task !== current)] : ordered
   return (
-    <section className="current-task-panel" aria-label="当前会话任务">
-      <details>
-        <summary>
-          <span className={`current-task-panel__icon current-task-panel__icon--${current.status}`}>
-            <Icon name="runs" size={15} />
+    <details className="tm-task" aria-label="当前会话任务">
+      <summary>
+        {steps.length > 0 && steps.length <= 10 ? (
+          <span className="tm-task-bars" aria-hidden="true">
+            {steps.map((item) => <i key={item.id} data-done={item.status === 'done'} />)}
           </span>
-          <div className="current-task-panel__identity">
-            <small>当前任务 · {STATUS_LABEL[current.status]}</small>
-            <strong>{current.title}</strong>
-            {step ? <span>当前步骤：{step}</span> : null}
+        ) : !statusIcon && <Icon name="runs" size={16} />}
+        {statusIcon && <Icon name={statusIcon} size={15} />}
+        <span>{summary || '会话任务'}</span>
+        <Icon name="chevronDown" size={14} />
+      </summary>
+      <div className="tm-task-list">
+        {recentTools.length > 0 && (
+          <div className="tm-task-tools">
+            <strong>最近操作</strong>
+            <ol>
+              {recentTools.slice(-3).map((tool) => {
+                const pending = tool.state === 'active' || tool.state === 'waiting'
+                const label = tool.name === 'computer_type' && tool.durationMs == null ? '输入文本' : tool.label
+                return (
+                  <li key={tool.id}>
+                    <div>
+                      {label}
+                      {tool.approval === 'denied' && <small>审批已拒绝</small>}
+                      {pending && terminal && <small>未收到回执</small>}
+                      {tool.durationMs != null && <small>{formatDuration(tool.durationMs)}</small>}
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
           </div>
-          <div className="current-task-panel__progress">
-            <span>{currentProgress.total > 0 ? `${currentProgress.done}/${currentProgress.total}` : '暂无步骤'}</span>
-            <i><b style={{ width: `${currentProgress.percent}%` }} /></i>
+        )}
+        {ordered.length > 1 && <small>{ordered.length} 个任务</small>}
+        {visibleTasks.map((task) => (
+          <div key={task.id}>
+            <strong>{task.title}</strong>
+            <small>{task === current ? '当前任务 · ' : ''}{STATUS_LABEL[task.status]}</small>
+            {task.goal && <p>{task.goal}</p>}
+            <ol>
+              {task.steps.map((item) => (
+                <li key={item.id}>
+                  <span aria-label={STEP_LABEL[item.status]} role="img">{STEP_MARK[item.status]}</span>
+                  <div>{item.title}{item.note && <small>{item.note}</small>}</div>
+                </li>
+              ))}
+            </ol>
           </div>
-          {ordered.length > 1 ? <span className="current-task-panel__count">{ordered.length} 个任务</span> : null}
-          <Icon name="chevronDown" size={15} />
-        </summary>
-
-        <div className="current-task-panel__body">
-          {ordered.map((task) => {
-            const taskProgress = progress(task)
-            return (
-              <details key={task.id} className="current-task-item">
-                <summary>
-                  <div><strong>{task.title}</strong><span>{STATUS_LABEL[task.status]}</span></div>
-                  <span>{taskProgress.total > 0 ? `${taskProgress.done}/${taskProgress.total}` : '无步骤'}</span>
-                  <Icon name="chevronDown" size={14} />
-                </summary>
-                <div className="current-task-item__details">
-                  {task.goal ? <p>{task.goal}</p> : task.description ? <p>{task.description}</p> : null}
-                  {task.steps.length > 0 ? (
-                    <ol>
-                      {task.steps.map((taskStep) => (
-                        <li key={taskStep.id} className={`current-task-step current-task-step--${taskStep.status}`}>
-                          <span>{taskStep.status === 'done' ? '✓' : taskStep.status === 'blocked' ? '!' : taskStep.status === 'in_progress' ? '→' : '·'}</span>
-                          <div><strong>{taskStep.title}</strong>{taskStep.note ? <small>{taskStep.note}</small> : null}</div>
-                        </li>
-                      ))}
-                    </ol>
-                  ) : <span className="empty-inline">该任务还没有拆分步骤。</span>}
-                </div>
-              </details>
-            )
-          })}
-        </div>
-      </details>
-    </section>
+        ))}
+      </div>
+    </details>
   )
 }
+
+const STEP_LABEL = { done: '已完成', blocked: '受阻', in_progress: '进行中', todo: '待执行' }
+const STEP_MARK = { done: '✓', blocked: '!', in_progress: '→', todo: '·' }

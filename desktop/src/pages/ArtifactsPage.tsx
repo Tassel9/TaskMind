@@ -2,13 +2,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
 import { listArtifacts } from '../api/artifacts'
+import { listRuns } from '../api/runs'
+import type { Run } from '../api/types'
 import ArtifactList from '../components/ArtifactList'
 import { EmptyState, ErrorState, LoadingState } from '../components/PageStates'
 import { PageShell } from '../components/PageShell'
 import { rpcClient } from '../rpc'
 
 /** 最近交付物页面；Artifact 内容不进 Renderer，只展示公开 metadata。 */
-export default function ArtifactsPage(): React.JSX.Element {
+export default function ArtifactsPage({ onOpenRun }: { onOpenRun?: (id: string) => void }): React.JSX.Element {
   const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: ['artifacts'],
@@ -16,9 +18,18 @@ export default function ArtifactsPage(): React.JSX.Element {
     refetchInterval: 5000,
   })
 
+  // 复用执行历史列表，避免为每个文件单独请求一份轨迹。
+  const runs = useQuery({
+    queryKey: ['runs'],
+    queryFn: () => listRuns({ limit: 100 }),
+    enabled: Boolean(query.data?.length),
+    refetchInterval: 5000,
+  })
+
   useEffect(
     () => rpcClient.on('artifact.created', () => {
       void queryClient.invalidateQueries({ queryKey: ['artifacts'] })
+      void queryClient.invalidateQueries({ queryKey: ['runs'] })
     }),
     [queryClient],
   )
@@ -26,6 +37,8 @@ export default function ArtifactsPage(): React.JSX.Element {
   return (
     <ArtifactsView
       artifacts={query.data ?? []}
+      runs={runs.isError ? [] : runs.data}
+      onOpenRun={onOpenRun}
       pending={query.isPending}
       error={query.isError ? String(query.error) : null}
       onRetry={() => void query.refetch()}
@@ -35,11 +48,15 @@ export default function ArtifactsPage(): React.JSX.Element {
 
 export function ArtifactsView({
   artifacts,
+  runs,
+  onOpenRun,
   pending = false,
   error = null,
   onRetry,
 }: {
   artifacts: Awaited<ReturnType<typeof listArtifacts>>
+  runs?: Run[]
+  onOpenRun?: (id: string) => void
   pending?: boolean
   error?: string | null
   onRetry?: () => void
@@ -47,8 +64,7 @@ export function ArtifactsView({
   return (
     <PageShell
       title="交付物"
-      subtitle="查看 TaskMind 在各项工作中交付的文件与链接。"
-      maxWidth={1360}
+      subtitle="按日期查看已登记的文件与链接，打开对应执行可查阅核验明细。"
     >
       <div className="artifacts-page">
         {error ? (
@@ -62,7 +78,7 @@ export function ArtifactsView({
             icon="artifacts"
           />
         ) : (
-          <ArtifactList artifacts={artifacts} />
+          <ArtifactList artifacts={artifacts} runs={runs} onOpenRun={onOpenRun} />
         )}
       </div>
     </PageShell>

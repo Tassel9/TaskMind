@@ -1,0 +1,41 @@
+/* Electron 主进程限制内容高度在 220–560px，长审批仅滚动正文。 */
+body.approval-app { padding: 10px; }
+.approval-app .floating-approval {
+  min-height: 200px;
+  max-height: 540px;
+  border-radius: 12px;
+  background: #fff;
+  border-color: #dedede;
+  box-shadow: 0 3px 10px rgb(0 0 0 / 6%);
+  color: var(--text);
+}
+.approval-app .floating-approval__bar,
+.approval-app .floating-approval__actions {
+  flex: none;
+  background: #f6f6f6;
+  border-color: #e5e5e5;
+}
+.approval-app .floating-approval__brand,
+.approval-app .floating-approval__btn { font-size: 14px; }
+.approval-app .floating-approval__body {
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.approval-app .floating-approval__actions { margin-top: 0; padding: 12px 16px; }
+.approval-app .floating-approval__waiting,
+.approval-app .floating-approval__eyebrow,
+.approval-app .floating-approval__details,
+.approval-app .floating-approval__tech,
+.approval-app .floating-approval__json,
+.approval-app .floating-approval__error code { font-size: 12px; color: var(--text-secondary); }
+.approval-app .floating-approval__error code,
+.approval-app .floating-approval__status { background: #f6f6f6; color: var(--text); }
+.approval-app .floating-approval__status-dot { background: #292929; }
+.approval-app .floating-approval__status--danger { border-left: 3px solid var(--text); }
+.approval-app .floating-approval__summary { white-space: pre-wrap; }
+.approval-app .floating-approval__btn--allow { background: #292929; color: #fff; }
+@media (prefers-reduced-motion: reduce) {
+  .approval-app .floating-approval__status-dot { animation: none; }
+}

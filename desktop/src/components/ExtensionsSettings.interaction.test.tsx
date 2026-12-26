@@ -60,13 +60,13 @@ async function openSettings(servers: ManagedMCPServer[] = []): Promise<void> {
     }
   })
   render(<QueryClientProvider client={client}><ExtensionsSettings /></QueryClientProvider>)
-  fireEvent.click(button(/MCP Servers/))
+  fireEvent.click(button(/MCP 服务/))
   await screen.findByText('配置文件')
 }
 
 function newServer(): void {
   fireEvent.click(button('手动添加 MCP'))
-  change('Server 名称', 'ping')
+  change('服务名称', 'ping')
   change('启动命令', file)
   change('参数（每行一个）', '--stdio')
 }
