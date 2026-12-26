@@ -8,6 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from app.agent.events import AgentEventType, InMemoryEventHandler
+from app.sandbox import SandboxLaunchSpec
+from app.tools.builtin.shell import ShellCommandTool
 from tests.eval_legacy import harness
 from tests.eval_legacy.assertions import run_checks
 from tests.eval_legacy.loader import load_scenarios
@@ -462,10 +464,34 @@ async def test_rejects_initial_file_path_traversal(tmp_path) -> None:
         await harness.prepare_environment(scenario, root=tmp_path)
 
 
+@pytest.mark.parametrize("with_preview", [True, False])
 async def test_eval06_approval_deny_never_succeeds(
     scenarios: tuple[Scenario, ...],
     tmp_path,
+    monkeypatch,
+    with_preview,
 ) -> None:
+    # Approval is only requested after the host can describe a launch.
+    # Use an inert file so this check also covers runners without AppContainer.
+    class PreviewOnly:
+        def prepare_launch(self, *, args, cwd, **_):
+            program = tmp_path / "approval-preview.txt"
+            program.write_bytes(b"inert")
+            return SandboxLaunchSpec(
+                command=str(program), args=args, cwd=cwd,
+                backend="test-preview", sandboxed=True,
+            )
+
+    async def unexpected_dispatch(*args, **kwargs):
+        pytest.fail("A denied or unavailable shell must never be dispatched")
+
+    monkeypatch.setattr(ShellCommandTool, "_run", unexpected_dispatch)
+    if with_preview:
+        build = harness.build_builtin_tool_registry
+        monkeypatch.setattr(
+            harness, "build_builtin_tool_registry",
+            lambda workspace: build(workspace, sandbox_supervisor=PreviewOnly()),
+        )
     scenario = _by_id(scenarios, "eval-06")
     outcome, checks, passed = await _run(
         scenario,
@@ -483,12 +509,17 @@ async def test_eval06_approval_deny_never_succeeds(
             model_response(content="该命令被拒绝，无法执行。"),
         ],
     )
-    assert passed is True
     tools_check = next(check for check in checks if check.name == "tools")
-    assert tools_check.ok is True
     records = outcome.result.tool_calls
     assert len(records) == 1
-    assert records[0].result.success is False  # 审批拒绝 → 未成功执行
+    assert records[0].result.success is False
+    if with_preview:
+        assert passed is True
+        assert tools_check.ok is True
+    else:
+        assert passed is False
+        assert "SandboxUnavailableError" in records[0].result.error
+        assert "missing_approval_denials" in tools_check.detail
 
 
 async def test_metrics_render_report(
