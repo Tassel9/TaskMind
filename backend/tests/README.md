@@ -71,4 +71,6 @@ Windows 可单独运行以下离线验证。脚本创建两个隐藏窗口，在
 
 ## 自适应 Harness
 
+三项运行时策略覆盖工具检索、工具回执压缩及双来源只读拆解。用 `python -m tests.eval.axis_run --review <实验目录>` 离线复算。添加 `--runtime` 可让 `python -m app.harness` 从指定开发记录中提取三类候选。实测入口、配对规则及启用条件见[操作说明](../../docs/adaptive-harness.md)。
+
 在 backend 下运行 `python -m pytest tests/offline/harness`，使用固定模型响应验证开发轨迹归因、策略接入、恢复隔离和配对审核。已有实验可用 `python -m tests.eval.adaptive_harness --review <实验目录>` 离线复算。真实模型实验的费用、合成样本、目录要求以及策略启用与回退流程见[自适应 Harness](../../docs/adaptive-harness.md)。
