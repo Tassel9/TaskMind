@@ -14,7 +14,7 @@ export interface DeliveryDraft {
 }
 
 const OUTPUT = /新建|创建|生成|写入|写到|保存为|输出到|发布|\b(?:create|write|save|publish)\b/i
-const PRIVATE = /(?:无需|不要|不必|不需要|禁止|不)\s*发布|\b(?:do not|don't|without|no)\s+publish(?:ing)?\b/i
+const PRIVATE = /(?:无需|禁止|严禁|勿|别|不(?:要|必|需要?|用|得|能|可|准|允许)?)\s*(?:(?:对外|自动|公开|直接|擅自|自行|立即|再)\s*)*发布|\b(?:do not|don['’]t|without|no|never)\s+publish(?:ing)?\b/i
 const QUESTION = /[?？]|如何|怎么|举例|示例|假设|请解释|教程|\b(?:how|example|tutorial)\b/i
 const FILE = /(?:^|[\s，。；、,;“‘"'(\x60])([\w\p{Script=Han}./\\-]{1,260}\.[a-zA-Z][a-zA-Z0-9]{0,11})(?!\w)/gu
 // 仅拆分句首及目录后的连写动词，保留目录、引号及文件名中的“汇总”等字样。
@@ -29,7 +29,7 @@ export function suggestDelivery(content: string): { prompt: boolean; draft: Deli
   const column = /(?:的|[\s“‘"'\x60])([\w\p{Script=Han}-]{1,128})["”’'\x60]?\s*列/u.exec(content)?.[1]
     ?? /\bcolumn\s+["'\x60]?([\w-]{1,128})/i.exec(content)?.[1] ?? ''
   const csv = input && /合计\s*=|求和|\bsum\b/i.test(content)
-  const publish = /发布|\bpublish\b/i.test(content)
+  const publish = /发布|\bpublish\b/i.test(spaced.replace(FILE, ' '))
   return {
     prompt: files.length >= 2 && OUTPUT.test(content) && !QUESTION.test(content)
       && !/不(?:要|必|用|需)?(?:新建|创建|写入|生成|保存)/.test(content),

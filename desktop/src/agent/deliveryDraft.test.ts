@@ -5,6 +5,38 @@ import { prepareDelivery, suggestDelivery } from './deliveryDraft'
 const goal = '请汇总sales.csv的amount列，按“合计=整数”格式在根目录新建report.md，不发布。'
 
 describe('发送前核验草稿', () => {
+  it.each([
+    '请汇总 sales.csv 的 amount 列，生成 report.md，请勿发布。',
+    '请汇总 sales.csv 的 amount 列，不发布，只生成 report.md。',
+    '请汇总 sales.csv 的 amount 列，生成 report.md，禁止发布。',
+    '请汇总 sales.csv 的 amount 列，生成 report.md，不对外发布。',
+    '请汇总 sales.csv 的 amount 列，不要自动发布，只生成 report.md。',
+    '请勿发布，只汇总 sales.csv 的 amount 列，生成 report.md。',
+    'Sum column amount in sales.csv, create report.md and never publish it.',
+  ])('预填明确禁止发布的要求 %s', (text) => {
+    const { draft, prompt } = suggestDelivery(text)
+    expect(prompt).toBe(true)
+    expect(draft.publication).toBe('private')
+    expect(prepareDelivery(draft)).toMatchObject({ path: 'report.md', publish: false })
+  })
+
+  it.each([
+    '不发布，只生成 report.md。',
+    '请勿发布，只生成 report.md。',
+    '不对外发布，只生成 report.md。',
+    '生成 report.md，不要自动发布。',
+    '生成 report.md，不对外发布。',
+  ])('单文件请求保留原文并预填不发布 %s', (text) => {
+    const { draft, prompt } = suggestDelivery(text)
+    expect(prompt).toBe(false)
+    expect(prepareDelivery(draft)).toMatchObject({ path: 'report.md', publish: false })
+  })
+
+  it('不从文件名推断发布意图', () => {
+    const { draft } = suggestDelivery('汇总 发布.csv 的金额列，生成 发布.md。')
+    expect(draft.publication).toBe('any')
+  })
+
   it('连写的输入和列名、禁止发布与新建都能预填', () => {
     const { draft, prompt } = suggestDelivery(goal)
     expect(prompt).toBe(true)

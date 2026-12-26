@@ -72,6 +72,45 @@ def test_conflicting_requirements_and_unrelated_text():
         assert parse_delivery_requirement(text) is None
 
 
+@pytest.mark.parametrize(
+    "request_text",
+    [
+        "请汇总 sales.csv 的 amount 列，生成 report.md，请勿发布。",
+        "请汇总 sales.csv 的 amount 列，不发布，只生成 report.md。",
+        "请汇总sales.csv的amount列，按“合计=整数”格式新建report.md，不发布。",
+        "请汇总 sales.csv 的 amount 列，不要发布，生成 report.md 并发布。",
+        "请汇总 sales.csv 的 amount 列，生成 report.md，不对外发布。",
+        "请勿发布，只汇总 sales.csv 的 amount 列，生成 report.md。",
+        "不发布，只生成 report.md。",
+        "请勿发布，只生成 report.md。",
+        "不对外发布，只生成 report.md。",
+        "生成 report.md，不要自动发布。",
+        "生成 report.md，不对外发布。",
+        "生成 report.md 并发布，请勿发布。",
+        "请新建 report.md，禁止发布。",
+        "Create report.md and never publish it.",
+    ],
+)
+async def test_negative_publication_instruction_blocks_unsolicited_publish(
+    env, request_text
+):
+    parsed = parse_delivery_requirement(request_text)
+    assert parsed and parsed.publish is False
+    assert parsed.csv_sum is None
+    runtime, _ = env.runtime(batch(write("合计=30"), PUBLISH))
+    result = await runtime.run(request_text)
+    assert not result.tool_calls[-1].result.success
+    assert statuses(result)["publication"] == "satisfied"
+    assert not await env.store.list(run_id=result.run_id)
+
+
+def test_no_positive_publication_inference_from_csv_prefix_or_paths():
+    goal = parse_delivery_requirement(
+        "汇总 不发布.csv 的 发布 列，生成 发布.md。"
+    )
+    assert goal and goal.publish is None
+
+
 @pytest.mark.parametrize("explicit", [True, False])
 async def test_compound_without_contract_never_reads_source(env, monkeypatch, explicit):
     def forbidden(*args):

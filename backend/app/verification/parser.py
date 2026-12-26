@@ -29,34 +29,50 @@ _SKIP = re.compile(
     re.I,
 )
 _NO_PUBLISH = re.compile(
-    r"(?:无需|不要|不必|不需要|禁止|不)\s*发布|"
-    r"\b(?:do not|don't|without|no)\s+publish(?:ing)?\b",
+    r"(?:请\s*)?(?:无需|禁止|严禁|勿|别|不(?:要|必|需要?|用|得|能|可|准|允许)?)\s*"
+    r"(?:(?:对外|自动|公开|直接|擅自|自行|立即|再)\s*)*发布|"
+    r"\b(?:do not|don['’]t|without|no|never)\s+publish(?:ing)?\b",
     re.I,
 )
 _PUBLISH = re.compile(r"发布|\bpublish\b", re.I)
 _CSV_TASK = re.compile(
     r"^(?:(?:请|麻烦|帮我)\s*)*(?:汇总|合计|统计|计算|求和)\s*"
     r"""["“‘']?[\w./\\-]+\.csv["”’']?(?=\s|的|，|,)"""
-    r"[^。！？\n]{0,160}?(?P<action>新建|创建|写入|生成|保存为)\s*"
+    r"(?P<instructions>[^。！？\n]{0,160}?)(?P<action>新建|创建|写入|生成|保存为)\s*"
     r"""["“‘']?(?P<path>[\w./\\-]+\.[a-zA-Z0-9]{1,12})["”’']?"""
     r"(?=$|[\s，,。；;（(：:]|\.$)",
     re.I,
 )
 
 
+def _private_prefix(text: str) -> tuple[str, bool]:
+    """允许先说明不发布，再指定输出。前缀不能授予发布权限。"""
+    prefix = _NO_PUBLISH.match(text)
+    if not prefix:
+        return text, False
+    command = text[prefix.end() :].lstrip(" \t\r\n，,。；;")
+    return re.sub(r"^(?:只|仅)(?:需|要)?\s*", "", command), True
+
+
 def parse_csv_task(text: str) -> DeliveryRequirement | None:
     """识别复合指令中的单一输出。不从自然语言授予读取输入的权限。"""
     text = text.strip().replace("\x60", "")
-    if _SKIP.search(text) or len(_OTHER_FILE.findall(text)) != 2:
+    if _SKIP.search(text):
         return None
+    text, private = _private_prefix(text)
     match = _CSV_TASK.match(text)
     if not match or re.search(r"不(?:要|必|用|需)?(?:新建|创建|写入|生成|保存)", text):
         return None
     tail = text[match.end():]
-    forbidden = _NO_PUBLISH.search(tail)
-    publish = bool(_PUBLISH.search(_NO_PUBLISH.sub("", tail)))
-    if forbidden and publish:
+    # 禁止发布可以写在操作前。授权仍只从输出路径后的指令判断。
+    forbidden = (
+        private or _NO_PUBLISH.search(match["instructions"]) or _NO_PUBLISH.search(tail)
+    )
+    # “sales.csv的金额列”中的“的”紧跟扩展名，不能依赖英文单词边界。
+    files = re.sub(r"(?i)\.csv(?=的)", ".csv ", text) if forbidden else text
+    if len(_OTHER_FILE.findall(files)) != 2:
         return None
+    publish = not forbidden and bool(_PUBLISH.search(tail))
     try:
         return DeliveryRequirement(
             path=match["path"],
@@ -70,10 +86,11 @@ def parse_csv_task(text: str) -> DeliveryRequirement | None:
 
 
 def parse_delivery_requirement(text: str) -> DeliveryRequirement | None:
-    request = _REQUEST.match(text.strip())
+    command, private = _private_prefix(text.strip())
+    request = _REQUEST.match(command)
     if not request:
         return parse_csv_task(text)
-    tail = text.strip()[request.end() :]
+    tail = command[request.end() :]
     # 文件名和指定正文都是数据。正文中出现“发布”、问号或路径不改变要求。
     content = _EXACT.search(tail)
     rest = _EXACT.sub("", tail, count=1)
@@ -81,11 +98,9 @@ def parse_delivery_requirement(text: str) -> DeliveryRequirement | None:
         return None
     action = request["action"].lower()
     publish_only = action in {"发布", "publish"}
-    no_publish = _NO_PUBLISH.search(rest)
+    no_publish = private or _NO_PUBLISH.search(rest)
     rest = _NO_PUBLISH.sub("", rest)
-    publish = publish_only or bool(_PUBLISH.search(rest))
-    if publish and no_publish:
-        return None
+    publish = not no_publish and (publish_only or bool(_PUBLISH.search(rest)))
     exact = (
         next((s for s in content.groups() if s is not None), None) if content else None
     )
