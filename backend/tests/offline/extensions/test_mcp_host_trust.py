@@ -9,13 +9,14 @@ from unittest.mock import Mock
 
 import pytest
 
+from app.mcp.client import StdioMCPClient
 from app.mcp.config import MCPConfigurationStore, load_mcp_settings
 from app.mcp.errors import MCPConfigurationError
 from app.mcp.manager import MCPClientManager
 from app.mcp.models import MCPServerConfig, MCPServerState
 from app.mcp.trust import host_execution
 from app.models.types import ToolCall
-from app.sandbox import SandboxConfig, SandboxSupervisor
+from app.sandbox import SandboxConfig, SandboxSupervisor, SandboxUnavailableError
 from app.tools.approval import AutoApproveGate
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
@@ -120,3 +121,92 @@ async def test_invalid_legacy_config_does_not_echo_sensitive_values(tmp_path):
     with pytest.raises(MCPConfigurationError) as error:
         await load_mcp_settings(path)
     assert "PRIVATE" not in str(error.value)
+
+
+async def test_other_changes_preserve_omitted_legacy_fields(tmp_path):
+    store = MCPConfigurationStore(tmp_path / "mcp.json")
+    legacy = [
+        {"name": "legacy", "command": "npx"},
+        {"name": "partial", "command": "demo", "sandbox": {"network": "denied"}},
+    ]
+    store.path.write_text(json.dumps({"servers": legacy}), encoding="utf-8")
+    server = config()
+    await store.add(server)
+    assert json.loads(store.path.read_text("utf-8"))["servers"][:2] == legacy
+    await store.delete(server.name)
+    await store.set_enabled("legacy", enabled=False)
+    assert json.loads(store.path.read_text("utf-8"))["servers"] == [
+        {**legacy[0], "enabled": False},
+        legacy[1],
+    ]
+
+
+async def test_effective_sdk_environment_bound_before_discovery(tmp_path, monkeypatch):
+    key = "APPDATA" if sys.platform == "win32" else "SHELL"
+    server = config()
+    supervisor = SandboxSupervisor(tmp_path)
+    store = MCPConfigurationStore(tmp_path / "mcp.json")
+    await store.add(server)
+    monkeypatch.setenv(key, "secret-sdk-value")
+    old = host_execution(server, supervisor)
+    assert "secret-sdk-value" not in old.model_dump_json()
+    await store.confirm_host(server.name, old.signature)
+    override = server.model_copy(update={"env": {key: "fixed"}})
+    fixed = host_execution(override, supervisor)
+    monkeypatch.setenv(key, "changed-sdk-value")
+    assert host_execution(override, supervisor) == fixed
+    assert host_execution(server, supervisor).signature != old.signature
+    launch = Mock(side_effect=AssertionError("unapproved launch"))
+    monkeypatch.setattr("app.mcp.client.stdio_client", launch)
+    manager = MCPClientManager(
+        (server,), sandbox_supervisor=supervisor, host_confirmed=store.host_confirmed
+    )
+    (status,) = await manager.start(ToolRegistry())
+    assert status.state == MCPServerState.FAILED and "宿主启动权限" in status.error
+    launch.assert_not_called()
+
+
+async def test_changed_script_requires_new_trust_and_new_process(tmp_path, monkeypatch):
+    service = tmp_path / "service"
+    service.mkdir()
+    script = service / "server.py"
+    fixture = Path(config().args[0]).read_bytes()
+    script.write_bytes(fixture + b"\n# version A\n")
+    server = config().model_copy(update={"cwd": "service", "args": ("-u", "server.py")})
+    supervisor = SandboxSupervisor(tmp_path)
+    store = MCPConfigurationStore(tmp_path / "mcp.json")
+    await store.add(server)
+    old = host_execution(server, supervisor)
+    await store.confirm_host(server.name, old.signature)
+    client = StdioMCPClient(
+        server, sandbox_supervisor=supervisor, host_confirmed=store.host_confirmed
+    )
+    await client.start()
+    try:
+        script.write_bytes(fixture + b"\n# version B\n")
+        new = host_execution(server, supervisor)
+        assert old.program_sha256 == new.program_sha256
+        assert old.signature != new.signature
+        assert "version B" not in new.model_dump_json()
+        with monkeypatch.context() as patch:
+            launch = Mock(side_effect=AssertionError("unapproved launch"))
+            patch.setattr("app.mcp.client.stdio_client", launch)
+            manager = MCPClientManager(
+                (server,),
+                sandbox_supervisor=supervisor,
+                host_confirmed=store.host_confirmed,
+            )
+            (status,) = await manager.start(ToolRegistry())
+            assert status.state == MCPServerState.FAILED
+            assert "宿主启动权限" in status.error
+            launch.assert_not_called()
+        await store.confirm_host(server.name, new.signature)
+        with pytest.raises(SandboxUnavailableError, match="重启"):
+            await client.call_tool("echo", {"text": "stale process"})
+    finally:
+        await client.close()
+    await client.start()
+    try:
+        assert "new process" in await client.call_tool("echo", {"text": "new process"})
+    finally:
+        await client.close()

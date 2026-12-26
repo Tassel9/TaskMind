@@ -211,7 +211,8 @@ class MCPConfigurationStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = (
             json.dumps(
-                settings.model_dump(mode="json"),
+                # Do not materialize defaults on unrelated legacy entries.
+                settings.model_dump(mode="json", exclude_unset=True),
                 ensure_ascii=False,
                 indent=2,
             )

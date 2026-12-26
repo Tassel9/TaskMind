@@ -64,22 +64,27 @@ class StdioMCPClient:
         self.config = config
         self.sandbox_supervisor = sandbox_supervisor
         self._host_confirmed = host_confirmed
+        self._started_host_signature: str | None = None
         self.handshake_ok: bool | None = None
         self._stack: AsyncExitStack | None = None
         self._session: ClientSession | None = None
         self.launch_spec: SandboxLaunchSpec | None = None
 
-    def _check_host(self, spec: SandboxLaunchSpec) -> None:
+    def _check_host(self, spec: SandboxLaunchSpec) -> str | None:
         if spec.backend != "host":
-            return
+            return None
         assert self.sandbox_supervisor is not None
         identity = host_execution(self.config, self.sandbox_supervisor)
+        signature = identity.signature
+        if self._started_host_signature and signature != self._started_host_signature:
+            raise SandboxUnavailableError("宿主启动身份已变化，请重新确认并重启服务")
         if (
             identity.launch_sha256 != digest(spec.model_dump(mode="json"))
             or self._host_confirmed is None
-            or not self._host_confirmed(self.config.name, identity.signature)
+            or not self._host_confirmed(self.config.name, signature)
         ):
             raise SandboxUnavailableError("请先在扩展设置中确认该程序的宿主启动权限")
+        return signature
 
     def execution_info(self, name: str, arguments: dict[str, Any]) -> ExecutionInfo:
         if not self.sandbox_supervisor or not self.launch_spec:
@@ -97,7 +102,7 @@ class StdioMCPClient:
         try:
             spec = self._prepare_launch()
             assert self.sandbox_supervisor is not None
-            self._check_host(spec)
+            host_signature = self._check_host(spec)
             verify_launch(spec)
             launch = stack.enter_context(
                 activate(
@@ -132,6 +137,7 @@ class StdioMCPClient:
         self._stack = stack
         self._session = session
         self.launch_spec = launch
+        self._started_host_signature = host_signature
 
     async def list_tools(self) -> tuple[MCPRemoteTool, ...]:
         """发现服务器暴露的全部工具。"""
@@ -182,6 +188,7 @@ class StdioMCPClient:
         stack = self._stack
         self._stack = None
         self._session = None
+        self._started_host_signature = None
         if stack is not None:
             await stack.aclose()
 
