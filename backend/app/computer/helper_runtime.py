@@ -439,6 +439,11 @@ class ComputerHelperRuntime:
         verification_status = VerificationStatus(
             result.get("verification_status", VerificationStatus.UNVERIFIED)
         )
+        # Only the helper can attest which element it actually read back.
+        # This also covers calls that used the focused element implicitly.
+        receipt_ref = result.get("element_ref")
+        if receipt_ref != target_ref:
+            verification_status = VerificationStatus.UNVERIFIED
         return ActionResult(
             success=verification_status is not VerificationStatus.MISMATCH,
             action=ActionName.TYPE,
@@ -451,8 +456,10 @@ class ComputerHelperRuntime:
             execution_mode=result.get("execution_mode") or "background",
             metadata={
                 "characters": result.get("characters", 0),
-                "element_ref": result.get("element_ref", target_ref),
-                "evidence": result.get("evidence", {}),
+                "element_ref": receipt_ref,
+                "evidence": (
+                    result.get("evidence", {}) if receipt_ref == target_ref else {}
+                ),
             },
         )
 

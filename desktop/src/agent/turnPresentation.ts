@@ -170,7 +170,7 @@ export function toolDoneLabel(name: string, args: unknown, ok: boolean, output: 
     }
     case 'computer_observe': return '已检查目标窗口'
     case 'computer_type': {
-      const status = inputStatus(output)
+      const status = inputStatus(output, args)
       if (status === 'verified') return '已核对目标字段'
       if (status === 'mismatch') return '目标字段值不匹配'
       return '目标字段待核实'
@@ -223,11 +223,15 @@ function parseObject(value: string | null): Record<string, unknown> | null {
 }
 
 /** 只接受本次 type 绑定的回读。窗口在前台或一次普通观察均无法确认控件值。 */
-function inputStatus(output: string | null): 'verified' | 'unverified' | 'mismatch' {
+function inputStatus(output: string | null, args: unknown): 'verified' | 'unverified' | 'mismatch' {
   const data = parseObject(output)
   const metadata = data?.metadata as Record<string, unknown> | undefined
   const evidence = metadata?.evidence as Record<string, unknown> | undefined
   if (!data?.observation_id || evidence?.same_target !== true) return 'unverified'
+  const ref = argValue(args, 'element_ref')?.trim()
+  if (typeof metadata?.element_ref !== 'string' || !metadata.element_ref.trim() ||
+      (ref !== undefined && ref !== metadata.element_ref) ||
+      evidence.mode !== (argValue(args, 'mode') ?? 'insert')) return 'unverified'
   if (data.delivery_status !== 'delivered' &&
       !(data.delivery_status === 'not_applicable' && data.method === 'already_matched')) return 'unverified'
   if (data.verification_status === 'verified' && evidence.value_matches === true &&
@@ -464,7 +468,7 @@ export function buildTurnView(
             tools[idx].errorCode = event.tool_result.error
             targetApp = targetFromOutput(event.tool_result.output) ?? targetApp
             if (name === 'computer_type') {
-              tools[idx].verification = ok ? inputStatus(event.tool_result.output) : 'unverified'
+              tools[idx].verification = ok ? inputStatus(event.tool_result.output, tools[idx].details) : 'unverified'
               if (tools[idx].verification === 'mismatch') tools[idx].state = 'failed'
             } else if (COMPUTER_TOOLS.has(name)) {
               const verification = parseVerificationStatus(event.tool_result.output)

@@ -92,7 +92,11 @@ class ComputerInputChecks:
         if not result.success:
             return
         data = _object(result.output)
-        evidence = _object(_object(data.get("metadata")).get("evidence"))
+        metadata = _object(data.get("metadata"))
+        evidence = _object(metadata.get("evidence"))
+        receipt_ref = metadata.get("element_ref")
+        arguments = _object(call.arguments)
+        requested_ref = arguments.get("element_ref")
         status = data.get("verification_status")
         self.needs_observation = (
             status == "unverified" and data.get("delivery_status") == "delivered"
@@ -100,8 +104,17 @@ class ComputerInputChecks:
         if (
             not observed
             or data.get("observation_id") != observed
+            or not isinstance(receipt_ref, str)
+            or not receipt_ref.strip()
+            or (
+                requested_ref is not None
+                and (
+                    not isinstance(requested_ref, str)
+                    or requested_ref.strip() != receipt_ref
+                )
+            )
             or evidence.get("same_target") is not True
-            or evidence.get("mode") != _object(call.arguments).get("mode", "insert")
+            or evidence.get("mode") != arguments.get("mode", "insert")
             or not (
                 data.get("delivery_status") == "delivered"
                 or data.get("delivery_status") == "not_applicable"

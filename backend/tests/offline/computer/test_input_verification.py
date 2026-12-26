@@ -18,7 +18,7 @@ from app.computer.win_helper import windows_api
 from app.computer.win_helper.handlers import handle_type_text
 from app.computer.win_helper.state import SessionState
 from app.computer.win_helper.uia_tree import _build_element_info, read_runtime_id
-from app.models.types import Message, MessageRole, ToolCall
+from app.models.types import Message, MessageRole, ToolCall, ToolResult
 from app.tools import (
     ApprovalDecision,
     ApprovalRequest,
@@ -303,6 +303,60 @@ async def test_unknown_status_blocks_newer_success_claim_and_done_step():
         {"status": "completed"},
     ]:
         assert check.rejection(ToolCall(id="test", name="task_update", arguments=args))
+
+
+@pytest.mark.parametrize("receipt_ref", ["e3", "", None])
+async def test_conflicting_or_missing_receipt_target_cannot_confirm(receipt_ref):
+    receipt = {
+        "delivery_status": "delivered",
+        "verification_status": "verified",
+        "evidence": {"mode": "replace", "same_target": True, "value_matches": True},
+    }
+    if receipt_ref is not None:
+        receipt["element_ref"] = receipt_ref
+    result, stub, _, _ = await run_input(receipt, repeat=True)
+    assert [name for name, _ in stub.calls].count("type_text") == 1
+    assert result.verification.status == "unknown" and not result.learnable
+    payload = json.loads(result.tool_calls[1].result.output)
+    assert payload["verification_status"] == "unverified"
+    assert payload["metadata"]["element_ref"] == receipt_ref
+    assert not payload["metadata"]["evidence"]
+
+    # The helper also resolves an implicit focused element before dispatch.
+    implicit = await _runtime(StubHelperClient(result=receipt)).type(
+        "465", mode="replace"
+    )
+    assert implicit.verification_status == "unverified"
+
+
+def test_agent_rejects_an_inconsistent_receipt_from_another_runtime():
+    check = ComputerInputChecks(observation_id="obs-current")
+    check.record(
+        type_call("first"),
+        ToolResult(
+            tool_call_id="first",
+            tool_name="computer_type",
+            success=True,
+            duration_ms=0,
+            output=json.dumps(
+                {
+                    "observation_id": "obs-current",
+                    "delivery_status": "delivered",
+                    "verification_status": "verified",
+                    "success": True,
+                    "metadata": {
+                        "element_ref": "e3",
+                        "evidence": {
+                            "mode": "replace",
+                            "same_target": True,
+                            "value_matches": True,
+                        },
+                    },
+                }
+            ),
+        ),
+    )
+    assert check.status == "unknown" and check.blocked
 
 
 async def test_desktop_and_file_checks_are_both_retained():

@@ -142,11 +142,31 @@ describe('buildTurnView: verification', () => {
   it('同一控件错值展示不匹配，单独的 verified 字符串缺少目标回读', () => {
     const mismatch = JSON.stringify({
       observation_id: 'original', delivery_status: 'delivered', verification_status: 'mismatch',
-      metadata: { evidence: { mode: 'replace', same_target: true, value_matches: false } },
+      metadata: { element_ref: 'e2', evidence: { mode: 'replace', same_target: true, value_matches: false } },
     })
-    expect(toolDoneLabel('computer_type', {}, true, mismatch)).toBe('目标字段值不匹配')
+    expect(toolDoneLabel('computer_type', { mode: 'replace', element_ref: 'e2' }, true, mismatch))
+      .toBe('目标字段值不匹配')
     expect(toolDoneLabel('computer_type', {}, true, '{"verification_status":"verified"}'))
       .toBe('目标字段待核实')
+  })
+  it.each([
+    ['e3', 'replace'], [undefined, 'replace'], ['e2', 'append'],
+  ])('回执控件或模式不一致时保留待核实 %s %s', (element_ref, mode) => {
+    const args = { element_ref: 'e2', mode: 'replace' }
+    const output = JSON.stringify({
+      success: true, observation_id: 'original', delivery_status: 'delivered',
+      verification_status: 'verified',
+      metadata: { element_ref, evidence: { mode, same_target: true, value_matches: true } },
+    })
+    const events = [
+      event({ type: 'tool_started', tool_call: toolCall('input', 'computer_type', args) }),
+      event({ type: 'tool_completed', tool_result: {
+        tool_call_id: 'input', tool_name: 'computer_type', success: true, error: null,
+        output, duration_ms: 10,
+      } }),
+    ]
+    expect(buildTurnView(events).tools[0].label).toBe('目标字段待核实')
+    expect(buildComputerContext(events, null).verification).toBe('等待验证')
   })
   it('unverified computer 操作标记 unverified', () => {
     const view = buildTurnView([
@@ -316,7 +336,7 @@ describe('buildComputerContext', () => {
           output: JSON.stringify({
             success: true, observation_id: 'original', delivery_status: 'delivered',
             verification_status: 'verified', execution_mode: 'background_ax',
-            metadata: { evidence: { mode: 'insert', same_target: true, value_matches: true } },
+            metadata: { element_ref: 'e1', evidence: { mode: 'insert', same_target: true, value_matches: true } },
           }),
           error: null,
           duration_ms: 20,
