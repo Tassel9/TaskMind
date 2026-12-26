@@ -160,6 +160,14 @@ describe('动作文案', () => {
 })
 
 describe('参数摘要', () => {
+  it('明确替换、清空或追加的授权范围，保留输入空格', () => {
+    const replace = approval({ tool_name: 'computer_type', arguments: { mode: 'replace', text: '' } })
+    expect(computerActionDescription(replace)).toContain('替换')
+    expect(computerActionSummary(replace)).toBe('清空目标字段')
+    const append = approval({ tool_name: 'computer_type', arguments: { mode: 'append', text: ' a ' } })
+    expect(computerActionDescription(append)).toContain('追加')
+    expect(computerActionSummary(append)).toBe('“ a ”')
+  })
   it('computer_type → 引号文本', () => {
     expect(
       computerActionSummary(

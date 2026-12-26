@@ -13,11 +13,12 @@ import {
   denyApproval,
   listApprovals,
 } from '../api/approvals'
-import type { ApprovalRequest, ApprovalStatus } from '../api/types'
+import type { ApprovalRequest, ApprovalScope, ApprovalStatus } from '../api/types'
 import {
   isDesktopApproval,
 } from '../approval/computerApproval'
 import { PageShell } from '../components/PageShell'
+import { ExecutionDetails, RememberExecution } from '../components/ApprovalCard'
 import { EmptyState, ErrorState, LoadingState } from '../components/PageStates'
 import { Badge, Button } from '../components/ui'
 import { rpcClient } from '../rpc'
@@ -67,7 +68,7 @@ function ApprovalItem({
 }: {
   approval: ApprovalRequest
   busy: boolean
-  onApprove: (id: string) => void
+  onApprove: (id: string, scope?: ApprovalScope) => void
   onDeny: (id: string) => void
 }): React.JSX.Element {
   const desktop = isDesktopApproval(approval)
@@ -88,7 +89,8 @@ function ApprovalItem({
             <strong className="approval-card__title">{title}</strong>
             <Badge tone={STATUS_TONE[approval.status]}>{STATUS_LABEL[approval.status]}</Badge>
           </div>
-          <details className="approval-card__details">
+          <ExecutionDetails approval={approval} />
+          <details className="approval-card__details" open={!!approval.execution_info && approval.status === 'pending'}>
             <summary>查看详情</summary>
             <div className="approval-card__detail-body">
               {approval.reason ? (
@@ -105,10 +107,12 @@ function ApprovalItem({
                 ) : null}
                 <span className="text-muted">{formatTime(approval.created_at)}</span>
               </div>
-              <div className="approval-card__arguments">
-                <span>调用参数</span>
-                <pre>{formatArguments(approval.arguments)}</pre>
-              </div>
+              {!approval.execution_info || approval.status === 'pending' ? (
+                <div className="approval-card__arguments">
+                  <span>调用参数</span>
+                  <pre>{formatArguments(approval.arguments)}</pre>
+                </div>
+              ) : null}
             </div>
           </details>
         </div>
@@ -122,8 +126,9 @@ function ApprovalItem({
             disabled={busy}
             onClick={() => onApprove(approval.id)}
           >
-            批准
+            {approval.execution_info ? '允许这一次' : '批准'}
           </Button>
+          <RememberExecution approval={approval} busy={busy} onApprove={onApprove} />
           <Button
             variant="danger"
             size="sm"
@@ -172,9 +177,9 @@ export default function ApprovalsPage(): React.JSX.Element {
   }, [queryClient])
 
   const resolveMutation = useMutation({
-    mutationFn: (action: { id: string; decision: 'approve' | 'deny' }) =>
+    mutationFn: (action: { id: string; decision: 'approve' | 'deny'; scope?: ApprovalScope }) =>
       action.decision === 'approve'
-        ? approveApproval(action.id)
+        ? approveApproval(action.id, action.scope)
         : denyApproval(action.id),
     onSuccess: (approval, action) => {
       toast.success(
@@ -224,8 +229,8 @@ export default function ApprovalsPage(): React.JSX.Element {
                 key={approval.id}
                 approval={approval}
                 busy={resolveMutation.isPending}
-                onApprove={(id) =>
-                  resolveMutation.mutate({ id, decision: 'approve' })
+                onApprove={(id, scope) =>
+                  resolveMutation.mutate({ id, decision: 'approve', scope })
                 }
                 onDeny={(id) =>
                   resolveMutation.mutate({ id, decision: 'deny' })

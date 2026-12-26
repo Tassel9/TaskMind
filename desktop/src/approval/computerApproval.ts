@@ -77,6 +77,11 @@ export function computerActionLabel(approval: ApprovalRequest): string {
 
 /** 面向用户的电脑操作描述。 */
 export function computerActionDescription(approval: ApprovalRequest): string {
+  if (approval.tool_name === 'computer_type') {
+    const mode = approval.arguments?.mode
+    if (mode === 'replace') return 'TaskMind 准备用下面的文本替换目标字段的全部内容。'
+    if (mode === 'append') return 'TaskMind 准备在目标字段末尾追加下面的文本。'
+  }
   return (
     ACTION_DESCRIPTIONS[approval.tool_name] ??
     'TaskMind 准备操作这台 Mac。'
@@ -134,8 +139,9 @@ export function computerActionSummary(approval: ApprovalRequest): string | null 
   const args = approval.arguments ?? {}
   switch (approval.tool_name) {
     case 'computer_type': {
-      const text = typeof args.text === 'string' ? args.text.trim() : ''
-      return text ? `“${text}”` : null
+      if (typeof args.text !== 'string') return null
+      if (args.mode === 'replace' && args.text === '') return '清空目标字段'
+      return args.text ? `“${args.text}”` : null
     }
     case 'computer_key': {
       const key = typeof args.key === 'string' ? args.key : ''

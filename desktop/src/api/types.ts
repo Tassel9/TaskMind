@@ -38,6 +38,18 @@ export type AgentMode = 'normal' | 'plan'
 
 export type VerificationStatus = 'satisfied' | 'unsatisfied' | 'unknown'
 
+/** 用户在发送前确认的单文件核验项。未指定发布要求与禁止发布分别为 null 和 false。 */
+export interface DeliveryRequirement {
+  path: string
+  create: boolean
+  require_write: boolean
+  publish: boolean | null
+  match_final: boolean
+  content_uncertain: boolean
+  csv_sum?: { path: string; column: string }
+  exact_content?: string
+}
+
 export interface VerificationReport {
   status: VerificationStatus
   path: string
@@ -45,6 +57,7 @@ export interface VerificationReport {
   artifact_id?: string | null
   extra_artifact_ids?: string[]
   sha256?: string | null
+  operation_ids?: string[]
   invalidated_task_ids?: string[]
   reporting?: 'observed' | 'verified' | 'honest_failure' | 'plan'
 }
@@ -83,6 +96,13 @@ export interface ModelUsage {
 export interface RunUsageSummary {
   main_agent: ModelUsage
   context_summary: ModelUsage
+  unattributed?: ModelUsage
+  run_budget_unknown_requests?: number | null
+  execution_budget?: {
+    model_calls: number
+    chargeable_tokens: number
+    unknown_requests: number
+  } | null
   memory_reflection: ModelUsage
   memory_maintenance: ModelUsage
   provider_total: ModelUsage
@@ -294,6 +314,24 @@ export interface Automation {
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'denied'
+export type ApprovalScope = 'once' | 'conversation'
+
+export interface ExecutionInfo {
+  policy_version: string
+  workspace: string
+  working_directory: string
+  program: string
+  program_sha256: string
+  backend: string
+  sandboxed: boolean
+  filesystem: string
+  network: string
+  input_files: { path: string; size: number; sha256: string }[]
+  output_file: string | null
+  launch_sha256: string
+  arguments_sha256: string
+  configuration_sha256: string
+}
 
 export interface ApprovalRequest {
   id: string
@@ -302,6 +340,7 @@ export interface ApprovalRequest {
   tool_name: string
   tool_call_id: string
   arguments: Record<string, unknown>
+  execution_info?: ExecutionInfo | null
   reason: string
   /** 声明式审批落点：desktop（跟随用户注意力，可进浮窗）/ sandbox（进 Chat）。 */
   ui_scope?: 'desktop' | 'sandbox'

@@ -109,6 +109,7 @@ export function buildActivityEntries(events: AgentEvent[]): ActivityEntry[] {
           event.tool_result.tool_name,
           event.tool_call?.arguments ?? toolArguments.get(callId),
           event.tool_result.success,
+          event.tool_result.output,
         ),
         meta: event.tool_result.tool_name,
         state,

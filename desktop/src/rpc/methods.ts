@@ -45,6 +45,9 @@ export const RpcMethods = {
   skillSetEnabled: 'skill.set_enabled',
   skillDelete: 'skill.delete',
   mcpAdd: 'mcp.add',
+  mcpPreflight: 'mcp.preflight',
+  mcpSetOffline: 'mcp.set_offline',
+  mcpConfirmHost: 'mcp.confirm_host',
   mcpSetEnabled: 'mcp.set_enabled',
   mcpDelete: 'mcp.delete',
 } as const

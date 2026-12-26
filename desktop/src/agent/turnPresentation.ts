@@ -22,7 +22,7 @@ export interface ToolStepVM {
   durationMs?: number
   errorCode?: string | null
   approval?: 'pending' | 'approved' | 'denied'
-  verification?: 'unverified' | 'verified'
+  verification?: 'unverified' | 'verified' | 'mismatch'
   isComputer: boolean
 }
 
@@ -63,7 +63,7 @@ export interface ComputerContextVM {
   target: string | null
   window: string | null
   lastAction: string | null
-  verification: '已验证' | '等待验证' | null
+  verification: '已验证' | '等待验证' | '值不匹配' | null
   executionMode: string | null
   recentActions: ToolStepVM[]
 }
@@ -150,7 +150,7 @@ export function toolActiveLabel(name: string, args: unknown): string {
   }
 }
 
-export function toolDoneLabel(name: string, args: unknown, ok: boolean): string {
+export function toolDoneLabel(name: string, args: unknown, ok: boolean, output: string | null = null): string {
   if (!ok) {
     switch (name) {
       case 'computer_click': return '点击失败'
@@ -170,8 +170,10 @@ export function toolDoneLabel(name: string, args: unknown, ok: boolean): string 
     }
     case 'computer_observe': return '已检查目标窗口'
     case 'computer_type': {
-      const text = argValue(args, 'text')
-      return text ? `已输入 “${text.slice(0, 40)}”` : '已输入文本'
+      const status = inputStatus(output)
+      if (status === 'verified') return '已核对目标字段'
+      if (status === 'mismatch') return '目标字段值不匹配'
+      return '目标字段待核实'
     }
     case 'computer_click': return '已点击元素'
     case 'computer_key': return `已按键 ${formatKeyShortcut(args)}`
@@ -218,6 +220,20 @@ function parseObject(value: string | null): Record<string, unknown> | null {
   } catch {
     return null
   }
+}
+
+/** 只接受本次 type 绑定的回读。窗口在前台或一次普通观察均无法确认控件值。 */
+function inputStatus(output: string | null): 'verified' | 'unverified' | 'mismatch' {
+  const data = parseObject(output)
+  const metadata = data?.metadata as Record<string, unknown> | undefined
+  const evidence = metadata?.evidence as Record<string, unknown> | undefined
+  if (!data?.observation_id || evidence?.same_target !== true) return 'unverified'
+  if (data.delivery_status !== 'delivered' &&
+      !(data.delivery_status === 'not_applicable' && data.method === 'already_matched')) return 'unverified'
+  if (data.verification_status === 'verified' && evidence.value_matches === true &&
+      data.success === true) return 'verified'
+  if (data.verification_status === 'mismatch' && evidence.value_matches === false) return 'mismatch'
+  return 'unverified'
 }
 
 function targetFromOutput(output: string | null): string | null {
@@ -442,12 +458,15 @@ export function buildTurnView(
           if (idx !== undefined) {
             tools[idx].name = name
             tools[idx].state = ok ? 'done' : 'failed'
-            tools[idx].label = toolDoneLabel(name, tools[idx].details, ok)
+            tools[idx].label = toolDoneLabel(name, tools[idx].details, ok, event.tool_result.output)
             tools[idx].durationMs = event.tool_result.duration_ms
             tools[idx].resultDetails = event.tool_result.output ?? undefined
             tools[idx].errorCode = event.tool_result.error
             targetApp = targetFromOutput(event.tool_result.output) ?? targetApp
-            if (COMPUTER_TOOLS.has(name)) {
+            if (name === 'computer_type') {
+              tools[idx].verification = ok ? inputStatus(event.tool_result.output) : 'unverified'
+              if (tools[idx].verification === 'mismatch') tools[idx].state = 'failed'
+            } else if (COMPUTER_TOOLS.has(name)) {
               const verification = parseVerificationStatus(event.tool_result.output)
               if (verification === 'unverified') {
                 tools[idx].verification = 'unverified'
@@ -602,6 +621,9 @@ export function buildComputerContext(
   const view = buildTurnView(events)
   const computerActions = view.tools.filter((tool) => tool.isComputer)
   const last = computerActions.at(-1)
+  const unresolved = computerActions.find((tool) => tool.name === 'computer_type' &&
+    (tool.verification === 'unverified' || tool.verification === 'mismatch'))
+  const verification = unresolved?.verification ?? last?.verification
   const parsed = parseObject(last?.resultDetails ?? null)
   const mode = parsed?.execution_mode
   return {
@@ -611,9 +633,9 @@ export function buildComputerContext(
       ?? view.targetApp,
     window: observation?.active_window?.title || null,
     lastAction: last?.label ?? null,
-    verification: last?.verification === 'verified'
+    verification: verification === 'verified'
       ? '已验证'
-      : last?.verification === 'unverified'
+      : verification === 'mismatch' ? '值不匹配' : verification === 'unverified'
         ? '等待验证'
         : null,
     executionMode: typeof mode === 'string' ? mode.replaceAll('_', ' ') : null,
