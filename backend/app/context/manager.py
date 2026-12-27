@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
+from app.harness.preview_v2 import RecordPreview
 from app.models.types import Message, ModelUsage, ToolDefinition
 
 from .blocks import ConversationBlock, ToolRoundBlock, partition_messages
@@ -15,9 +16,11 @@ from .capabilities import (
     build_model_capability_registry,
 )
 from .config import ContextSettings
+from .cost import FlashCostWindow
+from .elastic import Allocation, BudgetMode, BudgetSignal, SharedComponents, allocate
 from .reducers import ConversationReducer, ToolReducer, build_summary_candidate
 from .summary import ConversationSummaryState
-from .tokens import TokenEstimator, default_token_estimator
+from .tokens import TokenEstimator, default_token_estimator, request_estimator
 
 
 class ContextCompactionStage(StrEnum):
@@ -83,6 +86,11 @@ class ContextDecision:
     summary_duration_ms: float | None = None
     summary_error: str | None = None
     reason: str | None = None
+    # Measured after tool projection and before any rolling summary.
+    soft_limit_triggered: bool = False
+    batch_applied: bool = False
+    context_cost_action: str | None = None
+    allocation: Allocation | None = None
 
 
 class ContextManager:
@@ -117,8 +125,16 @@ class ContextManager:
             max_tool_result_chars=settings.context_max_tool_result_chars,
             tool_result_head_chars=settings.context_tool_result_head_chars,
             tool_result_tail_chars=settings.context_tool_result_tail_chars,
+            batch_target_ratio=(
+                settings.context_tool_batch_target_ratio
+                if settings.context_tool_batch_enabled else None
+            ),
         )
         self._conversation_reducer = conversation_reducer
+        self.flash_cost_enabled = settings.context_flash_cost_enabled
+        self.budget_mode = settings.context_budget_mode
+        self.budget_trace = settings.context_budget_trace
+        self._budget_high_ratio = settings.context_budget_high_ratio
         self._max_unsummarized_conversation_blocks = (
             settings.context_max_unsummarized_conversation_blocks
         )
@@ -150,12 +166,16 @@ class ContextManager:
         summary_state: ConversationSummaryState | None = None,
         compaction_target_tokens: int | None = None,
         can_retry_summary: Callable[[ModelUsage], bool] | None = None,
+        record_preview: RecordPreview | None = None,
+        cost_window: FlashCostWindow | None = None,
+        budget_signal: BudgetSignal | None = None,
+        shared_components: SharedComponents | None = None,
     ) -> ContextDecision:
         """返回模型请求上下文、估算与预算状态。
 
         ``history_count`` 标记消息序列中已经持久化的历史前缀。只有这个前缀
-        中符合条件的旧工具协议允许被压缩；当前 Run 新增的消息保持完整，
-        确保工具调用与工具结果仍能按 Provider 协议继续发送。
+        中的普通对话可以进入摘要。工具预算针对本次请求中的所有完整工具轮，
+        包括当前 Run 内追加的结果。最近若干轮和工具协议配对始终受保护。
 
         ``compaction_target_tokens`` 覆写本次压缩的目标线（前缀复用期间
         越过强制压缩线时，调用方传"压回软线"的强制目标；缺省用深压目标）。
@@ -201,51 +221,49 @@ class ContextManager:
             capabilities,
             max_output_tokens=max_output_tokens,
         )
-        original_estimated = self._estimator.estimate_request(
-            original_messages,
-            tools=tools,
-            model=model,
-            provider=provider,
-        )
+        counts = _RequestCounts(self._estimator, tools, model, provider)
+        original_estimated = counts.request(original_messages)
         original_usage_ratio = (
             original_estimated / budget.input_budget
             if budget.input_budget > 0
             else None
         )
-        tool_schema_tokens = self._estimate_tools(
-            tools,
-            model=model,
-            provider=provider,
-        )
-        message_tokens_before = self._estimate_messages(
-            original_messages,
-            model=model,
-            provider=provider,
-        )
-
-        def estimate(candidate: tuple[Message, ...]) -> int:
-            return self._estimator.estimate_request(
-                candidate,
-                tools=tools,
-                model=model,
-                provider=provider,
-            )
-
-        def estimate_messages(candidate: tuple[Message, ...]) -> int:
-            return self._estimate_messages(
-                candidate,
-                model=model,
-                provider=provider,
-            )
+        tool_schema_tokens = counts.tools()
+        message_tokens_before = counts.messages(original_messages)
 
         tool_result_tokens_before = _estimate_tool_result_tokens(
             original_messages,
-            estimate_messages,
+            counts.messages,
         )
+        allocation = None
+        if self.budget_mode is not BudgetMode.BASE:
+            components = (
+                shared_components if self.budget_mode is BudgetMode.SHARED else None
+            )
+            allocation = allocate(
+                mode=self.budget_mode,
+                budget=budget,
+                total=original_estimated,
+                tool_tokens=tool_result_tokens_before,
+                signal=(
+                    budget_signal
+                    if not history_count and compaction_target_tokens is None
+                    and summary_state is None else None
+                ),
+                high_ratio=self._budget_high_ratio,
+                shared_capacity=components.capacity if components else None,
+                shared_used=(
+                    counts.messages(components.messages) if components else None
+                ),
+            )
+            # Replace only this projection's soft quota. The window, summary
+            # targets and the shared policy object remain unchanged.
+            budget = replace(budget, tool_result_budget_tokens=allocation.effective)
         request_messages = original_messages
         prepared_input_tokens = original_estimated
         compacted_tool_results = 0
         removed_tool_rounds = 0
+        batch_applied = False
         tool_result_tokens_after = tool_result_tokens_before
         tool_requires_reduction = (
             tool_result_tokens_before > budget.tool_result_budget_tokens
@@ -254,14 +272,15 @@ class ContextManager:
             tool_reduction = self._tool_reducer.project(
                 original_messages,
                 tool_result_budget_tokens=budget.tool_result_budget_tokens,
-                estimate_request=estimate,
-                estimate_tool_results=estimate_messages,
+                estimate_request=counts.request,
+                estimate_tool_results=counts.messages,
                 keep_recent_tool_rounds=resolved_keep_recent_tool_rounds,
             )
             request_messages = tool_reduction.messages
             prepared_input_tokens = tool_reduction.estimated_input_tokens
             compacted_tool_results = tool_reduction.compacted_tool_results
             removed_tool_rounds = tool_reduction.removed_tool_rounds
+            batch_applied = tool_reduction.batch_applied
             tool_result_tokens_after = tool_reduction.tool_result_tokens_after
 
         covered_message_count = (
@@ -277,9 +296,9 @@ class ContextManager:
             unsummarized_conversation_blocks
             > self._max_unsummarized_conversation_blocks
         )
+        soft_limit_triggered = prepared_input_tokens >= budget.trigger_tokens
         conversation_requires_compaction = (
-            prepared_input_tokens >= budget.trigger_tokens
-            or conversation_block_triggered
+            soft_limit_triggered or conversation_block_triggered
         )
         requires_compaction = (
             tool_requires_reduction or conversation_requires_compaction
@@ -309,7 +328,28 @@ class ContextManager:
         elif compacted_tool_results:
             compaction_stage = ContextCompactionStage.TOOL_RESULTS
 
-        if conversation_requires_compaction and self._conversation_reducer is not None:
+        cost_action = None
+        if (
+            self.flash_cost_enabled
+            and cost_window is not None
+            and soft_limit_triggered
+            and not conversation_block_triggered
+            and not tool_requires_reduction
+            and summary_state is None
+            and compaction_target_tokens is None
+            and type(self._conversation_reducer) is ConversationReducer
+        ):
+            cost_action = cost_window.decide(
+                provider=provider, model=model, reducer=self._conversation_reducer,
+                history=raw_history, current=current_messages, budget=budget,
+                prepared=prepared_input_tokens, estimate=counts.messages,
+            )
+
+        if (
+            conversation_requires_compaction
+            and self._conversation_reducer is not None
+            and cost_action != "defer"
+        ):
             conversation_reduction = await self._conversation_reducer.reduce(
                 raw_history=raw_history,
                 prepared_messages=request_messages,
@@ -319,7 +359,7 @@ class ContextManager:
                 target_tokens=effective_target_tokens,
                 input_budget=budget.input_budget,
                 can_retry_summary=can_retry_summary,
-                estimate=estimate,
+                estimate=counts.request,
             )
             request_messages = conversation_reduction.messages
             prepared_input_tokens = conversation_reduction.estimated_input_tokens
@@ -343,6 +383,27 @@ class ContextManager:
                 else:
                     compaction_stage = ContextCompactionStage.TOOL_AND_ROLLING_SUMMARY
 
+        if record_preview is not None:
+            projected = record_preview.project(request_messages)
+            if projected is not None:
+                # Replace only a reduced tool result, or spend bounded spare room
+                # on a reference after whole-round eviction. Never enlarge a receipt.
+                reference = len(projected) > len(request_messages)
+                ceiling = min(budget.input_budget, prepared_input_tokens)
+                if reference:
+                    ceiling = min(
+                        budget.input_budget,
+                        effective_target_tokens,
+                        prepared_input_tokens + 256,
+                    )
+                total = counts.request(projected)
+                tool_total = _estimate_tool_result_tokens(projected, counts.messages)
+                if total <= ceiling and tool_total <= min(
+                    budget.tool_result_budget_tokens, tool_result_tokens_after
+                ):
+                    request_messages = projected
+                    prepared_input_tokens = total
+
         prepared_usage_ratio = (
             prepared_input_tokens / budget.input_budget
             if budget.input_budget > 0
@@ -350,14 +411,10 @@ class ContextManager:
         )
         trimmed = request_messages != raw_messages
         exceeds_input_budget = prepared_input_tokens > budget.input_budget
-        message_tokens_after = self._estimate_messages(
-            request_messages,
-            model=model,
-            provider=provider,
-        )
+        message_tokens_after = counts.messages(request_messages)
         tool_result_tokens_after = _estimate_tool_result_tokens(
             request_messages,
-            estimate_messages,
+            counts.messages,
         )
         reached_target = not requires_compaction or (
             prepared_input_tokens <= effective_target_tokens
@@ -421,6 +478,10 @@ class ContextManager:
                 self._max_unsummarized_conversation_blocks
             ),
             conversation_block_triggered=conversation_block_triggered,
+            soft_limit_triggered=soft_limit_triggered,
+            batch_applied=batch_applied,
+            context_cost_action=cost_action,
+            allocation=allocation,
             original_usage_ratio=original_usage_ratio,
             prepared_usage_ratio=prepared_usage_ratio,
             usage_ratio=prepared_usage_ratio,
@@ -458,9 +519,8 @@ class ContextManager:
         budget = self._budget_policy.compute(
             self._registry.lookup(provider, model), max_output_tokens=max_output_tokens
         )
-        estimated = self._estimator.estimate_request(
-            messages, tools=tools, model=model, provider=provider
-        )
+        counts = _RequestCounts(self._estimator, tools, model, provider)
+        estimated = counts.request(messages)
         ratio = estimated / budget.input_budget
         return replace(
             decision,
@@ -473,12 +533,8 @@ class ContextManager:
             prepared_usage_ratio=ratio,
             usage_ratio=ratio,
             exceeds_input_budget=estimated > budget.input_budget,
-            message_tokens_after=self._estimate_messages(
-                messages, model=model, provider=provider
-            ),
-            tool_schema_tokens=self._estimate_tools(
-                tools, model=model, provider=provider
-            ),
+            message_tokens_after=counts.messages(messages),
+            tool_schema_tokens=counts.tools(),
         )
 
     def exceeds_unsummarized_block_limit(
@@ -504,39 +560,40 @@ class ContextManager:
         )
         return unsummarized > self._max_unsummarized_conversation_blocks
 
-    def _estimate_messages(
+
+class _RequestCounts:
+    """为同一次准备中的各级压缩绑定相同的模型、工具和估算器。"""
+
+    def __init__(
         self,
-        messages: Sequence[Message],
-        *,
+        estimator: TokenEstimator,
+        tools: Sequence[ToolDefinition],
         model: str | None,
         provider: str | None,
-    ) -> int:
-        method = getattr(self._estimator, "estimate_messages", None)
-        if callable(method):
-            return method(messages, model=model, provider=provider)
+    ) -> None:
+        self._estimator = request_estimator(estimator)
+        self._tools = tools
+        self._model = model
+        self._provider = provider
+
+    def request(self, messages: Sequence[Message]) -> int:
         return self._estimator.estimate_request(
-            messages,
-            tools=(),
-            model=model,
-            provider=provider,
+            messages, tools=self._tools, model=self._model, provider=self._provider
         )
 
-    def _estimate_tools(
-        self,
-        tools: Sequence[ToolDefinition],
-        *,
-        model: str | None,
-        provider: str | None,
-    ) -> int:
+    def messages(self, messages: Sequence[Message]) -> int:
+        method = getattr(self._estimator, "estimate_messages", None)
+        if callable(method):
+            return method(messages, model=self._model, provider=self._provider)
+        return self._estimator.estimate_request(
+            messages, tools=(), model=self._model, provider=self._provider
+        )
+
+    def tools(self) -> int:
         method = getattr(self._estimator, "estimate_tools", None)
         if callable(method):
-            return method(tools, model=model, provider=provider)
-        return self._estimator.estimate_request(
-            (),
-            tools=tools,
-            model=model,
-            provider=provider,
-        )
+            return method(self._tools, model=self._model, provider=self._provider)
+        return self.request(())
 
 
 __all__ = ["ContextCompactionStage", "ContextDecision", "ContextManager"]

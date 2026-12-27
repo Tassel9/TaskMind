@@ -11,7 +11,9 @@ from anthropic import AsyncAnthropic
 from ..adapter import ModelAdapter
 from ..config import ProviderConfig
 from ..errors import ModelAdapterError, UnsupportedMessageError
+from ..prefix import observe_sdk_input
 from ..types import (
+    ApiStyle,
     Message,
     MessageRole,
     ModelRequest,
@@ -59,6 +61,7 @@ class AnthropicAdapter(ModelAdapter):
         on_reasoning_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> ModelResponse:
         kwargs = self._request_kwargs(request)
+        observe_sdk_input(request, ApiStyle.ANTHROPIC_MESSAGES, kwargs)
         try:
             async with self._client.messages.stream(**kwargs) as stream:
                 async for text in stream.text_stream:

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Sequence
+from copy import copy
 from typing import Any
 
 import tiktoken
@@ -23,6 +24,9 @@ from tiktoken import Encoding
 from app.models.types import Message, ToolDefinition
 
 DEFAULT_ENCODING = "cl100k_base"
+_MAX_COUNT_ENTRIES = 4096
+_MAX_COUNT_CHARS = 2_000_000
+_CountKey = tuple[str | None, str | None, str]
 
 # 非 OpenAI 模型的保守系数：这些模型的 BPE 与 cl100k_base 有差异，
 # 用 >1 的系数向上取整，避免低估。
@@ -52,6 +56,8 @@ class TokenEstimator:
         self._default_encoding = default_encoding
         self._factors = {**DEFAULT_FAMILY_FACTORS, **(factors or {})}
         self._cache: dict[str, Encoding] = {}
+        self._counts: dict[_CountKey, int] | None = None
+        self._remaining_chars = _MAX_COUNT_CHARS
 
     def estimate_text(
         self,
@@ -62,11 +68,21 @@ class TokenEstimator:
     ) -> int:
         if not text:
             return 0
+        counts = self._counts
+        key = (provider, model, text)
+        if counts is not None and key in counts:
+            return counts[key]
         base = len(self._encoding(model).encode(text, disallowed_special=()))
         factor = self.factor_for(provider, model)
-        if factor <= 1.0:
-            return base
-        return math.ceil(base * factor)
+        result = base if factor <= 1.0 else math.ceil(base * factor)
+        if (
+            counts is not None
+            and len(counts) < _MAX_COUNT_ENTRIES
+            and len(text) <= self._remaining_chars
+        ):
+            counts[key] = result
+            self._remaining_chars -= len(text)
+        return result
 
     def estimate_messages(
         self,
@@ -190,6 +206,18 @@ class TokenEstimator:
             except KeyError:
                 pass
         return tiktoken.get_encoding(self._default_encoding)
+
+
+def request_estimator(estimator: TokenEstimator) -> TokenEstimator:
+    """单次上下文准备独享文本计数。自定义估算器保留自身的调用语义。"""
+
+    if type(estimator) is not TokenEstimator:
+        return estimator
+    # 共享原有编码器和模型系数，用户文本只由局部副本持有。
+    local = copy(estimator)
+    local._counts = {}
+    local._remaining_chars = _MAX_COUNT_CHARS
+    return local
 
 
 def model_family(provider: str | None, model: str | None) -> str:

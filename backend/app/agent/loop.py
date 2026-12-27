@@ -7,8 +7,13 @@ from dataclasses import replace
 
 from app.checkpoint import RunCheckpoint, SQLiteCheckpointStore
 from app.context import ContextDecision, ContextManager, ConversationSummaryState
+from app.context.cost import FlashCostWindow
+from app.context.elastic import BudgetMode
 from app.harness.policy import Policy, fingerprint, hint, select
+from app.harness.preview_v2 import bind_preview
+from app.harness.strategies import Strategy, active, current_query, mark
 from app.memory import MemoryManager, MemoryRecallQueryInputs, recent_user_message_texts
+from app.models.prefix import PrefixTracker
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import (
     AgentMode,
@@ -20,6 +25,7 @@ from app.models.types import (
 )
 from app.skills import SkillContextProvider, SkillStore
 from app.task.context import TaskContextProvider
+from app.tools.builtin.read_file import ReadFileTool
 from app.tools.catalog import (
     ensure_tool_search_registered,
 )
@@ -28,6 +34,7 @@ from app.tools.registry import ToolRegistry
 from app.verification.session import current_delivery
 
 from .budget import RunBudgetStatus
+from .budget_feedback import BudgetFeedback
 from .budget_scope import BudgetScope
 from .computer_guard import ComputerStagnationGuard
 from .context_session import RuntimeContextSession
@@ -114,6 +121,22 @@ _TASK_WRITEBACK_REMINDER_MESSAGE = (
     "或确无状态变化，直接给出最终回答即可。"
 )
 
+
+
+def _context_triggers(decision: ContextDecision) -> set[str]:
+    reasons: set[str] = set()
+    if decision.soft_limit_triggered:
+        reasons.add("soft_limit")
+    if decision.conversation_block_triggered:
+        reasons.add("blocks")
+    if (
+        decision.tool_result_budget_tokens is not None
+        and decision.tool_result_tokens_before > decision.tool_result_budget_tokens
+    ):
+        reasons.add("tool_budget")
+    if decision.exceeds_input_budget:
+        reasons.add("input_budget")
+    return reasons
 
 
 class AgentLoop:
@@ -258,6 +281,24 @@ class AgentLoop:
         task_writeback_reminded = False
         response_repair_message: Message | None = None
         request_prefix_state: RequestPrefixState | None = None
+        prefix_tracker = PrefixTracker()
+        feedback = None
+        if (
+            getattr(self._context_manager, "budget_mode", BudgetMode.BASE)
+            is not BudgetMode.BASE
+            and self._prefix_reuse_enabled
+            and mode is AgentMode.NORMAL
+            and current_query()
+            and not delivery
+            and not recovery_checkpoint
+            and budget_scope.parent is None
+            and "read_file" in self._tool_registry.names()
+            and type(self._tool_registry.get("read_file")) is ReadFileTool
+            and not any(m.tool_calls or m.tool_call_id for m in history)
+        ):
+            feedback = BudgetFeedback()
+        prior_preview = None
+        preview_counted = False
 
         await emitter.emit(
             AgentEventType.AGENT_STARTED,
@@ -486,6 +527,10 @@ class AgentLoop:
                     conversation_id=conversation_id,
                     recovery_checkpoint=recovery_checkpoint,
                     trailing_system_messages=tuple(trailing_system_messages),
+                    collect_shared=(
+                        feedback is not None
+                        and self._context_manager.budget_mode is BudgetMode.SHARED
+                    ),
                 )
                 context_messages = context_injection.messages
                 if context_messages:
@@ -532,6 +577,44 @@ class AgentLoop:
                     step=step,
                 )
 
+            preview = None
+            if active(Strategy.CONTEXT_V2) and not (
+                force_final_answer or closing_can_deliver
+            ):
+                preview = await bind_preview(
+                    source_messages,
+                    user_input,
+                    registry=self._tool_registry,
+                    conversation_id=conversation_id,
+                    available={t.name for t in request_tools},
+                    allowed=skill_tool_scope,
+                )
+            # A newer read/write or a narrowed Skill may invalidate a prior reference.
+            if prior_preview is not None and preview != prior_preview:
+                request_prefix_state = None
+            prior_preview = preview
+            extra_context = {"record_preview": preview} if preview else {}
+            if (
+                step == 1
+                and getattr(self._context_manager, "flash_cost_enabled", False)
+                and mode is AgentMode.NORMAL
+                and recovery_checkpoint is None
+                and delivery is None
+                and not force_final_answer
+                and budget_scope.parent is None
+                and not budget_scope.unknown
+                and budget_decision.status is RunBudgetStatus.ACTIVE
+                and not budget_scope.decision(extra_calls=1).exceeded
+            ):
+                # A text-only response ends the Run. For open tool loops include
+                # two additional reads of the same prefix in the price estimate.
+                extra_context["cost_window"] = FlashCostWindow(
+                    adapter=adapter,
+                    headroom=(
+                        budget_config.warning_tokens - budget_decision.chargeable_tokens
+                    ),
+                    calls=min(self._max_steps, 3) if request_tools else 1,
+                )
             prefix_decision = "rebuild"
             continuation_messages = (
                 request_prefix_state.extend(
@@ -562,6 +645,31 @@ class AgentLoop:
             context_summary_state = (
                 None if continuation_messages is not None else request_summary_state
             )
+            identity = (resolved_provider, resolved_model, effective_max_output_tokens)
+            if (
+                feedback is not None
+                and continuation_messages is not None
+                and budget_decision.status is RunBudgetStatus.ACTIVE
+                and not budget_scope.unknown
+                and not budget_scope.decision(extra_calls=1).exceeded
+                and not closing_can_deliver
+                and current_summary_state is None
+                and response_repair_message is None
+                and any(t.name == "read_file" for t in request_tools)
+                and not self._context_manager.exceeds_unsummarized_block_limit(
+                    history, current_summary_state
+                )
+            ):
+                signal = feedback.signal(
+                    identity,
+                    budget_config.warning_tokens - budget_decision.chargeable_tokens,
+                )
+                if signal is not None:
+                    extra_context["budget_signal"] = signal
+                    if context_injection.shared_components is not None:
+                        extra_context["shared_components"] = (
+                            context_injection.shared_components
+                        )
             try:
                 context_decision = await self._context_manager.prepare(
                     context_input_messages,
@@ -572,6 +680,7 @@ class AgentLoop:
                     history_count=context_history_count,
                     summary_state=context_summary_state,
                     can_retry_summary=can_retry_summary,
+                    **extra_context,
                 )
                 forced_compaction_reason = (
                     self._forced_compaction_reason(
@@ -582,10 +691,10 @@ class AgentLoop:
                     if continuation_messages is not None
                     else None
                 )
+                context_triggers = _context_triggers(context_decision)
                 if continuation_messages is not None:
                     if forced_compaction_reason is None:
-                        # 前缀可复用：软线只标记需要压缩，本 Step 继续追加，
-                        # 保住 Provider 前缀缓存（defer）。
+                        # 允许推迟滚动摘要，工具层是否改写前缀由后续对账确定。
                         prefix_decision = (
                             "defer"
                             if context_decision.requires_compaction
@@ -596,6 +705,8 @@ class AgentLoop:
                         # 摘要读取真实历史边界。token 驱动时按"压回软线"的
                         # 强制目标折叠；块数超限（摘要陈旧度）沿用深压目标。
                         continuation_messages = None
+                        extra_context.pop("budget_signal", None)
+                        extra_context.pop("shared_components", None)
                         cache_prefix_reused = False
                         cache_prefix_message_count = 0
                         context_decision = await self._context_manager.prepare(
@@ -607,13 +718,18 @@ class AgentLoop:
                             history_count=request_historical_message_count,
                             summary_state=request_summary_state,
                             can_retry_summary=can_retry_summary,
+                            **extra_context,
                             compaction_target_tokens=(
                                 context_decision.forced_target_tokens
                                 if forced_compaction_reason != "blocks"
                                 else None
                             ),
                         )
+                        context_triggers.update(_context_triggers(context_decision))
+                        context_triggers.add(forced_compaction_reason)
                         prefix_decision = "compact"
+                elif context_decision.context_cost_action == "defer":
+                    prefix_decision = "defer"
                 elif (
                     context_decision.summary_updated
                     or context_decision.compaction_stage.value != "none"
@@ -818,6 +934,14 @@ class AgentLoop:
                 recall_candidate_ids=context_injection.recall_candidate_ids,
                 recall_mode=context_injection.recall_mode,
                 prefix_decision=prefix_decision,
+                context_triggers=tuple(sorted(context_triggers)),
+                batch_applied=context_decision.batch_applied,
+                context_cost_action=context_decision.context_cost_action,
+                tool_budget_allocation=(
+                    context_decision.allocation
+                    if getattr(self._context_manager, "budget_trace", False)
+                    else None
+                ),
                 compact_ceiling_tokens=context_decision.compact_ceiling_tokens,
                 forced_target_tokens=context_decision.forced_target_tokens,
                 **run_budget_event_fields(budget_decision, budget_config),
@@ -881,18 +1005,24 @@ class AgentLoop:
                         AgentStopReason.RUN_BUDGET,
                         step=max(0, step - 1),
                     )
-                response = await adapter.complete_stream(
-                    ModelRequest(
-                        messages=request_messages,
-                        model=resolved_model,
-                        tools=request_tools,
-                        max_output_tokens=effective_max_output_tokens,
-                    ),
-                    on_text_delta=emit_text_delta,
-                    # Provider 原始 reasoning 属于内部推理，不进入聊天、Trace 或
-                    # Desktop 事件流；可观察执行过程只使用结构化 AgentEvent。
-                    on_reasoning_delta=None,
+                if preview and not preview_counted and preview.visible(
+                    request_messages
+                ):
+                    mark(Strategy.CONTEXT_V2)
+                    preview_counted = True
+                request = ModelRequest(
+                    messages=request_messages,
+                    model=resolved_model,
+                    tools=request_tools,
+                    max_output_tokens=effective_max_output_tokens,
                 )
+                with prefix_tracker.track(request):
+                    response = await adapter.complete_stream(
+                        request,
+                        on_text_delta=emit_text_delta,
+                        # Provider 原始 reasoning 不进入聊天、Trace 或 Desktop。
+                        on_reasoning_delta=None,
+                    )
                 await budget_scope.settle(request_id, response.usage)
             except Exception as exc:
                 budget_scope.ensure_active()
@@ -931,6 +1061,7 @@ class AgentLoop:
                 model=response.model,
                 message=None if hold_drafts or typing else assistant_message,
                 usage=response.usage,
+                request_prefix=prefix_tracker.observation,
             )
             if force_final_answer and tool_calls_in_message:
                 # 最终化请求没有提供工具定义；即使模型伪造工具调用也不执行。
@@ -1131,6 +1262,20 @@ class AgentLoop:
                 hook=tool_event_hook,
             )
             tool_calls.extend(round_outcome.records)
+            if feedback is not None:
+                observation = prefix_tracker.observation
+                allocation = context_decision.allocation
+                feedback.observe(
+                    records=tuple(round_outcome.records),
+                    usage=response.usage,
+                    estimate=context_decision.estimated_input_tokens or 0,
+                    identity=identity,
+                    response_identity=(response.provider, response.model),
+                    prefix_preserved=bool(
+                        observation and observation.preserved and cache_prefix_reused
+                    ),
+                    delta=allocation.delta if allocation else 0,
+                )
             if delivery and delivery.enforce_tasks:
                 # 失败的 task_update 可把声明带入后续压缩摘要或历史。
                 assistant_message = assistant_message.model_copy(update={

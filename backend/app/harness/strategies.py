@@ -1,4 +1,4 @@
-"""Host selection and per-attempt observations for the three optional strategies."""
+"""Host selection and per-attempt observations for the optional strategies."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ class Strategy(StrEnum):
     BASELINE = "baseline"
     TOOL = "tool_identifier_v1"
     CONTEXT = "record_preview_v1"
+    CONTEXT_V2 = "record_preview_v2"
     SPLIT = "isolated_evidence_v1"
 
 

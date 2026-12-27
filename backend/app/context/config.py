@@ -13,6 +13,8 @@ from pathlib import Path
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .elastic import BudgetMode
+
 _BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
@@ -43,6 +45,14 @@ class ContextSettings(BaseSettings):
     # 缺省为 preferred 的两倍，且永不高于硬保护触发线。
     context_compact_input_tokens: int | None = Field(default=None, gt=0)
     context_tool_result_budget_ratio: float = Field(default=0.35, gt=0.0, lt=1.0)
+    # Opt in for bounded, recent-window reads only. The high watermark stays
+    # the ordinary tool budget. The low watermark is a fraction of that budget.
+    context_tool_batch_enabled: bool = False
+    context_budget_mode: BudgetMode = BudgetMode.BASE
+    context_budget_high_ratio: float = Field(default=0.60, gt=0.0, le=1.0)
+    context_budget_trace: bool = True
+    context_flash_cost_enabled: bool = False
+    context_tool_batch_target_ratio: float = Field(default=0.65, gt=0.0, lt=1.0)
     context_keep_recent_tool_rounds: int = Field(default=2, ge=0)
     context_keep_recent_conversation_blocks: int = Field(default=4, ge=0)
     context_max_unsummarized_conversation_blocks: int = Field(default=30, gt=0)

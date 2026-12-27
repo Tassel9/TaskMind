@@ -10,6 +10,7 @@ from app.harness.preview import preserve_row
 from app.harness.strategies import Strategy, active, current_query, mark, observe
 from app.models.types import Message, MessageRole
 
+from ..batch import batch_receipts
 from ..blocks import MessageBlock, ToolRoundBlock, partition_messages
 
 TokenCounter = Callable[[tuple[Message, ...]], int]
@@ -27,6 +28,7 @@ class ToolReductionResult:
     tool_result_tokens_before: int = 0
     tool_result_tokens_after: int = 0
     tool_result_budget_tokens: int | None = None
+    batch_applied: bool = False
 
 
 class ToolReducer:
@@ -39,6 +41,7 @@ class ToolReducer:
         max_tool_result_chars: int = 8_000,
         tool_result_head_chars: int = 4_000,
         tool_result_tail_chars: int = 2_000,
+        batch_target_ratio: float | None = None,
     ) -> None:
         if keep_recent_tool_rounds < 0:
             raise ValueError("keep_recent_tool_rounds cannot be negative")
@@ -54,6 +57,9 @@ class ToolReducer:
         self.max_tool_result_chars = max_tool_result_chars
         self.tool_result_head_chars = tool_result_head_chars
         self.tool_result_tail_chars = tool_result_tail_chars
+        if batch_target_ratio is not None and not 0 < batch_target_ratio < 1:
+            raise ValueError("batch target ratio must be between 0 and 1")
+        self.batch_target_ratio = batch_target_ratio
 
     def project(
         self,
@@ -76,7 +82,45 @@ class ToolReducer:
             estimate_tool_results=estimate_tool_results,
             keep_recent_tool_rounds=keep_recent_tool_rounds,
         )
-        if not result.compacted_tool_results or not current_query():
+        if (
+            self.batch_target_ratio is not None
+            and result.reached_target
+            and result.removed_tool_rounds
+            and current_query()
+        ):
+            candidate = batch_receipts(
+                tuple(messages),
+                query=current_query(),
+                target=int(tool_result_budget_tokens * self.batch_target_ratio),
+                keep=(
+                    self.keep_recent_tool_rounds
+                    if keep_recent_tool_rounds is None else keep_recent_tool_rounds
+                ),
+                estimate=estimate_tool_results,
+            )
+            if candidate:
+                updated, compacted = candidate
+                after = _estimate_tool_messages(
+                    partition_messages(updated), estimate_tool_results
+                )
+                total = estimate_request(updated)
+                if (
+                    after < result.tool_result_tokens_after
+                    and total < result.estimated_input_tokens
+                ):
+                    result = replace(
+                        result,
+                        messages=updated,
+                        estimated_input_tokens=total,
+                        tool_result_tokens_after=after,
+                        removed_tool_rounds=0,
+                        compacted_tool_results=compacted,
+                        batch_applied=True,
+                    )
+        if (
+            not result.compacted_tool_results or not current_query()
+            or active(Strategy.CONTEXT_V2)
+        ):
             return result
         # Leave protected rounds and all removal decisions to the original reducer.
         updated = preserve_row(

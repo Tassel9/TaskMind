@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import Any
 
+from app.models.adapter import ModelAdapter
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import (
     Message,
@@ -119,6 +120,18 @@ class ModelContextSummarizer(ContextSummarizer):
         """返回摘要实际选择的模型。"""
 
         return self._model
+
+    def uses_model(self, adapter: ModelAdapter, model: str) -> bool:
+        """Check the resolved endpoint and model before comparing input prices."""
+        if self._provider and self._provider != adapter.provider:
+            return False
+        try:
+            return (
+                (self._model or adapter.default_model) == model
+                and self._registry.get(self._provider) is adapter
+            )
+        except (LookupError, ValueError, RuntimeError):
+            return False
 
     async def summarize(
         self,

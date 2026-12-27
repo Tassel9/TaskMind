@@ -30,8 +30,8 @@ backend/tests/eval_legacy/reports/historical/runtime/*.md
 backend/tests/eval_legacy/reports/historical/skill_learning/*.md
 
 # Public documentation allowlist
-# docs 默认只保留 README 使用的演示资源和公开 Sandbox 说明，
-# 评测记录、学习笔记、开发记录与面试资料均仅保存在本地。
+# docs 仅列入公开说明、README 演示资源和脱敏合成测试数据。
+# 原始运行记录、学习笔记、开发记录与面试资料均保存在本地。
 docs/*
 !docs/assets/
 !docs/assets/**
@@ -40,6 +40,8 @@ docs/*
 !docs/sandbox.md
 !docs/run-budget.md
 !docs/adaptive-harness.md
+!docs/context-budget.md
+!docs/context-budget-1214.csv
 
 # Desktop (Electron / Vite)
 desktop/node_modules/

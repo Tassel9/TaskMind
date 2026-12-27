@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.checkpoint import RunCheckpoint, render_checkpoint_context
+from app.context.elastic import SharedComponents
 from app.memory import (
+    CORE_MEMORY_MESSAGE_NAME,
     MemoryManager,
     MemoryRecallQueryInputs,
     MemoryRecallSnapshot,
@@ -32,6 +34,7 @@ class RuntimeContextInjection:
     active_skill_message_names: tuple[str, ...]
     recall_candidate_ids: tuple[str, ...] = ()
     recall_mode: str | None = None
+    shared_components: SharedComponents | None = None
 
 
 class RuntimeContextSession:
@@ -61,6 +64,7 @@ class RuntimeContextSession:
         self._recall_snapshot: MemoryRecallSnapshot | None = None
         self._catalog: tuple[SkillMetadata, ...] = ()
         self._catalog_loaded = False
+        self._component_load_failed = False
         self._active_skills: dict[str, Skill] = {}
 
     @property
@@ -97,6 +101,7 @@ class RuntimeContextSession:
         conversation_id: str | None,
         recovery_checkpoint: RunCheckpoint | None,
         trailing_system_messages: tuple[Message, ...],
+        collect_shared: bool = False,
     ) -> RuntimeContextInjection:
         """按稳定顺序构建临时上下文，不写入原始聊天历史。"""
 
@@ -109,6 +114,7 @@ class RuntimeContextSession:
                 )
             except Exception:
                 self._memory_messages = ()
+                self._component_load_failed = True
         messages.extend(self._memory_messages)
 
         provider = self._skill_context_provider
@@ -119,6 +125,7 @@ class RuntimeContextSession:
                     self._catalog = await self._skill_store.catalog()
                 except Exception:
                     self._catalog = ()
+                    self._component_load_failed = True
             catalog_message = provider.catalog_message(self._catalog)
             if catalog_message is not None:
                 messages.append(catalog_message)
@@ -132,6 +139,11 @@ class RuntimeContextSession:
                 injected_active_names = tuple(self._active_skills)
                 messages.extend(active_messages)
 
+        # Capture only the trusted component slices, before Task/Checkpoint
+        # and user-controlled trailing messages are appended.
+        shared_components = (
+            self._shared_components(messages) if collect_shared else None
+        )
         if recovery_checkpoint is not None:
             messages.append(render_checkpoint_context(recovery_checkpoint))
         if self._task_context_provider is not None:
@@ -144,6 +156,7 @@ class RuntimeContextSession:
 
         return RuntimeContextInjection(
             messages=tuple(messages),
+            shared_components=shared_components,
             available_skill_count=(
                 len(self._catalog) if provider is not None else None
             ),
@@ -173,6 +186,24 @@ class RuntimeContextSession:
                 else None
             ),
         )
+
+    def _shared_components(self, messages: list[Message]) -> SharedComponents | None:
+        if self._component_load_failed:
+            # A failed component is not evidence of unused allowance.
+            return SharedComponents(0, ())
+        capacity = 0
+        counted: list[Message] = []
+        manager = self._memory_manager
+        if isinstance(manager, MemoryManager):
+            capacity += manager.core.max_tokens
+            counted.extend(
+                m for m in self._memory_messages if m.name == CORE_MEMORY_MESSAGE_NAME
+            )
+        provider = self._skill_context_provider
+        if self._skill_store is not None and provider is not None:
+            capacity += provider.catalog_max_tokens + provider.max_tokens
+            counted.extend(messages[len(self._memory_messages):])
+        return SharedComponents(capacity, tuple(counted)) if capacity else None
 
     async def _load_memory_messages(
         self,

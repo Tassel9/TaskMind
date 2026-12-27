@@ -2754,11 +2754,13 @@ async def test_runtime_defers_soft_compaction_while_prefix_reusable() -> None:
     assert started[0].cache_prefix_reused is False
     # Step2（纯 append，越过软线 1069 但低于强制线 1222）：defer，不压缩。
     assert started[1].prefix_decision == "defer"
+    assert set(started[1].context_triggers) == {"soft_limit", "tool_budget"}
     assert started[1].requires_compaction is True
     assert started[1].cache_prefix_reused is True
     assert started[1].summary_updated is False
     # Step3（继续 append 越过强制线 1222）：强制压缩，前缀重建。
     assert started[2].prefix_decision == "compact"
+    assert "ceiling" in started[2].context_triggers
     assert started[2].cache_prefix_reused is False
     # defer 期间从未调用摘要模型。
     assert summarizer.calls == 0
@@ -2837,6 +2839,7 @@ async def test_runtime_block_limit_compacts_despite_reusable_prefix() -> None:
     assert started[1].original_estimated_input_tokens < started[1].trigger_tokens
     assert started[1].conversation_block_triggered is True
     assert started[1].prefix_decision == "compact"
+    assert "blocks" in started[1].context_triggers
     assert started[1].cache_prefix_reused is False
 
 

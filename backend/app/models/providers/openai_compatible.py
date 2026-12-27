@@ -12,6 +12,7 @@ from openai import AsyncOpenAI
 from ..adapter import ModelAdapter
 from ..config import ProviderConfig
 from ..errors import ModelAdapterError
+from ..prefix import observe_sdk_input
 from ..types import (
     ApiStyle,
     Message,
@@ -195,6 +196,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
         if request.extra_body:
             kwargs["extra_body"] = request.extra_body
 
+        observe_sdk_input(request, ApiStyle.RESPONSES, kwargs)
         stream = await self._client.responses.create(**kwargs)
         attempt.stream_opened = True
         final_response: Any | None = None
@@ -240,6 +242,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
         if request.extra_body:
             kwargs["extra_body"] = request.extra_body
 
+        observe_sdk_input(request, ApiStyle.CHAT_COMPLETIONS, kwargs)
         stream = await self._client.chat.completions.create(**kwargs)
         attempt.stream_opened = True
         response_id = ""

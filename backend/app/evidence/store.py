@@ -254,6 +254,22 @@ class SQLiteEvidenceStore:
             created_at=created_at,
         )
 
+    async def matches_read_file(
+        self, *, conversation_id: str, evidence_id: str, tool_call_id: str,
+        sha256: str, content_chars: int,
+    ) -> bool:
+        """Validate an exact receipt without fetching its body or accepting prefixes."""
+        async with self._connect() as database:
+            cursor = await database.execute(
+                """
+                SELECT 1 FROM evidence
+                WHERE conversation_id = ? AND id = ? AND tool_call_id = ?
+                  AND tool_name = 'read_file' AND sha256 = ? AND content_chars = ?
+                """,
+                (conversation_id, evidence_id, tool_call_id, sha256, content_chars),
+            )
+            return await cursor.fetchone() is not None
+
     async def resolve(
         self,
         identifier: str,

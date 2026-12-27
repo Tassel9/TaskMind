@@ -5,10 +5,13 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.context.elastic import Allocation
+from app.models.prefix import RequestPrefix
 from app.models.types import Message, ModelUsage, ToolCall, ToolResult
 from app.tools.approval import ApprovalDecision
 from app.verification import VerificationReport
@@ -156,9 +159,17 @@ class AgentEvent(BaseModel):
     # Memory 自动召回观测字段（每 Run 一次检索的候选与实际融合模式）。
     recall_candidate_ids: tuple[str, ...] = ()
     recall_mode: str | None = None
-    # 前缀复用决策：reuse=纯续用；defer=越软线仍续用；compact=发生压缩；
-    # rebuild=前缀断裂但未触发压缩。
+    # 本地计划。defer 时独立工具预算仍可能重写旧消息。
     prefix_decision: str | None = None
+    # MODEL_STARTED 记录压缩触发因素。旧记录的 None 与未触发的空元组分开。
+    context_triggers: tuple[
+        Literal["tool_budget", "soft_limit", "blocks", "ceiling", "input_budget"], ...
+    ] | None = None
+    # MODEL_COMPLETED 记录最终请求差异，真实缓存命中由 usage 单独报告。
+    request_prefix: RequestPrefix | None = None
+    batch_applied: bool | None = None
+    context_cost_action: Literal["compact", "defer"] | None = None
+    tool_budget_allocation: Allocation | None = None
     compact_ceiling_tokens: int | None = Field(default=None, ge=0)
     forced_target_tokens: int | None = Field(default=None, ge=0)
     run_budget_status: str | None = None

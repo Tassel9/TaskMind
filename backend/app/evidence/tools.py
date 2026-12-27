@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.models.types import ToolDefinition, ToolPermission
+from app.models.types import ToolDefinition, ToolPermission, ToolResult
 from app.tools.base import BaseTool
 from app.tools.hooks import ToolExecutionContext
 from app.tools.registry import ToolRegistry
@@ -131,6 +131,22 @@ class EvidenceReadTool(BaseTool):
             },
             permission=ToolPermission.ALLOWED,
             strict=False,
+        )
+
+    async def matches_read_file(
+        self, conversation_id: str, receipt: ToolResult
+    ) -> bool:
+        """Host-only validation. No evidence text is returned or added to the prompt."""
+        if not (
+            receipt.evidence_id and receipt.output_sha256 and receipt.output_chars
+        ):
+            return False
+        return await self._store.matches_read_file(
+            conversation_id=conversation_id,
+            evidence_id=receipt.evidence_id,
+            tool_call_id=receipt.tool_call_id,
+            sha256=receipt.output_sha256,
+            content_chars=receipt.output_chars,
         )
 
     async def execute(self, arguments: dict[str, Any]) -> Any:

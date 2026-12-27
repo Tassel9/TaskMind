@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 
 from app.agent.budget_scope import current_budget_scope
+from app.models.adapter import ModelAdapter
 from app.models.types import Message, MessageRole, ModelUsage, add_model_usage
 
 from ..blocks import (
@@ -16,7 +17,11 @@ from ..blocks import (
     ToolRoundBlock,
     partition_messages,
 )
-from ..summarizer import ContextSummarizer, SummaryGenerationError
+from ..summarizer import (
+    ContextSummarizer,
+    ModelContextSummarizer,
+    SummaryGenerationError,
+)
 from ..summary import (
     SUMMARY_MESSAGE_NAME,
     ConversationSummaryState,
@@ -84,6 +89,12 @@ class ConversationReducer:
         self.keep_recent_tool_rounds = keep_recent_tool_rounds
         self._large_fold_span_tokens = large_fold_span_tokens
         self._large_fold_max_output_tokens = large_fold_max_output_tokens
+
+    def uses_model(self, adapter: ModelAdapter, model: str) -> bool:
+        return (
+            type(self._summarizer) is ModelContextSummarizer
+            and self._summarizer.uses_model(adapter, model)
+        )
 
     async def reduce(
         self,
