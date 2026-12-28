@@ -1,0 +1,938 @@
+{
+  "model": "deepseek-flash",
+  "fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+  "usage": {
+    "initial": {
+      "count": 436,
+      "input": 189980,
+      "output": 24080,
+      "hit": 79360,
+      "miss": 110620
+    },
+    "guard": {
+      "count": 522,
+      "input": 234666,
+      "output": 33211,
+      "hit": 111221,
+      "miss": 123445
+    },
+    "final": {
+      "count": 527,
+      "input": 234714,
+      "output": 32050,
+      "hit": 117352,
+      "miss": 117362
+    }
+  },
+  "stages": {
+    "1": {
+      "count": 52,
+      "input": 23485,
+      "output": 2598,
+      "hit": 13056,
+      "miss": 10429
+    },
+    "2": {
+      "count": 62,
+      "input": 27520,
+      "output": 1446,
+      "hit": 13440,
+      "miss": 14080
+    },
+    "3": {
+      "count": 28,
+      "input": 8482,
+      "output": 760,
+      "hit": 3328,
+      "miss": 5154
+    },
+    "4": {
+      "count": 47,
+      "input": 12708,
+      "output": 1070,
+      "hit": 3584,
+      "miss": 9124
+    },
+    "5": {
+      "count": 338,
+      "input": 162519,
+      "output": 26176,
+      "hit": 83944,
+      "miss": 78575
+    }
+  },
+  "child_run": [
+    {
+      "case": "mem2-01",
+      "children": 2,
+      "peak": 2,
+      "conflicts": [],
+      "scores": {
+        "legacy": true,
+        "siblings": true,
+        "two_parents": true
+      }
+    },
+    {
+      "case": "mem2-02",
+      "children": 3,
+      "peak": 3,
+      "conflicts": [],
+      "scores": {
+        "legacy": true,
+        "siblings": true,
+        "two_parents": true
+      }
+    },
+    {
+      "case": "mem2-03",
+      "children": 3,
+      "peak": 3,
+      "conflicts": [],
+      "scores": {
+        "legacy": false,
+        "siblings": true,
+        "two_parents": true
+      }
+    },
+    {
+      "case": "mem2-04",
+      "children": 2,
+      "peak": 2,
+      "conflicts": [],
+      "scores": {
+        "legacy": false,
+        "siblings": true,
+        "two_parents": true
+      }
+    },
+    {
+      "case": "mem2-05",
+      "children": 2,
+      "peak": 2,
+      "conflicts": [
+        [
+          "栾谷项目",
+          "生产环境发布窗口"
+        ]
+      ],
+      "scores": {
+        "legacy": false,
+        "siblings": true,
+        "two_parents": true
+      }
+    },
+    {
+      "case": "mem2-06",
+      "children": 3,
+      "peak": 3,
+      "conflicts": [
+        [
+          "霜帆项目",
+          "支付服务主节点"
+        ]
+      ],
+      "scores": {
+        "legacy": false,
+        "siblings": true,
+        "two_parents": true
+      }
+    }
+  ],
+  "race": {
+    "disjoint/1/revision": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 8.2204,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "rebase_commits": 0,
+      "after_rebase": 10,
+      "replay_rejected": 10,
+      "cas_rejections": 0
+    },
+    "disjoint/1/ledger": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.0529,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "idempotent_skips": 10
+    },
+    "disjoint/1/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.0595,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "idempotent_skips": 10
+    },
+    "conflict/1/revision": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 7.0029,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "replay_rejected": 10,
+      "cas_rejections": 0
+    },
+    "conflict/1/ledger": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.2302,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "idempotent_skips": 10
+    },
+    "conflict/1/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.0215,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "idempotent_skips": 10
+    },
+    "support/1/revision": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 5.7797,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "replay_rejected": 10,
+      "cas_rejections": 0
+    },
+    "support/1/ledger": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 2.9404,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "exact_support": 10,
+      "idempotent_skips": 10
+    },
+    "support/1/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 26.8518,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "exact_support": 10,
+      "idempotent_skips": 10
+    },
+    "redelivery/1/revision": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 6.5922,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "replay_rejected": 10,
+      "cas_rejections": 0
+    },
+    "redelivery/1/ledger": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 2.8067,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "exact_support": 10,
+      "idempotent_skips": 10
+    },
+    "disjoint/2/revision": {
+      "rounds": 10,
+      "commits": 20,
+      "commit_p95_ms": 24.032,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "rebase_commits": 10,
+      "after_rebase": 20,
+      "replay_rejected": 20,
+      "cas_rejections": 10
+    },
+    "disjoint/2/ledger": {
+      "rounds": 10,
+      "commits": 20,
+      "commit_p95_ms": 19.0594,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 20,
+      "idempotent_skips": 20
+    },
+    "disjoint/2/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 2.7884,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 20,
+      "idempotent_skips": 10
+    },
+    "conflict/2/revision": {
+      "rounds": 10,
+      "commits": 20,
+      "commit_p95_ms": 24.5852,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "withheld": 0,
+      "replay_rejected": 20,
+      "cas_rejections": 10
+    },
+    "conflict/2/ledger": {
+      "rounds": 10,
+      "commits": 20,
+      "commit_p95_ms": 14.6785,
+      "rounds_with_visible_conflict": 10,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "withheld": 10,
+      "all_reviewable": 10,
+      "idempotent_skips": 20
+    },
+    "conflict/2/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 2.6905,
+      "rounds_with_visible_conflict": 10,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "withheld": 10,
+      "all_reviewable": 10,
+      "idempotent_skips": 10
+    },
+    "support/2/revision": {
+      "rounds": 10,
+      "commits": 20,
+      "commit_p95_ms": 24.6077,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 20,
+      "replay_rejected": 20,
+      "cas_rejections": 10
+    },
+    "support/2/ledger": {
+      "rounds": 10,
+      "commits": 20,
+      "commit_p95_ms": 14.3362,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 20,
+      "exact_support": 10,
+      "idempotent_skips": 20
+    },
+    "support/2/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.1813,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 20,
+      "exact_support": 10,
+      "idempotent_skips": 10
+    },
+    "redelivery/2/revision": {
+      "rounds": 10,
+      "commits": 20,
+      "commit_p95_ms": 19.5473,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 20,
+      "replay_rejected": 20,
+      "cas_rejections": 10
+    },
+    "redelivery/2/ledger": {
+      "rounds": 10,
+      "commits": 20,
+      "commit_p95_ms": 8.7524,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 20,
+      "exact_support": 10,
+      "idempotent_skips": 20
+    },
+    "disjoint/4/revision": {
+      "rounds": 10,
+      "commits": 40,
+      "commit_p95_ms": 54.0929,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "rebase_commits": 30,
+      "after_rebase": 40,
+      "replay_rejected": 40,
+      "cas_rejections": 30
+    },
+    "disjoint/4/ledger": {
+      "rounds": 10,
+      "commits": 40,
+      "commit_p95_ms": 40.9917,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 40,
+      "idempotent_skips": 40
+    },
+    "disjoint/4/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.0088,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 40,
+      "idempotent_skips": 10
+    },
+    "conflict/4/revision": {
+      "rounds": 10,
+      "commits": 40,
+      "commit_p95_ms": 52.9142,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "withheld": 0,
+      "replay_rejected": 40,
+      "cas_rejections": 30
+    },
+    "conflict/4/ledger": {
+      "rounds": 10,
+      "commits": 40,
+      "commit_p95_ms": 37.155,
+      "rounds_with_visible_conflict": 10,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "withheld": 10,
+      "all_reviewable": 10,
+      "idempotent_skips": 40
+    },
+    "conflict/4/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 2.8207,
+      "rounds_with_visible_conflict": 10,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "withheld": 10,
+      "all_reviewable": 10,
+      "idempotent_skips": 10
+    },
+    "support/4/revision": {
+      "rounds": 10,
+      "commits": 40,
+      "commit_p95_ms": 63.1996,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 40,
+      "replay_rejected": 40,
+      "cas_rejections": 30
+    },
+    "support/4/ledger": {
+      "rounds": 10,
+      "commits": 40,
+      "commit_p95_ms": 32.11,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 40,
+      "exact_support": 10,
+      "idempotent_skips": 40
+    },
+    "support/4/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.3938,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 40,
+      "exact_support": 10,
+      "idempotent_skips": 10
+    },
+    "redelivery/4/revision": {
+      "rounds": 10,
+      "commits": 40,
+      "commit_p95_ms": 47.5921,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 40,
+      "replay_rejected": 40,
+      "cas_rejections": 30
+    },
+    "redelivery/4/ledger": {
+      "rounds": 10,
+      "commits": 40,
+      "commit_p95_ms": 35.1021,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 40,
+      "exact_support": 10,
+      "idempotent_skips": 40
+    },
+    "disjoint/8/revision": {
+      "rounds": 10,
+      "commits": 80,
+      "commit_p95_ms": 116.1096,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 10,
+      "rebase_commits": 70,
+      "after_rebase": 80,
+      "replay_rejected": 80,
+      "cas_rejections": 70
+    },
+    "disjoint/8/ledger": {
+      "rounds": 10,
+      "commits": 80,
+      "commit_p95_ms": 79.4766,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 80,
+      "idempotent_skips": 80
+    },
+    "disjoint/8/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.1348,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 80,
+      "idempotent_skips": 10
+    },
+    "conflict/8/revision": {
+      "rounds": 10,
+      "commits": 80,
+      "commit_p95_ms": 113.6904,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "withheld": 0,
+      "replay_rejected": 80,
+      "cas_rejections": 70
+    },
+    "conflict/8/ledger": {
+      "rounds": 10,
+      "commits": 80,
+      "commit_p95_ms": 98.737,
+      "rounds_with_visible_conflict": 10,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "withheld": 10,
+      "all_reviewable": 10,
+      "idempotent_skips": 80
+    },
+    "conflict/8/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.4753,
+      "rounds_with_visible_conflict": 10,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "withheld": 10,
+      "all_reviewable": 10,
+      "idempotent_skips": 10
+    },
+    "support/8/revision": {
+      "rounds": 10,
+      "commits": 80,
+      "commit_p95_ms": 115.8996,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 80,
+      "replay_rejected": 80,
+      "cas_rejections": 70
+    },
+    "support/8/ledger": {
+      "rounds": 10,
+      "commits": 80,
+      "commit_p95_ms": 104.7237,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 80,
+      "exact_support": 10,
+      "idempotent_skips": 80
+    },
+    "support/8/siblings": {
+      "rounds": 10,
+      "commits": 10,
+      "commit_p95_ms": 3.8987,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 80,
+      "exact_support": 10,
+      "idempotent_skips": 10
+    },
+    "redelivery/8/revision": {
+      "rounds": 10,
+      "commits": 80,
+      "commit_p95_ms": 116.6778,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 80,
+      "replay_rejected": 80,
+      "cas_rejections": 70
+    },
+    "redelivery/8/ledger": {
+      "rounds": 10,
+      "commits": 80,
+      "commit_p95_ms": 102.069,
+      "rounds_with_visible_conflict": 0,
+      "unchanged_after_replay": 10,
+      "seed_preserved": 10,
+      "retained": 80,
+      "exact_support": 10,
+      "idempotent_skips": 80
+    }
+  },
+  "replay": {
+    "same_state": {
+      "mem1-01": true,
+      "mem1-02": true,
+      "mem1-03": true,
+      "mem1-04": true,
+      "mem1-05": true,
+      "mem1-06": true,
+      "mem3-01": true,
+      "mem3-02": true,
+      "mem3-03": true,
+      "mem3-04": true,
+      "mem3-05": true,
+      "mem3-06": true,
+      "mem4-01": true,
+      "mem4-02": true,
+      "mem4-03": true,
+      "mem4-04": true,
+      "mem4-05": true,
+      "mem4-06": true,
+      "mem4-07": true,
+      "mem4-08": true,
+      "accept-01": true,
+      "accept-02": true,
+      "accept-03": true,
+      "accept-04": true,
+      "accept-05": true,
+      "accept-06": true,
+      "accept-07": true,
+      "accept-08": true,
+      "hand-01": true,
+      "hand-02": true,
+      "hand-03": true,
+      "hand-04": true,
+      "hand-05": true,
+      "hand-06": true,
+      "hand-07": true,
+      "hand-08": true,
+      "hold-01": true,
+      "hold-02": true,
+      "hold-03": true,
+      "hold-04": true,
+      "hold-05": true,
+      "hold-06": true,
+      "hold-07": true,
+      "hold-08": true,
+      "mem5-01": true,
+      "mem5-02": true,
+      "mem5-03": true,
+      "mem5-04": true,
+      "mem5-05": true,
+      "mem5-06": true,
+      "mem5-07": true,
+      "mem5-08": true,
+      "mem5-09": true,
+      "mem5-10": true
+    },
+    "conflicts": {
+      "s2/mem2-05": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "s2/mem2-06": {
+        "recorded": false,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "s2b/mem2-05": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "s2b/mem2-06": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "s2parents/mem2-05": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "s2parents/mem2-06": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "final2/mem2-05": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "final2/mem2-06": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "verified/final2/mem2-05": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "verified/final2/mem2-06": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "release/final2/mem2-05": {
+        "recorded": false,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "release/final2/mem2-06": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "review/final2/mem2-05": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      },
+      "review/final2/mem2-06": {
+        "recorded": true,
+        "siblings": true,
+        "forward": true,
+        "reversed": true
+      }
+    }
+  },
+  "review": {
+    "final2": {
+      "cases": {
+        "mem2-01": {
+          "conflicts": [],
+          "parent_conflicts": [],
+          "visible": 1,
+          "parent_visible": 1
+        },
+        "mem2-02": {
+          "conflicts": [],
+          "parent_conflicts": [],
+          "visible": 3,
+          "parent_visible": 3
+        },
+        "mem2-03": {
+          "conflicts": [],
+          "parent_conflicts": [],
+          "visible": 3,
+          "parent_visible": 3
+        },
+        "mem2-04": {
+          "conflicts": [],
+          "parent_conflicts": [],
+          "visible": 2,
+          "parent_visible": 2
+        },
+        "mem2-05": {
+          "conflicts": [
+            [
+              "栾谷项目",
+              "运维组生产环境发布窗口"
+            ]
+          ],
+          "parent_conflicts": [
+            [
+              "栾谷项目",
+              "运维组生产环境发布窗口"
+            ]
+          ],
+          "visible": 0,
+          "parent_visible": 0
+        },
+        "mem2-06": {
+          "conflicts": [
+            [
+              "霜帆项目",
+              "支付服务主节点"
+            ]
+          ],
+          "parent_conflicts": [
+            [
+              "霜帆项目",
+              "支付服务主节点"
+            ]
+          ],
+          "visible": 1,
+          "parent_visible": 1
+        }
+      },
+      "usage": {
+        "count": 61,
+        "input": 27329,
+        "output": 1439
+      }
+    },
+    "children": {
+      "cases": {
+        "mem2-01": {
+          "siblings": {
+            "conflicts": [],
+            "visible": 1
+          },
+          "two_parents": {
+            "conflicts": [],
+            "visible": 1
+          }
+        },
+        "mem2-02": {
+          "siblings": {
+            "conflicts": [],
+            "visible": 3
+          },
+          "two_parents": {
+            "conflicts": [],
+            "visible": 3
+          }
+        },
+        "mem2-03": {
+          "siblings": {
+            "conflicts": [],
+            "visible": 3
+          },
+          "two_parents": {
+            "conflicts": [],
+            "visible": 3
+          }
+        },
+        "mem2-04": {
+          "siblings": {
+            "conflicts": [],
+            "visible": 2
+          },
+          "two_parents": {
+            "conflicts": [],
+            "visible": 2
+          }
+        },
+        "mem2-05": {
+          "siblings": {
+            "conflicts": [
+              [
+                "栾谷项目",
+                "生产环境发布窗口"
+              ]
+            ],
+            "visible": 0
+          },
+          "two_parents": {
+            "conflicts": [
+              [
+                "栾谷项目",
+                "生产环境发布窗口"
+              ]
+            ],
+            "visible": 0
+          }
+        },
+        "mem2-06": {
+          "siblings": {
+            "conflicts": [
+              [
+                "霜帆项目",
+                "支付服务主节点"
+              ]
+            ],
+            "visible": 1
+          },
+          "two_parents": {
+            "conflicts": [
+              [
+                "霜帆项目",
+                "支付服务主节点"
+              ]
+            ],
+            "visible": 1
+          }
+        }
+      },
+      "usage": {
+        "count": 28,
+        "input": 7838,
+        "output": 744
+      }
+    }
+  },
+  "matched_write": {
+    "extract": {
+      "n": 91,
+      "input": 39525,
+      "output": 9293
+    },
+    "legacy": {
+      "n": 91,
+      "input": 76888,
+      "output": 14612
+    }
+  }
+}

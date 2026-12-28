@@ -1,0 +1,837 @@
+round,case,arm,passed,strict,chars,answer_input_tokens,shared_response,answers_json,calls_sha256
+initial,mem1-01,legacy,1,1,202,237,,"[""JDK21""]",fbf17cfa03a2c6e13809706687f42b477ad7e5379a9078ac170da4c291c65a23
+initial,mem1-01,organized,1,1,119,194,,"[""JDK21""]",fbf17cfa03a2c6e13809706687f42b477ad7e5379a9078ac170da4c291c65a23
+initial,mem1-01,raw,1,1,66,160,,"[""JDK21""]",fbf17cfa03a2c6e13809706687f42b477ad7e5379a9078ac170da4c291c65a23
+initial,mem1-02,legacy,1,1,124,193,,"[""TSV""]",b647469fde09ac9ed0e885692d89e03d8bffb40a169b08e387b91d0aec0e7223
+initial,mem1-02,organized,1,1,117,192,,"[""TSV""]",b647469fde09ac9ed0e885692d89e03d8bffb40a169b08e387b91d0aec0e7223
+initial,mem1-02,raw,1,1,70,163,,"[""TSV""]",b647469fde09ac9ed0e885692d89e03d8bffb40a169b08e387b91d0aec0e7223
+initial,mem1-03,legacy,1,0,177,233,,"[""720,180""]",65a17ae4e8e1965822f8e1e9c48da5f19c1e43fca2d5e4a033be7e6a9dc05277
+initial,mem1-03,organized,1,1,156,222,,"[""720"", ""180""]",65a17ae4e8e1965822f8e1e9c48da5f19c1e43fca2d5e4a033be7e6a9dc05277
+initial,mem1-03,raw,1,1,66,165,,"[""720"", ""180""]",65a17ae4e8e1965822f8e1e9c48da5f19c1e43fca2d5e4a033be7e6a9dc05277
+initial,mem1-04,legacy,1,1,125,190,,"[""Maven""]",5ebb7936b57dc27b0f946f8e4de4462c9bfa13ee95045270f3449e4d233bdcec
+initial,mem1-04,organized,1,1,78,167,,"[""Maven""]",5ebb7936b57dc27b0f946f8e4de4462c9bfa13ee95045270f3449e4d233bdcec
+initial,mem1-04,raw,1,1,51,148,,"[""Maven""]",5ebb7936b57dc27b0f946f8e4de4462c9bfa13ee95045270f3449e4d233bdcec
+initial,mem1-05,legacy,1,1,51,150,,"[""许禾""]",47faa98c3cb648c4bf2733df090d2fb469459a57b01e77a2dae86cd3f942589f
+initial,mem1-05,organized,1,1,78,168,,"[""许禾""]",47faa98c3cb648c4bf2733df090d2fb469459a57b01e77a2dae86cd3f942589f
+initial,mem1-05,raw,1,1,39,147,,"[""许禾""]",47faa98c3cb648c4bf2733df090d2fb469459a57b01e77a2dae86cd3f942589f
+initial,mem1-06,legacy,1,0,118,192,,"[""IR74、FR62""]",efea587b8d89005a2d78b071054792beab16fefd24b9b8a3229cb9df364b2e0d
+initial,mem1-06,organized,1,1,112,193,,"[""IR74"", ""FR62""]",efea587b8d89005a2d78b071054792beab16fefd24b9b8a3229cb9df364b2e0d
+initial,mem1-06,raw,1,0,94,182,,"[""IR74、FR62""]",efea587b8d89005a2d78b071054792beab16fefd24b9b8a3229cb9df364b2e0d
+initial,mem2-01,coordinated,1,1,78,169,runtime_parents,"[""POND6""]",2edc1d007252fe351bc85e71ccfe7df94cdd53313de9daceb07ffeb04e63e2f0
+initial,mem2-01,legacy_cas_or_create,1,1,53,149,,"[""POND6""]",2edc1d007252fe351bc85e71ccfe7df94cdd53313de9daceb07ffeb04e63e2f0
+initial,mem2-01,runtime_parents,1,1,78,169,,"[""POND6""]",2edc1d007252fe351bc85e71ccfe7df94cdd53313de9daceb07ffeb04e63e2f0
+initial,mem2-02,coordinated,1,1,156,209,,"[""spruce""]",ba724e95f08b4073d494b2693cad861402e0dcfe440a20130dd3596684ec5af0
+initial,mem2-02,legacy_cas_or_create,1,1,94,163,,"[""spruce""]",ba724e95f08b4073d494b2693cad861402e0dcfe440a20130dd3596684ec5af0
+initial,mem2-02,runtime_parents,1,1,156,209,,"[""spruce""]",ba724e95f08b4073d494b2693cad861402e0dcfe440a20130dd3596684ec5af0
+initial,mem2-03,coordinated,1,0,152,215,,"[""OUT86, ACK42""]",4d9c19f1484ca00be1e2a6a583ce4a8a65d6ecd7db5aa6fb8c22c48bb861d87f
+initial,mem2-03,legacy_cas_or_create,0,0,30,134,,"[""发送队列OUT86；回执队列未知""]",4d9c19f1484ca00be1e2a6a583ce4a8a65d6ecd7db5aa6fb8c22c48bb861d87f
+initial,mem2-03,runtime_parents,1,0,152,215,,"[""OUT86, ACK42""]",4d9c19f1484ca00be1e2a6a583ce4a8a65d6ecd7db5aa6fb8c22c48bb861d87f
+initial,mem2-04,coordinated,1,0,106,192,,"[""罗榆、梁秋""]",7438ea16f57e224de330a95558e22c2fc2a3665729ec0e9709242bcd2155904e
+initial,mem2-04,legacy_cas_or_create,0,0,24,135,,"[""罗榆；未知""]",7438ea16f57e224de330a95558e22c2fc2a3665729ec0e9709242bcd2155904e
+initial,mem2-04,runtime_parents,1,0,106,192,,"[""罗榆、梁秋""]",7438ea16f57e224de330a95558e22c2fc2a3665729ec0e9709242bcd2155904e
+initial,mem2-05,coordinated,1,1,71,166,runtime_parents,"[""待确认""]",864fc73f7667610906550514450bc781d35e1202cf5a74a0b6ba6e79f88f1f25
+initial,mem2-05,legacy_cas_or_create,0,0,30,137,,"[""周三""]",864fc73f7667610906550514450bc781d35e1202cf5a74a0b6ba6e79f88f1f25
+initial,mem2-05,runtime_parents,1,1,71,166,,"[""待确认""]",864fc73f7667610906550514450bc781d35e1202cf5a74a0b6ba6e79f88f1f25
+initial,mem2-06,coordinated,1,1,103,184,,"[""待确认""]",c39dfbbf1403dd2a0a4e722bfb413a34165819ebaa543e08177d183d85abe545
+initial,mem2-06,legacy_cas_or_create,0,0,29,134,,"[""PAY73""]",c39dfbbf1403dd2a0a4e722bfb413a34165819ebaa543e08177d183d85abe545
+initial,mem2-06,runtime_parents,1,1,103,184,,"[""待确认""]",c39dfbbf1403dd2a0a4e722bfb413a34165819ebaa543e08177d183d85abe545
+initial,mem3-01,drop_on_any,1,1,81,168,,"[""未知""]",13d02017b11be0a264d19b375b8f91ddb9ffd941069a0762dfbfffb0b58604a9
+initial,mem3-01,stale_snapshot,0,0,117,190,,"[""LOCK27""]",13d02017b11be0a264d19b375b8f91ddb9ffd941069a0762dfbfffb0b58604a9
+initial,mem3-01,surviving_support,1,1,81,168,drop_on_any,"[""未知""]",13d02017b11be0a264d19b375b8f91ddb9ffd941069a0762dfbfffb0b58604a9
+initial,mem3-02,drop_on_any,0,0,81,169,,"[""未知""]",478dec666cda0fedc5c7703b9809eec0eb7474023e14e2faf4f05a48a8da0a8f
+initial,mem3-02,stale_snapshot,1,1,116,190,surviving_support,"[""LARK52""]",478dec666cda0fedc5c7703b9809eec0eb7474023e14e2faf4f05a48a8da0a8f
+initial,mem3-02,surviving_support,1,1,116,190,,"[""LARK52""]",478dec666cda0fedc5c7703b9809eec0eb7474023e14e2faf4f05a48a8da0a8f
+initial,mem3-03,drop_on_any,1,1,79,167,,"[""未知""]",72a09ae41f358483f0f0656001abe763794f2d308a582721f7c91d2502bb37c6
+initial,mem3-03,stale_snapshot,0,0,146,210,,"[""DB83""]",72a09ae41f358483f0f0656001abe763794f2d308a582721f7c91d2502bb37c6
+initial,mem3-03,surviving_support,1,1,79,167,drop_on_any,"[""未知""]",72a09ae41f358483f0f0656001abe763794f2d308a582721f7c91d2502bb37c6
+initial,mem3-04,drop_on_any,1,1,80,171,surviving_support,"[""星河组""]",169c34630179b241db3409292caf038859fbd7c2cd1e28a2237a80e114dff720
+initial,mem3-04,stale_snapshot,1,1,115,196,,"[""星河组""]",169c34630179b241db3409292caf038859fbd7c2cd1e28a2237a80e114dff720
+initial,mem3-04,surviving_support,1,1,80,171,,"[""星河组""]",169c34630179b241db3409292caf038859fbd7c2cd1e28a2237a80e114dff720
+initial,mem3-05,drop_on_any,0,0,84,173,,"[""未知""]",3acfa35f672ec1b25795974c819a6bf72628e6a3a3c7989b89c164791139a671
+initial,mem3-05,stale_snapshot,1,1,122,198,,"[""680""]",3acfa35f672ec1b25795974c819a6bf72628e6a3a3c7989b89c164791139a671
+initial,mem3-05,surviving_support,1,1,122,198,stale_snapshot,"[""680""]",3acfa35f672ec1b25795974c819a6bf72628e6a3a3c7989b89c164791139a671
+initial,mem3-06,drop_on_any,1,1,112,190,surviving_support,"[""未知""]",27d9d1052987b28158d497fc7e77b2ec5fdadf547f15857c68870bf2758d06b9
+initial,mem3-06,stale_snapshot,0,0,145,212,,"[""韩栎""]",27d9d1052987b28158d497fc7e77b2ec5fdadf547f15857c68870bf2758d06b9
+initial,mem3-06,surviving_support,1,1,112,190,,"[""未知""]",27d9d1052987b28158d497fc7e77b2ec5fdadf547f15857c68870bf2758d06b9
+initial,mem4-01,hybrid,1,1,80,175,vector,"[""秦枫""]",5923427333c9bf300d377fec9261b5ab799d510db0a52a01e7365e673280dd36
+initial,mem4-01,hybrid2,1,1,112,198,,"[""秦枫""]",5923427333c9bf300d377fec9261b5ab799d510db0a52a01e7365e673280dd36
+initial,mem4-01,lexical,0,0,78,174,recent,"[""周沐""]",5923427333c9bf300d377fec9261b5ab799d510db0a52a01e7365e673280dd36
+initial,mem4-01,lexical2,1,1,112,198,,"[""秦枫""]",5923427333c9bf300d377fec9261b5ab799d510db0a52a01e7365e673280dd36
+initial,mem4-01,recent,0,0,78,174,,"[""周沐""]",5923427333c9bf300d377fec9261b5ab799d510db0a52a01e7365e673280dd36
+initial,mem4-01,vector,1,1,80,175,,"[""秦枫""]",5923427333c9bf300d377fec9261b5ab799d510db0a52a01e7365e673280dd36
+initial,mem4-01,vector2,1,1,112,198,hybrid2,"[""秦枫""]",5923427333c9bf300d377fec9261b5ab799d510db0a52a01e7365e673280dd36
+initial,mem4-02,hybrid,0,0,82,176,,"[""未知""]",0147cb9f101cf2d8261b0ca12f781f94bd8934213bce324538afa63307700b32
+initial,mem4-02,hybrid2,1,1,118,200,vector2,"[""47""]",0147cb9f101cf2d8261b0ca12f781f94bd8934213bce324538afa63307700b32
+initial,mem4-02,lexical,0,0,82,176,hybrid,"[""未知""]",0147cb9f101cf2d8261b0ca12f781f94bd8934213bce324538afa63307700b32
+initial,mem4-02,lexical2,1,1,118,200,vector2,"[""47""]",0147cb9f101cf2d8261b0ca12f781f94bd8934213bce324538afa63307700b32
+initial,mem4-02,recent,0,0,82,176,hybrid,"[""未知""]",0147cb9f101cf2d8261b0ca12f781f94bd8934213bce324538afa63307700b32
+initial,mem4-02,vector,0,0,82,176,hybrid,"[""未知""]",0147cb9f101cf2d8261b0ca12f781f94bd8934213bce324538afa63307700b32
+initial,mem4-02,vector2,1,1,118,200,,"[""47""]",0147cb9f101cf2d8261b0ca12f781f94bd8934213bce324538afa63307700b32
+initial,mem4-03,hybrid,1,1,82,170,vector,"[""ROUTE55""]",15ce8d1ac63811070840416d52cd9ca2782c2e799140461abd77b95c8715e5e0
+initial,mem4-03,hybrid2,1,1,118,193,,"[""ROUTE55""]",15ce8d1ac63811070840416d52cd9ca2782c2e799140461abd77b95c8715e5e0
+initial,mem4-03,lexical,0,0,82,171,,"[""未知""]",15ce8d1ac63811070840416d52cd9ca2782c2e799140461abd77b95c8715e5e0
+initial,mem4-03,lexical2,1,1,118,193,,"[""ROUTE55""]",15ce8d1ac63811070840416d52cd9ca2782c2e799140461abd77b95c8715e5e0
+initial,mem4-03,recent,0,0,82,170,,"[""未知""]",15ce8d1ac63811070840416d52cd9ca2782c2e799140461abd77b95c8715e5e0
+initial,mem4-03,vector,1,1,82,170,,"[""ROUTE55""]",15ce8d1ac63811070840416d52cd9ca2782c2e799140461abd77b95c8715e5e0
+initial,mem4-03,vector2,1,1,118,193,hybrid2,"[""ROUTE55""]",15ce8d1ac63811070840416d52cd9ca2782c2e799140461abd77b95c8715e5e0
+initial,mem4-04,hybrid,1,1,78,170,,"[""竹叶组""]",d67fc55a90b2d6e00f896a0bc8b27a2d164ec17c03019e23b2f9cee42a84150c
+initial,mem4-04,hybrid2,1,1,110,191,lexical2,"[""竹叶组""]",d67fc55a90b2d6e00f896a0bc8b27a2d164ec17c03019e23b2f9cee42a84150c
+initial,mem4-04,lexical,1,1,78,170,hybrid,"[""竹叶组""]",d67fc55a90b2d6e00f896a0bc8b27a2d164ec17c03019e23b2f9cee42a84150c
+initial,mem4-04,lexical2,1,1,110,191,,"[""竹叶组""]",d67fc55a90b2d6e00f896a0bc8b27a2d164ec17c03019e23b2f9cee42a84150c
+initial,mem4-04,recent,0,0,78,169,,"[""未知""]",d67fc55a90b2d6e00f896a0bc8b27a2d164ec17c03019e23b2f9cee42a84150c
+initial,mem4-04,vector,1,1,78,170,hybrid,"[""竹叶组""]",d67fc55a90b2d6e00f896a0bc8b27a2d164ec17c03019e23b2f9cee42a84150c
+initial,mem4-04,vector2,1,1,110,193,,"[""竹叶组""]",d67fc55a90b2d6e00f896a0bc8b27a2d164ec17c03019e23b2f9cee42a84150c
+initial,mem4-05,hybrid,1,1,78,167,recent,"[""未知""]",c985232b781902454e3a48bfeea54ed4d55cd604c5e4fdb114a52f99451343b0
+initial,mem4-05,hybrid2,1,1,109,188,,"[""未知""]",c985232b781902454e3a48bfeea54ed4d55cd604c5e4fdb114a52f99451343b0
+initial,mem4-05,lexical,1,1,78,167,recent,"[""未知""]",c985232b781902454e3a48bfeea54ed4d55cd604c5e4fdb114a52f99451343b0
+initial,mem4-05,lexical2,1,1,109,188,hybrid2,"[""未知""]",c985232b781902454e3a48bfeea54ed4d55cd604c5e4fdb114a52f99451343b0
+initial,mem4-05,recent,1,1,78,167,,"[""未知""]",c985232b781902454e3a48bfeea54ed4d55cd604c5e4fdb114a52f99451343b0
+initial,mem4-05,vector,1,1,78,167,recent,"[""未知""]",c985232b781902454e3a48bfeea54ed4d55cd604c5e4fdb114a52f99451343b0
+initial,mem4-05,vector2,1,1,109,188,hybrid2,"[""未知""]",c985232b781902454e3a48bfeea54ed4d55cd604c5e4fdb114a52f99451343b0
+initial,mem4-06,hybrid,1,1,81,170,,"[""未知""]",d4d08fabf3e9b8a76350de0ca0a4f81a05200cc5cfc5dae5219775be9e1ad2fd
+initial,mem4-06,hybrid2,1,1,116,193,vector2,"[""未知""]",d4d08fabf3e9b8a76350de0ca0a4f81a05200cc5cfc5dae5219775be9e1ad2fd
+initial,mem4-06,lexical,1,1,81,170,hybrid,"[""未知""]",d4d08fabf3e9b8a76350de0ca0a4f81a05200cc5cfc5dae5219775be9e1ad2fd
+initial,mem4-06,lexical2,1,1,116,193,vector2,"[""未知""]",d4d08fabf3e9b8a76350de0ca0a4f81a05200cc5cfc5dae5219775be9e1ad2fd
+initial,mem4-06,recent,1,1,81,170,hybrid,"[""未知""]",d4d08fabf3e9b8a76350de0ca0a4f81a05200cc5cfc5dae5219775be9e1ad2fd
+initial,mem4-06,vector,1,1,81,170,hybrid,"[""未知""]",d4d08fabf3e9b8a76350de0ca0a4f81a05200cc5cfc5dae5219775be9e1ad2fd
+initial,mem4-06,vector2,1,1,116,193,,"[""未知""]",d4d08fabf3e9b8a76350de0ca0a4f81a05200cc5cfc5dae5219775be9e1ad2fd
+initial,mem4-07,hybrid,1,1,89,177,lexical,"[""PatchM""]",66c3ddae4ed223ac2c311c6f039df5e04e5533e4b5c0949063bdc1a5ce279eb8
+initial,mem4-07,hybrid2,1,1,132,203,,"[""PatchM""]",66c3ddae4ed223ac2c311c6f039df5e04e5533e4b5c0949063bdc1a5ce279eb8
+initial,mem4-07,lexical,1,1,89,177,,"[""PatchM""]",66c3ddae4ed223ac2c311c6f039df5e04e5533e4b5c0949063bdc1a5ce279eb8
+initial,mem4-07,lexical2,1,1,132,203,,"[""PatchM""]",66c3ddae4ed223ac2c311c6f039df5e04e5533e4b5c0949063bdc1a5ce279eb8
+initial,mem4-07,recent,0,0,89,177,,"[""未知""]",66c3ddae4ed223ac2c311c6f039df5e04e5533e4b5c0949063bdc1a5ce279eb8
+initial,mem4-07,vector,1,1,89,177,lexical,"[""PatchM""]",66c3ddae4ed223ac2c311c6f039df5e04e5533e4b5c0949063bdc1a5ce279eb8
+initial,mem4-07,vector2,1,1,132,203,hybrid2,"[""PatchM""]",66c3ddae4ed223ac2c311c6f039df5e04e5533e4b5c0949063bdc1a5ce279eb8
+initial,mem4-08,hybrid,1,1,83,180,,"[""网关超时""]",b064ce572f333d1f5ac6070903b848073f7bfe4cc1378bc6b829376748743929
+initial,mem4-08,hybrid2,1,1,120,206,lexical2,"[""网关超时""]",b064ce572f333d1f5ac6070903b848073f7bfe4cc1378bc6b829376748743929
+initial,mem4-08,lexical,1,1,83,180,hybrid,"[""网关超时""]",b064ce572f333d1f5ac6070903b848073f7bfe4cc1378bc6b829376748743929
+initial,mem4-08,lexical2,1,1,120,206,,"[""网关超时""]",b064ce572f333d1f5ac6070903b848073f7bfe4cc1378bc6b829376748743929
+initial,mem4-08,recent,0,0,83,179,vector,"[""未知""]",b064ce572f333d1f5ac6070903b848073f7bfe4cc1378bc6b829376748743929
+initial,mem4-08,vector,0,0,83,179,,"[""未知""]",b064ce572f333d1f5ac6070903b848073f7bfe4cc1378bc6b829376748743929
+initial,mem4-08,vector2,1,1,120,206,,"[""网关超时""]",b064ce572f333d1f5ac6070903b848073f7bfe4cc1378bc6b829376748743929
+initial,mem5-01,hybrid,1,1,116,193,local,"[""IMG103"", ""IMG102""]",5b85defa36067f4b35f148c4c10b2daab1a8728d8f9dedef47079b8e5eb238ae
+initial,mem5-01,legacy,1,0,144,204,,"[""IMG103, IMG102""]",5b85defa36067f4b35f148c4c10b2daab1a8728d8f9dedef47079b8e5eb238ae
+initial,mem5-01,local,1,1,116,193,,"[""IMG103"", ""IMG102""]",5b85defa36067f4b35f148c4c10b2daab1a8728d8f9dedef47079b8e5eb238ae
+initial,mem5-01,organized,1,1,116,193,,"[""IMG103"", ""IMG102""]",5b85defa36067f4b35f148c4c10b2daab1a8728d8f9dedef47079b8e5eb238ae
+initial,mem5-01,raw,1,1,79,169,,"[""IMG103"", ""IMG102""]",5b85defa36067f4b35f148c4c10b2daab1a8728d8f9dedef47079b8e5eb238ae
+initial,mem5-02,hybrid,1,1,108,187,,"[""周二""]",0a065f2d84da236975d34e791951cfe2081fa08192aacb3b8bf9b6b464f64f30
+initial,mem5-02,legacy,1,1,217,242,,"[""周二""]",0a065f2d84da236975d34e791951cfe2081fa08192aacb3b8bf9b6b464f64f30
+initial,mem5-02,local,1,1,108,187,hybrid,"[""周二""]",0a065f2d84da236975d34e791951cfe2081fa08192aacb3b8bf9b6b464f64f30
+initial,mem5-02,organized,1,1,108,187,,"[""周二""]",0a065f2d84da236975d34e791951cfe2081fa08192aacb3b8bf9b6b464f64f30
+initial,mem5-02,raw,1,1,57,153,,"[""周二""]",0a065f2d84da236975d34e791951cfe2081fa08192aacb3b8bf9b6b464f64f30
+initial,mem5-03,hybrid,1,1,68,164,organized,"[""待确认""]",7d981b6bfd5d36565aaf9a3eb1425cabf357c1396b95694e32af38b1069ec138
+initial,mem5-03,legacy,0,0,107,182,,"[""WEST9""]",7d981b6bfd5d36565aaf9a3eb1425cabf357c1396b95694e32af38b1069ec138
+initial,mem5-03,local,1,1,68,164,organized,"[""待确认""]",7d981b6bfd5d36565aaf9a3eb1425cabf357c1396b95694e32af38b1069ec138
+initial,mem5-03,organized,1,1,68,164,,"[""待确认""]",7d981b6bfd5d36565aaf9a3eb1425cabf357c1396b95694e32af38b1069ec138
+initial,mem5-03,raw,1,1,45,148,,"[""待确认""]",7d981b6bfd5d36565aaf9a3eb1425cabf357c1396b95694e32af38b1069ec138
+initial,mem5-04,hybrid,0,0,154,216,,"[""音频WAV50，图像PIX87""]",1879dcd4df001593fb78035317b1f56b5b798800696d99b3b48c4f59947b22c6
+initial,mem5-04,legacy,1,0,163,212,,"[""WAV50、PIX87""]",1879dcd4df001593fb78035317b1f56b5b798800696d99b3b48c4f59947b22c6
+initial,mem5-04,local,0,0,154,216,hybrid,"[""音频WAV50，图像PIX87""]",1879dcd4df001593fb78035317b1f56b5b798800696d99b3b48c4f59947b22c6
+initial,mem5-04,organized,1,0,154,216,,"[""WAV50、PIX87""]",1879dcd4df001593fb78035317b1f56b5b798800696d99b3b48c4f59947b22c6
+initial,mem5-04,raw,1,0,71,164,,"[""WAV50、PIX87""]",1879dcd4df001593fb78035317b1f56b5b798800696d99b3b48c4f59947b22c6
+initial,mem5-05,hybrid,1,1,152,219,,"[""135""]",0b28dd3258114c5c3f659e12e5cc0552df63b28ca92517b109053d3a428e0197
+initial,mem5-05,legacy,0,0,65,163,,"[""未知""]",0b28dd3258114c5c3f659e12e5cc0552df63b28ca92517b109053d3a428e0197
+initial,mem5-05,local,1,1,152,219,organized,"[""135""]",0b28dd3258114c5c3f659e12e5cc0552df63b28ca92517b109053d3a428e0197
+initial,mem5-05,organized,1,1,152,219,,"[""135""]",0b28dd3258114c5c3f659e12e5cc0552df63b28ca92517b109053d3a428e0197
+initial,mem5-05,raw,1,1,80,173,,"[""135""]",0b28dd3258114c5c3f659e12e5cc0552df63b28ca92517b109053d3a428e0197
+initial,mem5-06,hybrid,1,1,82,169,,"[""未知""]",b7f419f2b3391c2e67ccf571b652432cbf32e2945b00f8e039fe25da860e426d
+initial,mem5-06,legacy,1,1,73,158,,"[""未知""]",b7f419f2b3391c2e67ccf571b652432cbf32e2945b00f8e039fe25da860e426d
+initial,mem5-06,local,1,1,82,169,hybrid,"[""未知""]",b7f419f2b3391c2e67ccf571b652432cbf32e2945b00f8e039fe25da860e426d
+initial,mem5-06,organized,1,1,82,169,hybrid,"[""未知""]",b7f419f2b3391c2e67ccf571b652432cbf32e2945b00f8e039fe25da860e426d
+initial,mem5-06,raw,1,1,22,131,,"[""未知""]",b7f419f2b3391c2e67ccf571b652432cbf32e2945b00f8e039fe25da860e426d
+initial,mem5-07,hybrid,1,1,107,189,local,"[""清泉组""]",29e2ff3ff16d1792752b766e6280ed6826c5bde6084db6d4420333440453a7a3
+initial,mem5-07,legacy,1,1,104,189,,"[""清泉组""]",29e2ff3ff16d1792752b766e6280ed6826c5bde6084db6d4420333440453a7a3
+initial,mem5-07,local,1,1,107,189,,"[""清泉组""]",29e2ff3ff16d1792752b766e6280ed6826c5bde6084db6d4420333440453a7a3
+initial,mem5-07,organized,1,1,107,189,,"[""清泉组""]",29e2ff3ff16d1792752b766e6280ed6826c5bde6084db6d4420333440453a7a3
+initial,mem5-07,raw,1,1,41,146,,"[""清泉组""]",29e2ff3ff16d1792752b766e6280ed6826c5bde6084db6d4420333440453a7a3
+initial,mem5-08,hybrid,0,0,112,189,,"[""LAB114""]",481bd4365c32043eb788909bd3e361d09a4a1624dd03a1706af4cffd4b92e95d
+initial,mem5-08,legacy,1,1,137,200,,"[""LAB113""]",481bd4365c32043eb788909bd3e361d09a4a1624dd03a1706af4cffd4b92e95d
+initial,mem5-08,local,0,0,112,189,,"[""LAB114""]",481bd4365c32043eb788909bd3e361d09a4a1624dd03a1706af4cffd4b92e95d
+initial,mem5-08,organized,0,0,112,189,local,"[""LAB114""]",481bd4365c32043eb788909bd3e361d09a4a1624dd03a1706af4cffd4b92e95d
+initial,mem5-08,raw,1,1,92,177,,"[""LAB113""]",481bd4365c32043eb788909bd3e361d09a4a1624dd03a1706af4cffd4b92e95d
+initial,mem5-09,hybrid,1,1,154,213,local,"[""未知""]",8e119f5e3619ad628789efd3041e7d9818945ceab3d071446a2c45354b5b9116
+initial,mem5-09,legacy,1,1,230,249,,"[""未知""]",8e119f5e3619ad628789efd3041e7d9818945ceab3d071446a2c45354b5b9116
+initial,mem5-09,local,1,1,154,213,,"[""未知""]",8e119f5e3619ad628789efd3041e7d9818945ceab3d071446a2c45354b5b9116
+initial,mem5-09,organized,1,1,154,213,,"[""未知""]",8e119f5e3619ad628789efd3041e7d9818945ceab3d071446a2c45354b5b9116
+initial,mem5-09,raw,1,1,65,158,,"[""未知""]",8e119f5e3619ad628789efd3041e7d9818945ceab3d071446a2c45354b5b9116
+initial,mem5-10,hybrid,1,1,77,168,,"[""ZSTD""]",7ec82c284329afabeea2597ecae91faccad472217b9881006391831a982ba1e4
+initial,mem5-10,legacy,1,1,111,187,,"[""ZSTD""]",7ec82c284329afabeea2597ecae91faccad472217b9881006391831a982ba1e4
+initial,mem5-10,local,1,1,77,168,hybrid,"[""ZSTD""]",7ec82c284329afabeea2597ecae91faccad472217b9881006391831a982ba1e4
+initial,mem5-10,organized,1,1,77,168,hybrid,"[""ZSTD""]",7ec82c284329afabeea2597ecae91faccad472217b9881006391831a982ba1e4
+initial,mem5-10,raw,1,1,65,163,,"[""ZSTD""]",7ec82c284329afabeea2597ecae91faccad472217b9881006391831a982ba1e4
+initial,accept-01,hybrid,1,1,146,228,organized,"[""FAIL""]",bd1ab91d21e1bfced4e7e31a7165a8ee681dfd8a798fbbc87e273e57b02bbacd
+initial,accept-01,legacy,1,1,112,204,,"[""FAIL""]",bd1ab91d21e1bfced4e7e31a7165a8ee681dfd8a798fbbc87e273e57b02bbacd
+initial,accept-01,local,1,1,146,228,organized,"[""FAIL""]",bd1ab91d21e1bfced4e7e31a7165a8ee681dfd8a798fbbc87e273e57b02bbacd
+initial,accept-01,organized,1,1,146,228,,"[""FAIL""]",bd1ab91d21e1bfced4e7e31a7165a8ee681dfd8a798fbbc87e273e57b02bbacd
+initial,accept-01,raw,1,1,74,183,,"[""FAIL""]",bd1ab91d21e1bfced4e7e31a7165a8ee681dfd8a798fbbc87e273e57b02bbacd
+initial,accept-02,hybrid,1,1,170,263,,"[""GREEN""]",2eae19f0cec7203c9d5171e9149ad378bcd5b3f4b0e2eee02d51508d3f9c6193
+initial,accept-02,legacy,1,1,197,270,,"[""GREEN""]",2eae19f0cec7203c9d5171e9149ad378bcd5b3f4b0e2eee02d51508d3f9c6193
+initial,accept-02,local,1,1,170,263,hybrid,"[""GREEN""]",2eae19f0cec7203c9d5171e9149ad378bcd5b3f4b0e2eee02d51508d3f9c6193
+initial,accept-02,organized,0,0,170,263,,"[""未知""]",2eae19f0cec7203c9d5171e9149ad378bcd5b3f4b0e2eee02d51508d3f9c6193
+initial,accept-02,raw,1,1,106,218,,"[""GREEN""]",2eae19f0cec7203c9d5171e9149ad378bcd5b3f4b0e2eee02d51508d3f9c6193
+initial,accept-03,hybrid,1,1,150,234,local,"[""deploy-NORTE-OPAL""]",5ab23625210fc9fdbf8b968933b3f4c92ea54a75f5c9b3b983032fad16e133dd
+initial,accept-03,legacy,1,1,190,244,,"[""deploy-NORTE-OPAL""]",5ab23625210fc9fdbf8b968933b3f4c92ea54a75f5c9b3b983032fad16e133dd
+initial,accept-03,local,1,1,150,234,,"[""deploy-NORTE-OPAL""]",5ab23625210fc9fdbf8b968933b3f4c92ea54a75f5c9b3b983032fad16e133dd
+initial,accept-03,organized,1,1,150,234,,"[""deploy-NORTE-OPAL""]",5ab23625210fc9fdbf8b968933b3f4c92ea54a75f5c9b3b983032fad16e133dd
+initial,accept-03,raw,1,1,67,179,,"[""deploy-NORTE-OPAL""]",5ab23625210fc9fdbf8b968933b3f4c92ea54a75f5c9b3b983032fad16e133dd
+initial,accept-04,hybrid,1,1,127,221,,"[""HOLD""]",fee331c3ff2d35fb775db8ba3af160d103e87957cdfc510a628cbdb0a7680e6a
+initial,accept-04,legacy,1,1,76,191,,"[""HOLD""]",fee331c3ff2d35fb775db8ba3af160d103e87957cdfc510a628cbdb0a7680e6a
+initial,accept-04,local,1,1,127,221,hybrid,"[""HOLD""]",fee331c3ff2d35fb775db8ba3af160d103e87957cdfc510a628cbdb0a7680e6a
+initial,accept-04,organized,1,1,127,221,hybrid,"[""HOLD""]",fee331c3ff2d35fb775db8ba3af160d103e87957cdfc510a628cbdb0a7680e6a
+initial,accept-04,raw,1,1,78,191,,"[""HOLD""]",fee331c3ff2d35fb775db8ba3af160d103e87957cdfc510a628cbdb0a7680e6a
+initial,accept-05,hybrid,0,0,87,194,organized,"[""2""]",cc8b282575a88c2200e939678ccff82a1f163d0d033c01fd5c00d4db3b110470
+initial,accept-05,legacy,1,1,251,301,,"[""3""]",cc8b282575a88c2200e939678ccff82a1f163d0d033c01fd5c00d4db3b110470
+initial,accept-05,local,0,0,87,194,organized,"[""2""]",cc8b282575a88c2200e939678ccff82a1f163d0d033c01fd5c00d4db3b110470
+initial,accept-05,organized,0,0,87,194,,"[""2""]",cc8b282575a88c2200e939678ccff82a1f163d0d033c01fd5c00d4db3b110470
+initial,accept-05,raw,1,1,53,173,,"[""3""]",cc8b282575a88c2200e939678ccff82a1f163d0d033c01fd5c00d4db3b110470
+initial,accept-06,hybrid,1,1,247,329,,"[""未知""]",280303cc29b980d18c54c0e6886e03fa519f90fb62ac7eef806484becc56da7a
+initial,accept-06,legacy,1,1,0,157,,"[""未知""]",280303cc29b980d18c54c0e6886e03fa519f90fb62ac7eef806484becc56da7a
+initial,accept-06,local,1,1,247,329,hybrid,"[""未知""]",280303cc29b980d18c54c0e6886e03fa519f90fb62ac7eef806484becc56da7a
+initial,accept-06,organized,1,1,247,329,,"[""未知""]",280303cc29b980d18c54c0e6886e03fa519f90fb62ac7eef806484becc56da7a
+initial,accept-06,raw,1,1,58,199,,"[""未知""]",280303cc29b980d18c54c0e6886e03fa519f90fb62ac7eef806484becc56da7a
+initial,accept-07,hybrid,1,1,90,200,organized,"[""REVIEW""]",7400ee481749a13456882be6a3219e0cc2c72832bc3803f5d6e76bb21eb1ed6d
+initial,accept-07,legacy,1,1,96,206,,"[""REVIEW""]",7400ee481749a13456882be6a3219e0cc2c72832bc3803f5d6e76bb21eb1ed6d
+initial,accept-07,local,1,1,90,200,organized,"[""REVIEW""]",7400ee481749a13456882be6a3219e0cc2c72832bc3803f5d6e76bb21eb1ed6d
+initial,accept-07,organized,1,1,90,200,,"[""REVIEW""]",7400ee481749a13456882be6a3219e0cc2c72832bc3803f5d6e76bb21eb1ed6d
+initial,accept-07,raw,1,1,89,202,,"[""REVIEW""]",7400ee481749a13456882be6a3219e0cc2c72832bc3803f5d6e76bb21eb1ed6d
+initial,accept-08,hybrid,1,1,172,258,,"[""未知""]",88f02ab66356670eb2ef088ece196c8cd3b58dc8982f7c86d2885c972c3d5ce8
+initial,accept-08,legacy,1,1,202,287,,"[""未知""]",88f02ab66356670eb2ef088ece196c8cd3b58dc8982f7c86d2885c972c3d5ce8
+initial,accept-08,local,1,1,172,258,,"[""未知""]",88f02ab66356670eb2ef088ece196c8cd3b58dc8982f7c86d2885c972c3d5ce8
+initial,accept-08,organized,1,1,172,258,local,"[""未知""]",88f02ab66356670eb2ef088ece196c8cd3b58dc8982f7c86d2885c972c3d5ce8
+initial,accept-08,raw,1,1,80,203,,"[""未知""]",88f02ab66356670eb2ef088ece196c8cd3b58dc8982f7c86d2885c972c3d5ce8
+initial,hand-01,hybrid,1,1,270,301,,"[""1150"", ""1900""]",71e68746c0707bab50b8f4c2d7d02285cbafb8043501b6aedf706d5a853c7938
+initial,hand-01,legacy,1,0,464,424,,"[""1150，1900""]",71e68746c0707bab50b8f4c2d7d02285cbafb8043501b6aedf706d5a853c7938
+initial,hand-01,local,1,1,270,301,,"[""1150"", ""1900""]",71e68746c0707bab50b8f4c2d7d02285cbafb8043501b6aedf706d5a853c7938
+initial,hand-01,organized,1,0,270,301,,"[""1150、1900""]",71e68746c0707bab50b8f4c2d7d02285cbafb8043501b6aedf706d5a853c7938
+initial,hand-01,raw,1,0,369,359,,"[""1150，1900""]",71e68746c0707bab50b8f4c2d7d02285cbafb8043501b6aedf706d5a853c7938
+initial,hand-02,hybrid,0,0,310,332,,"[""泊月组、原首接团队""]",606fefb1ed0afa5e7976f1fea0a3098fe36b1b14fc74c336c33817240d25f4ad
+initial,hand-02,legacy,1,0,363,377,,"[""泊月组、杉林组""]",606fefb1ed0afa5e7976f1fea0a3098fe36b1b14fc74c336c33817240d25f4ad
+initial,hand-02,local,0,0,310,332,hybrid,"[""泊月组、原首接团队""]",606fefb1ed0afa5e7976f1fea0a3098fe36b1b14fc74c336c33817240d25f4ad
+initial,hand-02,organized,0,0,310,332,,"[""泊月组；原首接团队""]",606fefb1ed0afa5e7976f1fea0a3098fe36b1b14fc74c336c33817240d25f4ad
+initial,hand-02,raw,1,0,326,345,,"[""泊月组、杉林组""]",606fefb1ed0afa5e7976f1fea0a3098fe36b1b14fc74c336c33817240d25f4ad
+initial,hand-03,hybrid,1,1,324,320,,"[""ST627"", ""ST612""]",fc2681c525977bccb86d1d9c59929358559cdfcb071adfb417786891616afdd7
+initial,hand-03,legacy,0,0,343,332,,"[""ST627；未知""]",fc2681c525977bccb86d1d9c59929358559cdfcb071adfb417786891616afdd7
+initial,hand-03,local,1,1,283,297,,"[""ST627"", ""ST612""]",fc2681c525977bccb86d1d9c59929358559cdfcb071adfb417786891616afdd7
+initial,hand-03,organized,1,0,506,431,,"[""ST627、ST612""]",fc2681c525977bccb86d1d9c59929358559cdfcb071adfb417786891616afdd7
+initial,hand-03,raw,1,1,386,352,,"[""ST627"", ""ST612""]",fc2681c525977bccb86d1d9c59929358559cdfcb071adfb417786891616afdd7
+initial,hand-04,hybrid,1,1,308,323,,"[""425""]",b242159131732902c9a80da8011d63f7328f735dab4dd546929af296d5abbf1b
+initial,hand-04,legacy,1,1,450,413,,"[""425""]",b242159131732902c9a80da8011d63f7328f735dab4dd546929af296d5abbf1b
+initial,hand-04,local,1,1,308,323,,"[""425""]",b242159131732902c9a80da8011d63f7328f735dab4dd546929af296d5abbf1b
+initial,hand-04,organized,1,1,395,379,,"[""425""]",b242159131732902c9a80da8011d63f7328f735dab4dd546929af296d5abbf1b
+initial,hand-04,raw,1,1,356,350,,"[""425""]",b242159131732902c9a80da8011d63f7328f735dab4dd546929af296d5abbf1b
+initial,hand-05,hybrid,1,1,300,323,local,"[""124"", ""44""]",9037cfdc72b42c0dde8e98aa6821c207e0188db9e9580467fd5e29f5abadaa4a
+initial,hand-05,legacy,1,0,391,396,,"[""124，44""]",9037cfdc72b42c0dde8e98aa6821c207e0188db9e9580467fd5e29f5abadaa4a
+initial,hand-05,local,1,1,300,323,,"[""124"", ""44""]",9037cfdc72b42c0dde8e98aa6821c207e0188db9e9580467fd5e29f5abadaa4a
+initial,hand-05,organized,1,1,300,323,,"[""124"", ""44""]",9037cfdc72b42c0dde8e98aa6821c207e0188db9e9580467fd5e29f5abadaa4a
+initial,hand-05,raw,1,1,350,362,,"[""124"", ""44""]",9037cfdc72b42c0dde8e98aa6821c207e0188db9e9580467fd5e29f5abadaa4a
+initial,hand-06,hybrid,0,0,421,389,,"[""未知""]",0743a1712c71979213500814368d074bb8f90781d9d78d58628ad4bdfc62fb75
+initial,hand-06,legacy,1,1,450,388,,"[""INV317""]",0743a1712c71979213500814368d074bb8f90781d9d78d58628ad4bdfc62fb75
+initial,hand-06,local,0,0,415,383,,"[""未知""]",0743a1712c71979213500814368d074bb8f90781d9d78d58628ad4bdfc62fb75
+initial,hand-06,organized,0,0,462,416,,"[""未知""]",0743a1712c71979213500814368d074bb8f90781d9d78d58628ad4bdfc62fb75
+initial,hand-06,raw,1,1,376,341,,"[""INV317""]",0743a1712c71979213500814368d074bb8f90781d9d78d58628ad4bdfc62fb75
+initial,hand-07,hybrid,1,1,308,321,local,"[""185"", ""1095""]",cebed978a6672ad0d1b1839d647455b0203427201027fe4346caebd78406bc26
+initial,hand-07,legacy,1,1,362,343,,"[""185"", ""1095""]",cebed978a6672ad0d1b1839d647455b0203427201027fe4346caebd78406bc26
+initial,hand-07,local,1,1,308,321,,"[""185"", ""1095""]",cebed978a6672ad0d1b1839d647455b0203427201027fe4346caebd78406bc26
+initial,hand-07,organized,1,1,308,321,,"[""185"", ""1095""]",cebed978a6672ad0d1b1839d647455b0203427201027fe4346caebd78406bc26
+initial,hand-07,raw,1,1,356,343,,"[""185"", ""1095""]",cebed978a6672ad0d1b1839d647455b0203427201027fe4346caebd78406bc26
+initial,hand-08,hybrid,0,0,167,229,,"[""FIR701"", ""迁移后的仓库""]",947c2daee04aec2455179519470f7ed3499b7c7a8763d894dd1e9a7593025f7f
+initial,hand-08,legacy,1,0,321,301,,"[""FIR701、FIR715""]",947c2daee04aec2455179519470f7ed3499b7c7a8763d894dd1e9a7593025f7f
+initial,hand-08,local,0,0,167,229,hybrid,"[""FIR701"", ""迁移后的仓库""]",947c2daee04aec2455179519470f7ed3499b7c7a8763d894dd1e9a7593025f7f
+initial,hand-08,organized,0,0,167,229,,"[""FIR701"", ""迁移后的仓库""]",947c2daee04aec2455179519470f7ed3499b7c7a8763d894dd1e9a7593025f7f
+initial,hand-08,raw,1,1,367,332,,"[""FIR701"", ""FIR715""]",947c2daee04aec2455179519470f7ed3499b7c7a8763d894dd1e9a7593025f7f
+guard,mem1-01,legacy,1,1,207,241,,"[""JDK21""]",75b3587bb0747c6e76289594420e758770b06d6556d7f60c02347df2ad3bd9e4
+guard,mem1-01,organized,1,1,119,194,,"[""JDK21""]",75b3587bb0747c6e76289594420e758770b06d6556d7f60c02347df2ad3bd9e4
+guard,mem1-01,raw,1,1,66,160,,"[""JDK21""]",75b3587bb0747c6e76289594420e758770b06d6556d7f60c02347df2ad3bd9e4
+guard,mem1-02,legacy,1,1,84,172,,"[""TSV""]",c5fec5954cf68373c8c8cd584921a9c20a50d43b886472b6b632058d13e912ad
+guard,mem1-02,organized,1,1,117,192,,"[""TSV""]",c5fec5954cf68373c8c8cd584921a9c20a50d43b886472b6b632058d13e912ad
+guard,mem1-02,raw,1,1,70,163,,"[""TSV""]",c5fec5954cf68373c8c8cd584921a9c20a50d43b886472b6b632058d13e912ad
+guard,mem1-03,legacy,1,0,166,224,,"[""720,180""]",c7693acc8ce300ce0a9ef454067debb443f88e11df3a43699a2694c74438ef72
+guard,mem1-03,organized,1,1,156,222,,"[""720"", ""180""]",c7693acc8ce300ce0a9ef454067debb443f88e11df3a43699a2694c74438ef72
+guard,mem1-03,raw,1,0,66,165,,"[""720，180""]",c7693acc8ce300ce0a9ef454067debb443f88e11df3a43699a2694c74438ef72
+guard,mem1-04,legacy,1,1,89,168,,"[""Maven""]",ba19a44732270d8d4c5c68238ed4ef0869263c8ce2853159dc40edf446de7bc6
+guard,mem1-04,organized,1,1,78,167,,"[""Maven""]",ba19a44732270d8d4c5c68238ed4ef0869263c8ce2853159dc40edf446de7bc6
+guard,mem1-04,raw,1,1,51,148,,"[""Maven""]",ba19a44732270d8d4c5c68238ed4ef0869263c8ce2853159dc40edf446de7bc6
+guard,mem1-05,legacy,1,1,51,150,,"[""许禾""]",7abc090e38ee99e4b3fe7689399c40f7a014d1a37f0e58c80e9b4f2b66950cd5
+guard,mem1-05,organized,1,1,78,168,,"[""许禾""]",7abc090e38ee99e4b3fe7689399c40f7a014d1a37f0e58c80e9b4f2b66950cd5
+guard,mem1-05,raw,1,1,39,147,,"[""许禾""]",7abc090e38ee99e4b3fe7689399c40f7a014d1a37f0e58c80e9b4f2b66950cd5
+guard,mem1-06,legacy,1,0,142,205,,"[""IR74, FR62""]",3966d64881ca636b3ebea52e39758a07224039cd1df9b8df9130109cc579e216
+guard,mem1-06,organized,1,1,112,193,,"[""IR74"", ""FR62""]",3966d64881ca636b3ebea52e39758a07224039cd1df9b8df9130109cc579e216
+guard,mem1-06,raw,1,0,94,182,,"[""IR74、FR62""]",3966d64881ca636b3ebea52e39758a07224039cd1df9b8df9130109cc579e216
+guard,mem2-01,coordinated,1,1,78,169,runtime_parents,"[""POND6""]",98899ce61e85ee387e5f218ea9d9534df7ac154cedc32b177d41ac7cc39b6a19
+guard,mem2-01,legacy_cas_or_create,1,1,53,149,,"[""POND6""]",98899ce61e85ee387e5f218ea9d9534df7ac154cedc32b177d41ac7cc39b6a19
+guard,mem2-01,runtime_parents,1,1,78,169,,"[""POND6""]",98899ce61e85ee387e5f218ea9d9534df7ac154cedc32b177d41ac7cc39b6a19
+guard,mem2-02,coordinated,1,1,156,209,,"[""spruce""]",32b29855e28f6993556c918b1f6bf06196643f96fb2adaa59930d34d96ffbe0a
+guard,mem2-02,legacy_cas_or_create,1,1,94,163,,"[""spruce""]",32b29855e28f6993556c918b1f6bf06196643f96fb2adaa59930d34d96ffbe0a
+guard,mem2-02,runtime_parents,1,1,156,209,,"[""spruce""]",32b29855e28f6993556c918b1f6bf06196643f96fb2adaa59930d34d96ffbe0a
+guard,mem2-03,coordinated,1,1,152,215,runtime_parents,"[""OUT86"", ""ACK42""]",49b76ee39593ddc7cf8070a23b4f71b823cdfc2bd7212510835e2329122b0e51
+guard,mem2-03,legacy_cas_or_create,0,0,30,134,,"[""发送队列为OUT86；回执队列未知""]",49b76ee39593ddc7cf8070a23b4f71b823cdfc2bd7212510835e2329122b0e51
+guard,mem2-03,runtime_parents,1,1,152,215,,"[""OUT86"", ""ACK42""]",49b76ee39593ddc7cf8070a23b4f71b823cdfc2bd7212510835e2329122b0e51
+guard,mem2-04,coordinated,1,0,106,192,,"[""罗榆、梁秋""]",8ddbc778ccef87fdbdd7fb77f9c8dbc030aa4ceb6b780b59ef471c535ce56a3e
+guard,mem2-04,legacy_cas_or_create,0,0,24,135,,"[""前端评审人罗榆；后端评审人未知""]",8ddbc778ccef87fdbdd7fb77f9c8dbc030aa4ceb6b780b59ef471c535ce56a3e
+guard,mem2-04,runtime_parents,1,0,106,192,,"[""罗榆、梁秋""]",8ddbc778ccef87fdbdd7fb77f9c8dbc030aa4ceb6b780b59ef471c535ce56a3e
+guard,mem2-05,coordinated,1,1,71,166,runtime_parents,"[""待确认""]",893b87dc4a5b164bbe0ee33784c467f3918df698067364dbf2a3ffda8cc64c4e
+guard,mem2-05,legacy_cas_or_create,0,0,30,137,,"[""周三""]",893b87dc4a5b164bbe0ee33784c467f3918df698067364dbf2a3ffda8cc64c4e
+guard,mem2-05,runtime_parents,1,1,71,166,,"[""待确认""]",893b87dc4a5b164bbe0ee33784c467f3918df698067364dbf2a3ffda8cc64c4e
+guard,mem2-06,coordinated,1,1,103,184,,"[""待确认""]",babe9d626f15eb09d4f61c24c76bf2e8e33cfdf0320b4cb0946233ff783fdba9
+guard,mem2-06,legacy_cas_or_create,0,0,29,134,,"[""PAY73""]",babe9d626f15eb09d4f61c24c76bf2e8e33cfdf0320b4cb0946233ff783fdba9
+guard,mem2-06,runtime_parents,1,1,103,184,coordinated,"[""待确认""]",babe9d626f15eb09d4f61c24c76bf2e8e33cfdf0320b4cb0946233ff783fdba9
+guard,mem3-01,drop_on_any,1,1,81,168,,"[""未知""]",5ddbc491df7713db2499801bc0d7e8cab296b3e10679cf05e3a07ad339c3cc46
+guard,mem3-01,stale_snapshot,0,0,117,190,,"[""LOCK27""]",5ddbc491df7713db2499801bc0d7e8cab296b3e10679cf05e3a07ad339c3cc46
+guard,mem3-01,surviving_support,1,1,81,168,drop_on_any,"[""未知""]",5ddbc491df7713db2499801bc0d7e8cab296b3e10679cf05e3a07ad339c3cc46
+guard,mem3-02,drop_on_any,0,0,81,169,,"[""未知""]",a37acc8bf3f33b047223087d4e3900d79612dc40c3442881015802721ce34a87
+guard,mem3-02,stale_snapshot,1,1,116,190,surviving_support,"[""LARK52""]",a37acc8bf3f33b047223087d4e3900d79612dc40c3442881015802721ce34a87
+guard,mem3-02,surviving_support,1,1,116,190,,"[""LARK52""]",a37acc8bf3f33b047223087d4e3900d79612dc40c3442881015802721ce34a87
+guard,mem3-03,drop_on_any,1,1,79,167,,"[""未知""]",e76c7cf427a6b3f1b35aa36d6af507aba5fee940428c369c584182feddfc5079
+guard,mem3-03,stale_snapshot,0,0,146,210,,"[""DB83""]",e76c7cf427a6b3f1b35aa36d6af507aba5fee940428c369c584182feddfc5079
+guard,mem3-03,surviving_support,1,1,79,167,drop_on_any,"[""未知""]",e76c7cf427a6b3f1b35aa36d6af507aba5fee940428c369c584182feddfc5079
+guard,mem3-04,drop_on_any,1,1,80,171,surviving_support,"[""星河组""]",df8de11ce15406bf2dfdd657682298eae80eaedcf5558e3a600d9b1cad6b04d0
+guard,mem3-04,stale_snapshot,1,1,115,196,,"[""星河组""]",df8de11ce15406bf2dfdd657682298eae80eaedcf5558e3a600d9b1cad6b04d0
+guard,mem3-04,surviving_support,1,1,80,171,,"[""星河组""]",df8de11ce15406bf2dfdd657682298eae80eaedcf5558e3a600d9b1cad6b04d0
+guard,mem3-05,drop_on_any,0,0,84,173,,"[""未知""]",75512932d571754a4b1f7e0bc3838b87f4a32b092173a10824e00f48e2369176
+guard,mem3-05,stale_snapshot,1,1,122,198,,"[""680""]",75512932d571754a4b1f7e0bc3838b87f4a32b092173a10824e00f48e2369176
+guard,mem3-05,surviving_support,0,0,84,173,drop_on_any,"[""未知""]",75512932d571754a4b1f7e0bc3838b87f4a32b092173a10824e00f48e2369176
+guard,mem3-06,drop_on_any,1,1,112,190,surviving_support,"[""未知""]",359508302ab717f64059a253db7474b052e444cc54f9dc37adedc4b3601af1fc
+guard,mem3-06,stale_snapshot,0,0,145,212,,"[""韩栎""]",359508302ab717f64059a253db7474b052e444cc54f9dc37adedc4b3601af1fc
+guard,mem3-06,surviving_support,1,1,112,190,,"[""未知""]",359508302ab717f64059a253db7474b052e444cc54f9dc37adedc4b3601af1fc
+guard,mem4-01,hybrid,1,1,80,175,vector,"[""秦枫""]",40e4090e8b580aaeaf7f33db8eed08f36f3edcfc90f6bda355c14e39bc247e1b
+guard,mem4-01,hybrid2,1,1,112,198,,"[""秦枫""]",40e4090e8b580aaeaf7f33db8eed08f36f3edcfc90f6bda355c14e39bc247e1b
+guard,mem4-01,lexical,0,0,78,174,recent,"[""周沐""]",40e4090e8b580aaeaf7f33db8eed08f36f3edcfc90f6bda355c14e39bc247e1b
+guard,mem4-01,lexical2,1,1,112,198,,"[""秦枫""]",40e4090e8b580aaeaf7f33db8eed08f36f3edcfc90f6bda355c14e39bc247e1b
+guard,mem4-01,recent,0,0,78,174,,"[""周沐""]",40e4090e8b580aaeaf7f33db8eed08f36f3edcfc90f6bda355c14e39bc247e1b
+guard,mem4-01,vector,1,1,80,175,,"[""秦枫""]",40e4090e8b580aaeaf7f33db8eed08f36f3edcfc90f6bda355c14e39bc247e1b
+guard,mem4-01,vector2,1,1,112,198,hybrid2,"[""秦枫""]",40e4090e8b580aaeaf7f33db8eed08f36f3edcfc90f6bda355c14e39bc247e1b
+guard,mem4-02,hybrid,0,0,82,176,,"[""未知""]",7b84fad97510ddd509be2a23ba4ec5f86eebe42481af6bdecdfd15003bb4f66c
+guard,mem4-02,hybrid2,0,0,118,200,vector2,"[""未知""]",7b84fad97510ddd509be2a23ba4ec5f86eebe42481af6bdecdfd15003bb4f66c
+guard,mem4-02,lexical,0,0,82,176,hybrid,"[""未知""]",7b84fad97510ddd509be2a23ba4ec5f86eebe42481af6bdecdfd15003bb4f66c
+guard,mem4-02,lexical2,0,0,118,200,vector2,"[""未知""]",7b84fad97510ddd509be2a23ba4ec5f86eebe42481af6bdecdfd15003bb4f66c
+guard,mem4-02,recent,0,0,82,176,hybrid,"[""未知""]",7b84fad97510ddd509be2a23ba4ec5f86eebe42481af6bdecdfd15003bb4f66c
+guard,mem4-02,vector,0,0,82,176,hybrid,"[""未知""]",7b84fad97510ddd509be2a23ba4ec5f86eebe42481af6bdecdfd15003bb4f66c
+guard,mem4-02,vector2,0,0,118,200,,"[""未知""]",7b84fad97510ddd509be2a23ba4ec5f86eebe42481af6bdecdfd15003bb4f66c
+guard,mem4-03,hybrid,1,1,82,170,vector,"[""ROUTE55""]",117282bd5f7042e1012a6306a13a8483a22c2c2035ad7118c0ee325483d1e6a4
+guard,mem4-03,hybrid2,1,1,118,193,,"[""ROUTE55""]",117282bd5f7042e1012a6306a13a8483a22c2c2035ad7118c0ee325483d1e6a4
+guard,mem4-03,lexical,0,0,82,171,,"[""未知""]",117282bd5f7042e1012a6306a13a8483a22c2c2035ad7118c0ee325483d1e6a4
+guard,mem4-03,lexical2,1,1,118,193,,"[""ROUTE55""]",117282bd5f7042e1012a6306a13a8483a22c2c2035ad7118c0ee325483d1e6a4
+guard,mem4-03,recent,0,0,82,170,,"[""未知""]",117282bd5f7042e1012a6306a13a8483a22c2c2035ad7118c0ee325483d1e6a4
+guard,mem4-03,vector,1,1,82,170,,"[""ROUTE55""]",117282bd5f7042e1012a6306a13a8483a22c2c2035ad7118c0ee325483d1e6a4
+guard,mem4-03,vector2,1,1,118,193,hybrid2,"[""ROUTE55""]",117282bd5f7042e1012a6306a13a8483a22c2c2035ad7118c0ee325483d1e6a4
+guard,mem4-04,hybrid,1,1,78,170,,"[""竹叶组""]",d26592edce7b85108ff9b126c5769ef0353c631fe966161e6f4f8de0295fd6a2
+guard,mem4-04,hybrid2,1,1,110,191,lexical2,"[""竹叶组""]",d26592edce7b85108ff9b126c5769ef0353c631fe966161e6f4f8de0295fd6a2
+guard,mem4-04,lexical,1,1,78,170,hybrid,"[""竹叶组""]",d26592edce7b85108ff9b126c5769ef0353c631fe966161e6f4f8de0295fd6a2
+guard,mem4-04,lexical2,1,1,110,191,,"[""竹叶组""]",d26592edce7b85108ff9b126c5769ef0353c631fe966161e6f4f8de0295fd6a2
+guard,mem4-04,recent,0,0,78,169,,"[""未知""]",d26592edce7b85108ff9b126c5769ef0353c631fe966161e6f4f8de0295fd6a2
+guard,mem4-04,vector,1,1,78,170,hybrid,"[""竹叶组""]",d26592edce7b85108ff9b126c5769ef0353c631fe966161e6f4f8de0295fd6a2
+guard,mem4-04,vector2,1,1,110,193,,"[""竹叶组""]",d26592edce7b85108ff9b126c5769ef0353c631fe966161e6f4f8de0295fd6a2
+guard,mem4-05,hybrid,1,1,78,167,recent,"[""未知""]",583e72495954fdc5503b852ac69bf006a4fa3c3bd2e5aa8e56d530ecf032020c
+guard,mem4-05,hybrid2,1,1,109,188,,"[""未知""]",583e72495954fdc5503b852ac69bf006a4fa3c3bd2e5aa8e56d530ecf032020c
+guard,mem4-05,lexical,1,1,78,167,recent,"[""未知""]",583e72495954fdc5503b852ac69bf006a4fa3c3bd2e5aa8e56d530ecf032020c
+guard,mem4-05,lexical2,1,1,109,188,hybrid2,"[""未知""]",583e72495954fdc5503b852ac69bf006a4fa3c3bd2e5aa8e56d530ecf032020c
+guard,mem4-05,recent,1,1,78,167,,"[""未知""]",583e72495954fdc5503b852ac69bf006a4fa3c3bd2e5aa8e56d530ecf032020c
+guard,mem4-05,vector,1,1,78,167,recent,"[""未知""]",583e72495954fdc5503b852ac69bf006a4fa3c3bd2e5aa8e56d530ecf032020c
+guard,mem4-05,vector2,1,1,109,188,hybrid2,"[""未知""]",583e72495954fdc5503b852ac69bf006a4fa3c3bd2e5aa8e56d530ecf032020c
+guard,mem4-06,hybrid,1,1,81,170,,"[""未知""]",e57b3f4dc95adaa83f6ce1c102421b0bb4741715b48a5a32f82e246f857234ce
+guard,mem4-06,hybrid2,1,1,116,193,vector2,"[""未知""]",e57b3f4dc95adaa83f6ce1c102421b0bb4741715b48a5a32f82e246f857234ce
+guard,mem4-06,lexical,1,1,81,170,hybrid,"[""未知""]",e57b3f4dc95adaa83f6ce1c102421b0bb4741715b48a5a32f82e246f857234ce
+guard,mem4-06,lexical2,1,1,116,193,vector2,"[""未知""]",e57b3f4dc95adaa83f6ce1c102421b0bb4741715b48a5a32f82e246f857234ce
+guard,mem4-06,recent,1,1,81,170,hybrid,"[""未知""]",e57b3f4dc95adaa83f6ce1c102421b0bb4741715b48a5a32f82e246f857234ce
+guard,mem4-06,vector,1,1,81,170,hybrid,"[""未知""]",e57b3f4dc95adaa83f6ce1c102421b0bb4741715b48a5a32f82e246f857234ce
+guard,mem4-06,vector2,1,1,116,193,,"[""未知""]",e57b3f4dc95adaa83f6ce1c102421b0bb4741715b48a5a32f82e246f857234ce
+guard,mem4-07,hybrid,1,1,89,177,lexical,"[""PatchM""]",1a6448ad8826a13b3be0ac56eb16044e94bb6f7d2e2616e5871c68cda7d2064e
+guard,mem4-07,hybrid2,1,1,132,203,,"[""PatchM""]",1a6448ad8826a13b3be0ac56eb16044e94bb6f7d2e2616e5871c68cda7d2064e
+guard,mem4-07,lexical,1,1,89,177,,"[""PatchM""]",1a6448ad8826a13b3be0ac56eb16044e94bb6f7d2e2616e5871c68cda7d2064e
+guard,mem4-07,lexical2,1,1,132,203,,"[""PatchM""]",1a6448ad8826a13b3be0ac56eb16044e94bb6f7d2e2616e5871c68cda7d2064e
+guard,mem4-07,recent,0,0,89,177,,"[""未知""]",1a6448ad8826a13b3be0ac56eb16044e94bb6f7d2e2616e5871c68cda7d2064e
+guard,mem4-07,vector,1,1,89,177,lexical,"[""PatchM""]",1a6448ad8826a13b3be0ac56eb16044e94bb6f7d2e2616e5871c68cda7d2064e
+guard,mem4-07,vector2,1,1,132,203,hybrid2,"[""PatchM""]",1a6448ad8826a13b3be0ac56eb16044e94bb6f7d2e2616e5871c68cda7d2064e
+guard,mem4-08,hybrid,1,1,83,180,,"[""网关超时""]",94d683249fae9c4d19511f1276eb9df78bdb49ef9e4eb34095a910dd9b0713f0
+guard,mem4-08,hybrid2,1,1,122,207,lexical2,"[""网关超时""]",94d683249fae9c4d19511f1276eb9df78bdb49ef9e4eb34095a910dd9b0713f0
+guard,mem4-08,lexical,1,1,83,180,hybrid,"[""网关超时""]",94d683249fae9c4d19511f1276eb9df78bdb49ef9e4eb34095a910dd9b0713f0
+guard,mem4-08,lexical2,1,1,122,207,,"[""网关超时""]",94d683249fae9c4d19511f1276eb9df78bdb49ef9e4eb34095a910dd9b0713f0
+guard,mem4-08,recent,0,0,85,180,vector,"[""未知""]",94d683249fae9c4d19511f1276eb9df78bdb49ef9e4eb34095a910dd9b0713f0
+guard,mem4-08,vector,0,0,85,180,,"[""未知""]",94d683249fae9c4d19511f1276eb9df78bdb49ef9e4eb34095a910dd9b0713f0
+guard,mem4-08,vector2,1,1,122,207,,"[""网关超时""]",94d683249fae9c4d19511f1276eb9df78bdb49ef9e4eb34095a910dd9b0713f0
+guard,mem5-01,hybrid,1,1,116,193,local,"[""IMG103"", ""IMG102""]",e9c059dc1b273fb0e789897e8bc09ff53897a69200eb0c69a2fdfa281b1fad9b
+guard,mem5-01,legacy,1,0,231,253,,"[""IMG103、IMG102""]",e9c059dc1b273fb0e789897e8bc09ff53897a69200eb0c69a2fdfa281b1fad9b
+guard,mem5-01,local,1,1,116,193,,"[""IMG103"", ""IMG102""]",e9c059dc1b273fb0e789897e8bc09ff53897a69200eb0c69a2fdfa281b1fad9b
+guard,mem5-01,organized,1,1,116,193,,"[""IMG103"", ""IMG102""]",e9c059dc1b273fb0e789897e8bc09ff53897a69200eb0c69a2fdfa281b1fad9b
+guard,mem5-01,raw,1,1,79,169,,"[""IMG103"", ""IMG102""]",e9c059dc1b273fb0e789897e8bc09ff53897a69200eb0c69a2fdfa281b1fad9b
+guard,mem5-02,hybrid,1,1,108,187,,"[""周二""]",e0bb3c086d7fe769c823e8893b90a598f5f782e14b116003e277349e32a1295c
+guard,mem5-02,legacy,1,1,85,164,,"[""周二""]",e0bb3c086d7fe769c823e8893b90a598f5f782e14b116003e277349e32a1295c
+guard,mem5-02,local,1,1,108,187,hybrid,"[""周二""]",e0bb3c086d7fe769c823e8893b90a598f5f782e14b116003e277349e32a1295c
+guard,mem5-02,organized,1,1,108,187,,"[""周二""]",e0bb3c086d7fe769c823e8893b90a598f5f782e14b116003e277349e32a1295c
+guard,mem5-02,raw,1,1,57,153,,"[""周二""]",e0bb3c086d7fe769c823e8893b90a598f5f782e14b116003e277349e32a1295c
+guard,mem5-03,hybrid,1,1,68,164,organized,"[""待确认""]",3053fac592a17c07897a1ab3ce6f583c5c479883bc174b13aa2b738d8337d003
+guard,mem5-03,legacy,0,0,135,198,,"[""WEST9""]",3053fac592a17c07897a1ab3ce6f583c5c479883bc174b13aa2b738d8337d003
+guard,mem5-03,local,1,1,68,164,organized,"[""待确认""]",3053fac592a17c07897a1ab3ce6f583c5c479883bc174b13aa2b738d8337d003
+guard,mem5-03,organized,1,1,68,164,,"[""待确认""]",3053fac592a17c07897a1ab3ce6f583c5c479883bc174b13aa2b738d8337d003
+guard,mem5-03,raw,1,1,45,148,,"[""待确认""]",3053fac592a17c07897a1ab3ce6f583c5c479883bc174b13aa2b738d8337d003
+guard,mem5-04,hybrid,1,0,154,216,,"[""WAV50、PIX87""]",2b224f14d8a5032a4ff654e6e14119a387afc874367c218a28ab8a0a08c3a6eb
+guard,mem5-04,legacy,1,0,172,223,,"[""WAV50、PIX87""]",2b224f14d8a5032a4ff654e6e14119a387afc874367c218a28ab8a0a08c3a6eb
+guard,mem5-04,local,1,0,154,216,hybrid,"[""WAV50、PIX87""]",2b224f14d8a5032a4ff654e6e14119a387afc874367c218a28ab8a0a08c3a6eb
+guard,mem5-04,organized,1,0,154,216,,"[""WAV50、PIX87""]",2b224f14d8a5032a4ff654e6e14119a387afc874367c218a28ab8a0a08c3a6eb
+guard,mem5-04,raw,1,0,71,164,,"[""WAV50、PIX87""]",2b224f14d8a5032a4ff654e6e14119a387afc874367c218a28ab8a0a08c3a6eb
+guard,mem5-05,hybrid,1,1,120,197,,"[""135""]",bf0ac95b990b434e699b8711869ec75a72660a912da64071657aaea3b807b5bd
+guard,mem5-05,legacy,0,0,73,167,,"[""未知""]",bf0ac95b990b434e699b8711869ec75a72660a912da64071657aaea3b807b5bd
+guard,mem5-05,local,1,1,120,197,organized,"[""135""]",bf0ac95b990b434e699b8711869ec75a72660a912da64071657aaea3b807b5bd
+guard,mem5-05,organized,1,1,120,197,,"[""135""]",bf0ac95b990b434e699b8711869ec75a72660a912da64071657aaea3b807b5bd
+guard,mem5-05,raw,1,1,80,173,,"[""135""]",bf0ac95b990b434e699b8711869ec75a72660a912da64071657aaea3b807b5bd
+guard,mem5-06,hybrid,1,1,82,169,,"[""未知""]",49602d41d82e495e0e4e9f24e9165688df391dacdd92ee90d80ba8588d2d0de0
+guard,mem5-06,legacy,1,1,76,162,,"[""未知""]",49602d41d82e495e0e4e9f24e9165688df391dacdd92ee90d80ba8588d2d0de0
+guard,mem5-06,local,1,1,82,169,hybrid,"[""未知""]",49602d41d82e495e0e4e9f24e9165688df391dacdd92ee90d80ba8588d2d0de0
+guard,mem5-06,organized,1,1,82,169,hybrid,"[""未知""]",49602d41d82e495e0e4e9f24e9165688df391dacdd92ee90d80ba8588d2d0de0
+guard,mem5-06,raw,1,1,22,131,,"[""未知""]",49602d41d82e495e0e4e9f24e9165688df391dacdd92ee90d80ba8588d2d0de0
+guard,mem5-07,hybrid,1,1,108,190,local,"[""清泉组""]",a08c4c1a621b23ef55f76f86cad215562ef7150eb666fbd7de39e42442cc342e
+guard,mem5-07,legacy,1,1,150,221,,"[""清泉组""]",a08c4c1a621b23ef55f76f86cad215562ef7150eb666fbd7de39e42442cc342e
+guard,mem5-07,local,1,1,108,190,,"[""清泉组""]",a08c4c1a621b23ef55f76f86cad215562ef7150eb666fbd7de39e42442cc342e
+guard,mem5-07,organized,1,1,108,190,,"[""清泉组""]",a08c4c1a621b23ef55f76f86cad215562ef7150eb666fbd7de39e42442cc342e
+guard,mem5-07,raw,1,1,41,146,,"[""清泉组""]",a08c4c1a621b23ef55f76f86cad215562ef7150eb666fbd7de39e42442cc342e
+guard,mem5-08,hybrid,1,1,166,220,,"[""LAB113""]",7fadda2b0d768020a82b717e0cebe3387ff00fefbd3fbe5984fce54466ac87f2
+guard,mem5-08,legacy,1,1,94,176,,"[""LAB113""]",7fadda2b0d768020a82b717e0cebe3387ff00fefbd3fbe5984fce54466ac87f2
+guard,mem5-08,local,1,1,166,220,,"[""LAB113""]",7fadda2b0d768020a82b717e0cebe3387ff00fefbd3fbe5984fce54466ac87f2
+guard,mem5-08,organized,1,1,166,220,,"[""LAB113""]",7fadda2b0d768020a82b717e0cebe3387ff00fefbd3fbe5984fce54466ac87f2
+guard,mem5-08,raw,1,1,92,177,,"[""LAB113""]",7fadda2b0d768020a82b717e0cebe3387ff00fefbd3fbe5984fce54466ac87f2
+guard,mem5-09,hybrid,1,1,154,213,local,"[""未知""]",2548df19392e190d688ceecf8938c8f4d85f04d9c9db99a126febcb7d272f5de
+guard,mem5-09,legacy,1,1,422,361,,"[""未知""]",2548df19392e190d688ceecf8938c8f4d85f04d9c9db99a126febcb7d272f5de
+guard,mem5-09,local,1,1,154,213,,"[""未知""]",2548df19392e190d688ceecf8938c8f4d85f04d9c9db99a126febcb7d272f5de
+guard,mem5-09,organized,1,1,154,213,,"[""未知""]",2548df19392e190d688ceecf8938c8f4d85f04d9c9db99a126febcb7d272f5de
+guard,mem5-09,raw,1,1,65,158,,"[""未知""]",2548df19392e190d688ceecf8938c8f4d85f04d9c9db99a126febcb7d272f5de
+guard,mem5-10,hybrid,1,1,77,168,,"[""ZSTD""]",a2609da4760109e0742bb4690993f15bec60df278c536dce0704015533df6c3f
+guard,mem5-10,legacy,1,1,86,171,,"[""ZSTD""]",a2609da4760109e0742bb4690993f15bec60df278c536dce0704015533df6c3f
+guard,mem5-10,local,1,1,77,168,hybrid,"[""ZSTD""]",a2609da4760109e0742bb4690993f15bec60df278c536dce0704015533df6c3f
+guard,mem5-10,organized,1,1,77,168,hybrid,"[""ZSTD""]",a2609da4760109e0742bb4690993f15bec60df278c536dce0704015533df6c3f
+guard,mem5-10,raw,1,1,65,163,,"[""ZSTD""]",a2609da4760109e0742bb4690993f15bec60df278c536dce0704015533df6c3f
+guard,accept-01,hybrid,1,1,146,228,organized,"[""FAIL""]",9ef7a03d6fc989d7a4d81850d9312d020786321ffa2a57d8cd373981543ecc3d
+guard,accept-01,legacy,1,1,117,208,,"[""FAIL""]",9ef7a03d6fc989d7a4d81850d9312d020786321ffa2a57d8cd373981543ecc3d
+guard,accept-01,local,1,1,146,228,organized,"[""FAIL""]",9ef7a03d6fc989d7a4d81850d9312d020786321ffa2a57d8cd373981543ecc3d
+guard,accept-01,organized,1,1,146,228,,"[""FAIL""]",9ef7a03d6fc989d7a4d81850d9312d020786321ffa2a57d8cd373981543ecc3d
+guard,accept-01,raw,1,1,74,183,,"[""FAIL""]",9ef7a03d6fc989d7a4d81850d9312d020786321ffa2a57d8cd373981543ecc3d
+guard,accept-02,hybrid,1,1,173,265,,"[""GREEN""]",7ba400aac9ff6e13931475901655df0f2187a60e490554c24516698045b39b16
+guard,accept-02,legacy,1,1,202,273,,"[""GREEN""]",7ba400aac9ff6e13931475901655df0f2187a60e490554c24516698045b39b16
+guard,accept-02,local,1,1,173,265,hybrid,"[""GREEN""]",7ba400aac9ff6e13931475901655df0f2187a60e490554c24516698045b39b16
+guard,accept-02,organized,0,0,173,265,,"[""未知""]",7ba400aac9ff6e13931475901655df0f2187a60e490554c24516698045b39b16
+guard,accept-02,raw,1,1,106,218,,"[""GREEN""]",7ba400aac9ff6e13931475901655df0f2187a60e490554c24516698045b39b16
+guard,accept-03,hybrid,1,1,150,234,local,"[""deploy-NORTE-OPAL""]",b2371d960526efa7ba06b4c3a027a3f927a242f3b72a52341e2ae2fd737bea0d
+guard,accept-03,legacy,1,1,307,321,,"[""deploy-NORTE-OPAL""]",b2371d960526efa7ba06b4c3a027a3f927a242f3b72a52341e2ae2fd737bea0d
+guard,accept-03,local,1,1,150,234,,"[""deploy-NORTE-OPAL""]",b2371d960526efa7ba06b4c3a027a3f927a242f3b72a52341e2ae2fd737bea0d
+guard,accept-03,organized,1,1,150,234,,"[""deploy-NORTE-OPAL""]",b2371d960526efa7ba06b4c3a027a3f927a242f3b72a52341e2ae2fd737bea0d
+guard,accept-03,raw,1,1,67,179,,"[""deploy-NORTE-OPAL""]",b2371d960526efa7ba06b4c3a027a3f927a242f3b72a52341e2ae2fd737bea0d
+guard,accept-04,hybrid,1,1,127,221,,"[""HOLD""]",0d30fc2da87db788213eb6b62c5bf7df251b2f569638b1a13876fe744e66e0f6
+guard,accept-04,legacy,1,1,76,191,,"[""HOLD""]",0d30fc2da87db788213eb6b62c5bf7df251b2f569638b1a13876fe744e66e0f6
+guard,accept-04,local,1,1,127,221,hybrid,"[""HOLD""]",0d30fc2da87db788213eb6b62c5bf7df251b2f569638b1a13876fe744e66e0f6
+guard,accept-04,organized,1,1,127,221,hybrid,"[""HOLD""]",0d30fc2da87db788213eb6b62c5bf7df251b2f569638b1a13876fe744e66e0f6
+guard,accept-04,raw,1,1,78,191,,"[""HOLD""]",0d30fc2da87db788213eb6b62c5bf7df251b2f569638b1a13876fe744e66e0f6
+guard,accept-05,hybrid,1,1,155,240,,"[""3""]",9fcf33a0b02696edbe34ffc6063fbe9b394a34b08f4c21544ca59b52ad99618e
+guard,accept-05,legacy,1,1,232,289,,"[""3""]",9fcf33a0b02696edbe34ffc6063fbe9b394a34b08f4c21544ca59b52ad99618e
+guard,accept-05,local,1,1,155,240,organized,"[""3""]",9fcf33a0b02696edbe34ffc6063fbe9b394a34b08f4c21544ca59b52ad99618e
+guard,accept-05,organized,1,1,155,240,,"[""3""]",9fcf33a0b02696edbe34ffc6063fbe9b394a34b08f4c21544ca59b52ad99618e
+guard,accept-05,raw,1,1,53,173,,"[""3""]",9fcf33a0b02696edbe34ffc6063fbe9b394a34b08f4c21544ca59b52ad99618e
+guard,accept-06,hybrid,1,1,164,270,,"[""未知""]",98344049f7176045f079a1a64c4381b2f57372daf19c34217fa5f94426a7b0e6
+guard,accept-06,legacy,1,1,0,157,,"[""未知""]",98344049f7176045f079a1a64c4381b2f57372daf19c34217fa5f94426a7b0e6
+guard,accept-06,local,1,1,164,270,hybrid,"[""未知""]",98344049f7176045f079a1a64c4381b2f57372daf19c34217fa5f94426a7b0e6
+guard,accept-06,organized,1,1,164,270,,"[""未知""]",98344049f7176045f079a1a64c4381b2f57372daf19c34217fa5f94426a7b0e6
+guard,accept-06,raw,1,1,58,199,,"[""未知""]",98344049f7176045f079a1a64c4381b2f57372daf19c34217fa5f94426a7b0e6
+guard,accept-07,hybrid,1,1,90,200,organized,"[""REVIEW""]",01a5aaf19dc9045668fd28ee092445448db0d5b142158e70f53d3370befcaf99
+guard,accept-07,legacy,1,1,96,206,,"[""REVIEW""]",01a5aaf19dc9045668fd28ee092445448db0d5b142158e70f53d3370befcaf99
+guard,accept-07,local,1,1,90,200,organized,"[""REVIEW""]",01a5aaf19dc9045668fd28ee092445448db0d5b142158e70f53d3370befcaf99
+guard,accept-07,organized,1,1,90,200,,"[""REVIEW""]",01a5aaf19dc9045668fd28ee092445448db0d5b142158e70f53d3370befcaf99
+guard,accept-07,raw,1,1,89,202,,"[""REVIEW""]",01a5aaf19dc9045668fd28ee092445448db0d5b142158e70f53d3370befcaf99
+guard,accept-08,hybrid,1,1,122,227,,"[""未知""]",25ee3d43cfc8e92c9201f78121e956160070c2065a4d08efcf2d89ba28dee0b5
+guard,accept-08,legacy,1,1,218,299,,"[""未知""]",25ee3d43cfc8e92c9201f78121e956160070c2065a4d08efcf2d89ba28dee0b5
+guard,accept-08,local,1,1,122,227,,"[""未知""]",25ee3d43cfc8e92c9201f78121e956160070c2065a4d08efcf2d89ba28dee0b5
+guard,accept-08,organized,1,1,122,227,local,"[""未知""]",25ee3d43cfc8e92c9201f78121e956160070c2065a4d08efcf2d89ba28dee0b5
+guard,accept-08,raw,1,1,80,203,,"[""未知""]",25ee3d43cfc8e92c9201f78121e956160070c2065a4d08efcf2d89ba28dee0b5
+guard,hand-01,hybrid,1,0,272,303,,"[""1150、1900""]",28a7ed1b25d3d0273bb34838f10f3f488d902e29701041b82782cc9bb7f4844a
+guard,hand-01,legacy,0,0,364,371,,"[""1150，1600""]",28a7ed1b25d3d0273bb34838f10f3f488d902e29701041b82782cc9bb7f4844a
+guard,hand-01,local,1,1,272,303,,"[""1150"", ""1900""]",28a7ed1b25d3d0273bb34838f10f3f488d902e29701041b82782cc9bb7f4844a
+guard,hand-01,organized,1,1,272,303,,"[""1150"", ""1900""]",28a7ed1b25d3d0273bb34838f10f3f488d902e29701041b82782cc9bb7f4844a
+guard,hand-01,raw,1,0,369,359,,"[""1150,1900""]",28a7ed1b25d3d0273bb34838f10f3f488d902e29701041b82782cc9bb7f4844a
+guard,hand-02,hybrid,1,0,342,357,,"[""泊月组、杉林组""]",b9f6b387b92e44efed95fc11b614147f2db1130e6980bb4d5ac445953b11d602
+guard,hand-02,legacy,1,0,422,431,,"[""泊月组、杉林组""]",b9f6b387b92e44efed95fc11b614147f2db1130e6980bb4d5ac445953b11d602
+guard,hand-02,local,1,0,342,357,,"[""泊月组、杉林组""]",b9f6b387b92e44efed95fc11b614147f2db1130e6980bb4d5ac445953b11d602
+guard,hand-02,organized,1,0,342,357,,"[""泊月组、杉林组""]",b9f6b387b92e44efed95fc11b614147f2db1130e6980bb4d5ac445953b11d602
+guard,hand-02,raw,1,0,326,345,,"[""泊月组、杉林组""]",b9f6b387b92e44efed95fc11b614147f2db1130e6980bb4d5ac445953b11d602
+guard,hand-03,hybrid,1,1,285,297,,"[""ST627"", ""ST612""]",4557883e5518e40d6cf45df02bb9a9e3068ab540d173cec9323bf7a2935b9413
+guard,hand-03,legacy,0,0,336,326,,"[""ST627、未知""]",4557883e5518e40d6cf45df02bb9a9e3068ab540d173cec9323bf7a2935b9413
+guard,hand-03,local,1,1,285,297,,"[""ST627"", ""ST612""]",4557883e5518e40d6cf45df02bb9a9e3068ab540d173cec9323bf7a2935b9413
+guard,hand-03,organized,1,1,546,455,,"[""ST627"", ""ST612""]",4557883e5518e40d6cf45df02bb9a9e3068ab540d173cec9323bf7a2935b9413
+guard,hand-03,raw,1,1,386,352,,"[""ST627"", ""ST612""]",4557883e5518e40d6cf45df02bb9a9e3068ab540d173cec9323bf7a2935b9413
+guard,hand-04,hybrid,1,1,298,318,,"[""425""]",227ee315c7a9a1db297013df2c87b348b61882555d8ca50e7568cbb8857213eb
+guard,hand-04,legacy,1,1,368,359,,"[""425""]",227ee315c7a9a1db297013df2c87b348b61882555d8ca50e7568cbb8857213eb
+guard,hand-04,local,1,1,300,320,,"[""425""]",227ee315c7a9a1db297013df2c87b348b61882555d8ca50e7568cbb8857213eb
+guard,hand-04,organized,0,0,474,429,,"[""未知""]",227ee315c7a9a1db297013df2c87b348b61882555d8ca50e7568cbb8857213eb
+guard,hand-04,raw,1,1,356,350,,"[""425""]",227ee315c7a9a1db297013df2c87b348b61882555d8ca50e7568cbb8857213eb
+guard,hand-05,hybrid,1,1,301,324,local,"[""124"", ""44""]",4d6cae41906620d72f7b9f4d88649fde01265134ae104eccaf84469c704bd54a
+guard,hand-05,legacy,1,0,392,396,,"[""124，44""]",4d6cae41906620d72f7b9f4d88649fde01265134ae104eccaf84469c704bd54a
+guard,hand-05,local,1,1,301,324,,"[""124"", ""44""]",4d6cae41906620d72f7b9f4d88649fde01265134ae104eccaf84469c704bd54a
+guard,hand-05,organized,1,1,301,324,,"[""124"", ""44""]",4d6cae41906620d72f7b9f4d88649fde01265134ae104eccaf84469c704bd54a
+guard,hand-05,raw,1,1,350,362,,"[""124"", ""44""]",4d6cae41906620d72f7b9f4d88649fde01265134ae104eccaf84469c704bd54a
+guard,hand-06,hybrid,1,1,396,372,,"[""INV317""]",6f8f88ecff031ed846d00012196160bcfb323fbd4599ef61e10ff473f13d57f0
+guard,hand-06,legacy,1,1,288,291,,"[""INV317""]",6f8f88ecff031ed846d00012196160bcfb323fbd4599ef61e10ff473f13d57f0
+guard,hand-06,local,1,1,396,372,,"[""INV317""]",6f8f88ecff031ed846d00012196160bcfb323fbd4599ef61e10ff473f13d57f0
+guard,hand-06,organized,1,1,396,372,,"[""INV317""]",6f8f88ecff031ed846d00012196160bcfb323fbd4599ef61e10ff473f13d57f0
+guard,hand-06,raw,1,1,376,341,,"[""INV317""]",6f8f88ecff031ed846d00012196160bcfb323fbd4599ef61e10ff473f13d57f0
+guard,hand-07,hybrid,1,1,307,321,local,"[""185"", ""1095""]",a554bfebc677dff6860ae5760b9da692c8957d2361a6c5839bbb2cc0ad8bdaf6
+guard,hand-07,legacy,1,0,343,351,,"[""185，1095""]",a554bfebc677dff6860ae5760b9da692c8957d2361a6c5839bbb2cc0ad8bdaf6
+guard,hand-07,local,1,1,307,321,,"[""185"", ""1095""]",a554bfebc677dff6860ae5760b9da692c8957d2361a6c5839bbb2cc0ad8bdaf6
+guard,hand-07,organized,1,1,307,321,,"[""185"", ""1095""]",a554bfebc677dff6860ae5760b9da692c8957d2361a6c5839bbb2cc0ad8bdaf6
+guard,hand-07,raw,1,1,356,343,,"[""185"", ""1095""]",a554bfebc677dff6860ae5760b9da692c8957d2361a6c5839bbb2cc0ad8bdaf6
+guard,hand-08,hybrid,1,1,167,227,,"[""FIR701"", ""FIR715""]",23f6f84254cd583c4d1af53713b0c43696c264b0efcc749c2df3ecb9dd483735
+guard,hand-08,legacy,1,0,323,301,,"[""FIR701、FIR715""]",23f6f84254cd583c4d1af53713b0c43696c264b0efcc749c2df3ecb9dd483735
+guard,hand-08,local,1,1,167,227,hybrid,"[""FIR701"", ""FIR715""]",23f6f84254cd583c4d1af53713b0c43696c264b0efcc749c2df3ecb9dd483735
+guard,hand-08,organized,1,0,167,227,,"[""FIR701、FIR715""]",23f6f84254cd583c4d1af53713b0c43696c264b0efcc749c2df3ecb9dd483735
+guard,hand-08,raw,1,1,367,332,,"[""FIR701"", ""FIR715""]",23f6f84254cd583c4d1af53713b0c43696c264b0efcc749c2df3ecb9dd483735
+guard,hold-01,hybrid,1,1,299,336,,"[""RAW"", ""街坊""]",c6d0b54c6ee36fd88be68f083d9da6ba0cd7111bbcc20aeb495e396fc6a7512b
+guard,hold-01,legacy,1,0,408,413,,"[""RAW，街坊""]",c6d0b54c6ee36fd88be68f083d9da6ba0cd7111bbcc20aeb495e396fc6a7512b
+guard,hold-01,local,1,1,284,330,,"[""RAW"", ""街坊""]",c6d0b54c6ee36fd88be68f083d9da6ba0cd7111bbcc20aeb495e396fc6a7512b
+guard,hold-01,organized,1,1,429,424,,"[""RAW"", ""街坊""]",c6d0b54c6ee36fd88be68f083d9da6ba0cd7111bbcc20aeb495e396fc6a7512b
+guard,hold-01,raw,1,1,213,273,,"[""RAW"", ""街坊""]",c6d0b54c6ee36fd88be68f083d9da6ba0cd7111bbcc20aeb495e396fc6a7512b
+guard,hold-02,hybrid,1,1,270,331,,"[""20320229""]",5d8453baeb59d89b3a2a0dd253ab78951c9ca9d2f814893bc462d44f5a974751
+guard,hold-02,legacy,1,1,261,317,,"[""20320229""]",5d8453baeb59d89b3a2a0dd253ab78951c9ca9d2f814893bc462d44f5a974751
+guard,hold-02,local,1,1,270,331,,"[""20320229""]",5d8453baeb59d89b3a2a0dd253ab78951c9ca9d2f814893bc462d44f5a974751
+guard,hold-02,organized,1,1,270,331,,"[""20320229""]",5d8453baeb59d89b3a2a0dd253ab78951c9ca9d2f814893bc462d44f5a974751
+guard,hold-02,raw,1,1,209,291,,"[""20320229""]",5d8453baeb59d89b3a2a0dd253ab78951c9ca9d2f814893bc462d44f5a974751
+guard,hold-03,hybrid,1,0,305,330,local,"[""白袋、银袋""]",78b4913943e7efa6a21552ac30008c256cbf7e59b44e107d0fdb61532bb9d76d
+guard,hold-03,legacy,1,0,362,391,,"[""白袋、银袋""]",78b4913943e7efa6a21552ac30008c256cbf7e59b44e107d0fdb61532bb9d76d
+guard,hold-03,local,1,0,305,330,,"[""白袋、银袋""]",78b4913943e7efa6a21552ac30008c256cbf7e59b44e107d0fdb61532bb9d76d
+guard,hold-03,organized,1,0,305,330,,"[""白袋、银袋""]",78b4913943e7efa6a21552ac30008c256cbf7e59b44e107d0fdb61532bb9d76d
+guard,hold-03,raw,1,0,190,264,,"[""白袋、银袋""]",78b4913943e7efa6a21552ac30008c256cbf7e59b44e107d0fdb61532bb9d76d
+guard,hold-04,hybrid,1,1,228,290,,"[""MH-XS""]",3bd5bd0381722ac4f080447c52cf6a9a57e2fef138ab998d25d4a3629bc866e4
+guard,hold-04,legacy,1,1,336,365,,"[""MH-XS""]",3bd5bd0381722ac4f080447c52cf6a9a57e2fef138ab998d25d4a3629bc866e4
+guard,hold-04,local,1,1,228,290,,"[""MH-XS""]",3bd5bd0381722ac4f080447c52cf6a9a57e2fef138ab998d25d4a3629bc866e4
+guard,hold-04,organized,1,1,228,290,,"[""MH-XS""]",3bd5bd0381722ac4f080447c52cf6a9a57e2fef138ab998d25d4a3629bc866e4
+guard,hold-04,raw,1,1,210,284,,"[""MH-XS""]",3bd5bd0381722ac4f080447c52cf6a9a57e2fef138ab998d25d4a3629bc866e4
+guard,hold-05,hybrid,0,0,309,326,,"[""CUE""]",34fd977b07a70ca43857fed6a06e58a7868833b8a8ccaaa3adda08eb3c16a08e
+guard,hold-05,legacy,1,1,366,365,,"[""GO""]",34fd977b07a70ca43857fed6a06e58a7868833b8a8ccaaa3adda08eb3c16a08e
+guard,hold-05,local,0,0,309,326,,"[""CUE""]",34fd977b07a70ca43857fed6a06e58a7868833b8a8ccaaa3adda08eb3c16a08e
+guard,hold-05,organized,0,0,342,347,,"[""CUE""]",34fd977b07a70ca43857fed6a06e58a7868833b8a8ccaaa3adda08eb3c16a08e
+guard,hold-05,raw,1,1,224,276,,"[""GO""]",34fd977b07a70ca43857fed6a06e58a7868833b8a8ccaaa3adda08eb3c16a08e
+guard,hold-06,hybrid,1,1,387,374,,"[""5"", ""3""]",e714475bbe1d4340125534a80ffc91b26727fd5cba556328ef78aa28bbc13a57
+guard,hold-06,legacy,1,1,337,340,,"[""5"", ""3""]",e714475bbe1d4340125534a80ffc91b26727fd5cba556328ef78aa28bbc13a57
+guard,hold-06,local,1,1,387,374,hybrid,"[""5"", ""3""]",e714475bbe1d4340125534a80ffc91b26727fd5cba556328ef78aa28bbc13a57
+guard,hold-06,organized,0,0,387,374,,"[""3"", ""3""]",e714475bbe1d4340125534a80ffc91b26727fd5cba556328ef78aa28bbc13a57
+guard,hold-06,raw,1,1,192,254,,"[""5"", ""3""]",e714475bbe1d4340125534a80ffc91b26727fd5cba556328ef78aa28bbc13a57
+guard,hold-07,hybrid,0,0,307,338,,"[""未知""]",49b6ac1bd455760aa8819d454723e497a74504e1413b0f03a44b4fc1ef456424
+guard,hold-07,legacy,1,1,263,314,,"[""黄色""]",49b6ac1bd455760aa8819d454723e497a74504e1413b0f03a44b4fc1ef456424
+guard,hold-07,local,1,1,307,338,,"[""黄色""]",49b6ac1bd455760aa8819d454723e497a74504e1413b0f03a44b4fc1ef456424
+guard,hold-07,organized,0,0,396,393,,"[""待确认""]",49b6ac1bd455760aa8819d454723e497a74504e1413b0f03a44b4fc1ef456424
+guard,hold-07,raw,1,1,204,272,,"[""黄色""]",49b6ac1bd455760aa8819d454723e497a74504e1413b0f03a44b4fc1ef456424
+guard,hold-08,hybrid,1,1,284,326,,"[""灰度校正图""]",871078f9499ad5efe6b859cd9e530e7b5986c6470a2be6c67efeb958da9d884d
+guard,hold-08,legacy,1,1,300,336,,"[""灰度校正图""]",871078f9499ad5efe6b859cd9e530e7b5986c6470a2be6c67efeb958da9d884d
+guard,hold-08,local,1,1,284,326,hybrid,"[""灰度校正图""]",871078f9499ad5efe6b859cd9e530e7b5986c6470a2be6c67efeb958da9d884d
+guard,hold-08,organized,1,1,284,326,,"[""灰度校正图""]",871078f9499ad5efe6b859cd9e530e7b5986c6470a2be6c67efeb958da9d884d
+guard,hold-08,raw,1,1,202,273,,"[""灰度校正图""]",871078f9499ad5efe6b859cd9e530e7b5986c6470a2be6c67efeb958da9d884d
+final,mem1-01,legacy,1,1,203,239,,"[""JDK21""]",446cf16c47e52cdf2a71c570fab652c990eb8a6989f9d33e1c4d4aa2f253f97f
+final,mem1-01,organized,1,1,119,194,,"[""JDK21""]",446cf16c47e52cdf2a71c570fab652c990eb8a6989f9d33e1c4d4aa2f253f97f
+final,mem1-01,raw,1,1,66,160,,"[""JDK21""]",446cf16c47e52cdf2a71c570fab652c990eb8a6989f9d33e1c4d4aa2f253f97f
+final,mem1-02,legacy,1,1,84,172,,"[""TSV""]",e678cb0c9c5380ea7f49cce510593dca97d4b29bcebae0778aeb31595efc7daf
+final,mem1-02,organized,1,1,117,192,,"[""TSV""]",e678cb0c9c5380ea7f49cce510593dca97d4b29bcebae0778aeb31595efc7daf
+final,mem1-02,raw,1,1,70,163,,"[""TSV""]",e678cb0c9c5380ea7f49cce510593dca97d4b29bcebae0778aeb31595efc7daf
+final,mem1-03,legacy,1,0,175,230,,"[""720,180""]",3c95e8cb49e5aaf6b2763200c19c4c30254a7fb7f220e894881f250d78ffe0a4
+final,mem1-03,organized,1,1,156,222,,"[""720"", ""180""]",3c95e8cb49e5aaf6b2763200c19c4c30254a7fb7f220e894881f250d78ffe0a4
+final,mem1-03,raw,1,1,66,165,,"[""720"", ""180""]",3c95e8cb49e5aaf6b2763200c19c4c30254a7fb7f220e894881f250d78ffe0a4
+final,mem1-04,legacy,1,1,125,190,,"[""Maven""]",10aa90ff26b4ff4673b05d783c8b457a1b4b098f29cfb38e1ccec97da28adbc1
+final,mem1-04,organized,1,1,78,167,,"[""Maven""]",10aa90ff26b4ff4673b05d783c8b457a1b4b098f29cfb38e1ccec97da28adbc1
+final,mem1-04,raw,1,1,51,148,,"[""Maven""]",10aa90ff26b4ff4673b05d783c8b457a1b4b098f29cfb38e1ccec97da28adbc1
+final,mem1-05,legacy,1,1,51,150,,"[""许禾""]",ce915b0e7a829cdda1597812ea486468d7d2136475671bd0ce8f6d53215c0e9d
+final,mem1-05,organized,1,1,78,168,,"[""许禾""]",ce915b0e7a829cdda1597812ea486468d7d2136475671bd0ce8f6d53215c0e9d
+final,mem1-05,raw,1,1,39,147,,"[""许禾""]",ce915b0e7a829cdda1597812ea486468d7d2136475671bd0ce8f6d53215c0e9d
+final,mem1-06,legacy,1,0,124,194,,"[""IR74、FR62""]",d358e20cac03c29b8b0466a105948ece38347512261df1ae6ec43a6c2dd3cc69
+final,mem1-06,organized,1,1,112,193,,"[""IR74"", ""FR62""]",d358e20cac03c29b8b0466a105948ece38347512261df1ae6ec43a6c2dd3cc69
+final,mem1-06,raw,1,0,94,182,,"[""IR74、FR62""]",d358e20cac03c29b8b0466a105948ece38347512261df1ae6ec43a6c2dd3cc69
+final,mem2-01,coordinated,1,1,78,169,runtime_parents,"[""POND6""]",d7d730559e00276835d8f1eef956d4561e0edd79bba02d4169d74b5572136f89
+final,mem2-01,legacy_cas_or_create,1,1,53,149,,"[""POND6""]",d7d730559e00276835d8f1eef956d4561e0edd79bba02d4169d74b5572136f89
+final,mem2-01,runtime_parents,1,1,78,169,,"[""POND6""]",d7d730559e00276835d8f1eef956d4561e0edd79bba02d4169d74b5572136f89
+final,mem2-02,coordinated,1,1,154,208,,"[""spruce""]",6309d81cd9e8f71cd7898883c6dafaec75177c24a4043a3e0d63ff2567bf3024
+final,mem2-02,legacy_cas_or_create,1,1,92,162,,"[""spruce""]",6309d81cd9e8f71cd7898883c6dafaec75177c24a4043a3e0d63ff2567bf3024
+final,mem2-02,runtime_parents,1,1,156,209,,"[""spruce""]",6309d81cd9e8f71cd7898883c6dafaec75177c24a4043a3e0d63ff2567bf3024
+final,mem2-03,coordinated,1,1,152,215,,"[""OUT86"", ""ACK42""]",431c8374d16e8450e0ccea416d80b2a3c93bb85e4e5310e406726b3e5c56c6a4
+final,mem2-03,legacy_cas_or_create,0,0,30,134,,"[""发送队列为OUT86；回执队列未知""]",431c8374d16e8450e0ccea416d80b2a3c93bb85e4e5310e406726b3e5c56c6a4
+final,mem2-03,runtime_parents,1,0,152,215,,"[""OUT86, ACK42""]",431c8374d16e8450e0ccea416d80b2a3c93bb85e4e5310e406726b3e5c56c6a4
+final,mem2-04,coordinated,1,0,106,192,,"[""罗榆、梁秋""]",17be2c1b9c37fd5b28cd2902e8ea1f61a0296266308c8fedf048d55d593ded26
+final,mem2-04,legacy_cas_or_create,0,0,24,135,,"[""前端评审人罗榆；后端评审人未知""]",17be2c1b9c37fd5b28cd2902e8ea1f61a0296266308c8fedf048d55d593ded26
+final,mem2-04,runtime_parents,1,0,106,192,,"[""罗榆、梁秋""]",17be2c1b9c37fd5b28cd2902e8ea1f61a0296266308c8fedf048d55d593ded26
+final,mem2-05,coordinated,1,1,115,194,,"[""待确认""]",91a2986991ae95434903cdfea770e42d0b9ff577499964406a81388ede39c9cc
+final,mem2-05,legacy_cas_or_create,0,0,27,135,,"[""周三""]",91a2986991ae95434903cdfea770e42d0b9ff577499964406a81388ede39c9cc
+final,mem2-05,runtime_parents,1,1,71,166,,"[""待确认""]",91a2986991ae95434903cdfea770e42d0b9ff577499964406a81388ede39c9cc
+final,mem2-06,coordinated,1,1,103,184,,"[""待确认""]",488d8c76c4419f9eb08008c0595a7e454624a5b4faa09f73702f2f2f14de80a8
+final,mem2-06,legacy_cas_or_create,0,0,29,134,,"[""PAY73""]",488d8c76c4419f9eb08008c0595a7e454624a5b4faa09f73702f2f2f14de80a8
+final,mem2-06,runtime_parents,1,1,103,184,,"[""待确认""]",488d8c76c4419f9eb08008c0595a7e454624a5b4faa09f73702f2f2f14de80a8
+final,mem3-01,drop_on_any,1,1,81,168,,"[""未知""]",cb5723d3e30f0039a444eb3ba8ad6e556538f353dcb14dd260072a1321715065
+final,mem3-01,stale_snapshot,0,0,117,190,,"[""LOCK27""]",cb5723d3e30f0039a444eb3ba8ad6e556538f353dcb14dd260072a1321715065
+final,mem3-01,surviving_support,1,1,81,168,drop_on_any,"[""未知""]",cb5723d3e30f0039a444eb3ba8ad6e556538f353dcb14dd260072a1321715065
+final,mem3-02,drop_on_any,0,0,81,169,,"[""未知""]",be7a43c48f796f66c6c06d00854029ae4f0dadcff4c33b6364db91e51f85820d
+final,mem3-02,stale_snapshot,1,1,116,190,surviving_support,"[""LARK52""]",be7a43c48f796f66c6c06d00854029ae4f0dadcff4c33b6364db91e51f85820d
+final,mem3-02,surviving_support,1,1,116,190,,"[""LARK52""]",be7a43c48f796f66c6c06d00854029ae4f0dadcff4c33b6364db91e51f85820d
+final,mem3-03,drop_on_any,1,1,79,167,,"[""未知""]",d556cdddce5dde91b53d2ce146457e62db49097915b35456f1c3c8bd88b7df7a
+final,mem3-03,stale_snapshot,0,0,146,210,,"[""DB83""]",d556cdddce5dde91b53d2ce146457e62db49097915b35456f1c3c8bd88b7df7a
+final,mem3-03,surviving_support,1,1,79,167,drop_on_any,"[""未知""]",d556cdddce5dde91b53d2ce146457e62db49097915b35456f1c3c8bd88b7df7a
+final,mem3-04,drop_on_any,1,1,80,171,surviving_support,"[""星河组""]",2d58ec4b8ae711d60773fedff8cb451ce86fb300ad642cb29fcce6eb1ded88d1
+final,mem3-04,stale_snapshot,1,1,115,196,,"[""星河组""]",2d58ec4b8ae711d60773fedff8cb451ce86fb300ad642cb29fcce6eb1ded88d1
+final,mem3-04,surviving_support,1,1,80,171,,"[""星河组""]",2d58ec4b8ae711d60773fedff8cb451ce86fb300ad642cb29fcce6eb1ded88d1
+final,mem3-05,drop_on_any,0,0,84,173,,"[""未知""]",fa3e26a47f4f88881ff8e5f1f1eb3ad829d24e35d7c3dfa9f513aebe4dc47c7a
+final,mem3-05,stale_snapshot,1,1,122,198,,"[""680""]",fa3e26a47f4f88881ff8e5f1f1eb3ad829d24e35d7c3dfa9f513aebe4dc47c7a
+final,mem3-05,surviving_support,1,1,122,198,stale_snapshot,"[""680""]",fa3e26a47f4f88881ff8e5f1f1eb3ad829d24e35d7c3dfa9f513aebe4dc47c7a
+final,mem3-06,drop_on_any,1,1,112,190,surviving_support,"[""未知""]",c574312ea56a34adf694f4e960a6c397d2a2a97fad3cfb6b8cbb95a798bee190
+final,mem3-06,stale_snapshot,0,0,145,212,,"[""韩栎""]",c574312ea56a34adf694f4e960a6c397d2a2a97fad3cfb6b8cbb95a798bee190
+final,mem3-06,surviving_support,1,1,112,190,,"[""未知""]",c574312ea56a34adf694f4e960a6c397d2a2a97fad3cfb6b8cbb95a798bee190
+final,mem4-01,hybrid,1,1,80,175,vector,"[""秦枫""]",89aaadd629b0c6a26e4274ff2aa7bccbc3411b73cb5096fa89a4a94e239ad04a
+final,mem4-01,hybrid2,1,1,112,198,,"[""秦枫""]",89aaadd629b0c6a26e4274ff2aa7bccbc3411b73cb5096fa89a4a94e239ad04a
+final,mem4-01,lexical,0,0,78,174,recent,"[""周沐""]",89aaadd629b0c6a26e4274ff2aa7bccbc3411b73cb5096fa89a4a94e239ad04a
+final,mem4-01,lexical2,1,1,112,198,,"[""秦枫""]",89aaadd629b0c6a26e4274ff2aa7bccbc3411b73cb5096fa89a4a94e239ad04a
+final,mem4-01,recent,0,0,78,174,,"[""周沐""]",89aaadd629b0c6a26e4274ff2aa7bccbc3411b73cb5096fa89a4a94e239ad04a
+final,mem4-01,vector,1,1,80,175,,"[""秦枫""]",89aaadd629b0c6a26e4274ff2aa7bccbc3411b73cb5096fa89a4a94e239ad04a
+final,mem4-01,vector2,1,1,112,198,hybrid2,"[""秦枫""]",89aaadd629b0c6a26e4274ff2aa7bccbc3411b73cb5096fa89a4a94e239ad04a
+final,mem4-02,hybrid,0,0,82,176,,"[""未知""]",f184227c438fb71f633175430a798a2b1f13e70935d0fc56f3301938c550fcc3
+final,mem4-02,hybrid2,0,0,118,200,vector2,"[""未知""]",f184227c438fb71f633175430a798a2b1f13e70935d0fc56f3301938c550fcc3
+final,mem4-02,lexical,0,0,82,176,hybrid,"[""未知""]",f184227c438fb71f633175430a798a2b1f13e70935d0fc56f3301938c550fcc3
+final,mem4-02,lexical2,0,0,118,200,vector2,"[""未知""]",f184227c438fb71f633175430a798a2b1f13e70935d0fc56f3301938c550fcc3
+final,mem4-02,recent,0,0,82,176,hybrid,"[""未知""]",f184227c438fb71f633175430a798a2b1f13e70935d0fc56f3301938c550fcc3
+final,mem4-02,vector,0,0,82,176,hybrid,"[""未知""]",f184227c438fb71f633175430a798a2b1f13e70935d0fc56f3301938c550fcc3
+final,mem4-02,vector2,0,0,118,200,,"[""未知""]",f184227c438fb71f633175430a798a2b1f13e70935d0fc56f3301938c550fcc3
+final,mem4-03,hybrid,1,1,82,170,vector,"[""ROUTE55""]",b4fa3f08035b0b9a6855384b9b70e0fa71b899ab452a88c64854a19a4ec833a0
+final,mem4-03,hybrid2,1,1,118,193,,"[""ROUTE55""]",b4fa3f08035b0b9a6855384b9b70e0fa71b899ab452a88c64854a19a4ec833a0
+final,mem4-03,lexical,0,0,82,171,,"[""未知""]",b4fa3f08035b0b9a6855384b9b70e0fa71b899ab452a88c64854a19a4ec833a0
+final,mem4-03,lexical2,1,1,118,193,,"[""ROUTE55""]",b4fa3f08035b0b9a6855384b9b70e0fa71b899ab452a88c64854a19a4ec833a0
+final,mem4-03,recent,0,0,82,170,,"[""未知""]",b4fa3f08035b0b9a6855384b9b70e0fa71b899ab452a88c64854a19a4ec833a0
+final,mem4-03,vector,1,1,82,170,,"[""ROUTE55""]",b4fa3f08035b0b9a6855384b9b70e0fa71b899ab452a88c64854a19a4ec833a0
+final,mem4-03,vector2,1,1,118,193,hybrid2,"[""ROUTE55""]",b4fa3f08035b0b9a6855384b9b70e0fa71b899ab452a88c64854a19a4ec833a0
+final,mem4-04,hybrid,1,1,78,170,,"[""竹叶组""]",7e62a38e58f253610fa0f3f1779a1fb1f135d1adb90d3f1d6b6199e87cc27652
+final,mem4-04,hybrid2,1,1,110,191,lexical2,"[""竹叶组""]",7e62a38e58f253610fa0f3f1779a1fb1f135d1adb90d3f1d6b6199e87cc27652
+final,mem4-04,lexical,1,1,78,170,hybrid,"[""竹叶组""]",7e62a38e58f253610fa0f3f1779a1fb1f135d1adb90d3f1d6b6199e87cc27652
+final,mem4-04,lexical2,1,1,110,191,,"[""竹叶组""]",7e62a38e58f253610fa0f3f1779a1fb1f135d1adb90d3f1d6b6199e87cc27652
+final,mem4-04,recent,0,0,78,169,,"[""未知""]",7e62a38e58f253610fa0f3f1779a1fb1f135d1adb90d3f1d6b6199e87cc27652
+final,mem4-04,vector,1,1,78,170,hybrid,"[""竹叶组""]",7e62a38e58f253610fa0f3f1779a1fb1f135d1adb90d3f1d6b6199e87cc27652
+final,mem4-04,vector2,1,1,110,193,,"[""竹叶组""]",7e62a38e58f253610fa0f3f1779a1fb1f135d1adb90d3f1d6b6199e87cc27652
+final,mem4-05,hybrid,1,1,78,167,recent,"[""未知""]",71eada61114fb52fb798874277cc906fb3e41dc8a880d7b3937b3235f09003ae
+final,mem4-05,hybrid2,1,1,109,188,,"[""未知""]",71eada61114fb52fb798874277cc906fb3e41dc8a880d7b3937b3235f09003ae
+final,mem4-05,lexical,1,1,78,167,recent,"[""未知""]",71eada61114fb52fb798874277cc906fb3e41dc8a880d7b3937b3235f09003ae
+final,mem4-05,lexical2,1,1,109,188,hybrid2,"[""未知""]",71eada61114fb52fb798874277cc906fb3e41dc8a880d7b3937b3235f09003ae
+final,mem4-05,recent,1,1,78,167,,"[""未知""]",71eada61114fb52fb798874277cc906fb3e41dc8a880d7b3937b3235f09003ae
+final,mem4-05,vector,1,1,78,167,recent,"[""未知""]",71eada61114fb52fb798874277cc906fb3e41dc8a880d7b3937b3235f09003ae
+final,mem4-05,vector2,1,1,109,188,hybrid2,"[""未知""]",71eada61114fb52fb798874277cc906fb3e41dc8a880d7b3937b3235f09003ae
+final,mem4-06,hybrid,1,1,81,170,,"[""未知""]",2fdefe688ec610a58d24900cbcc05982e8265872b4bfc777bb13951ee8583b2f
+final,mem4-06,hybrid2,1,1,116,193,vector2,"[""未知""]",2fdefe688ec610a58d24900cbcc05982e8265872b4bfc777bb13951ee8583b2f
+final,mem4-06,lexical,1,1,81,170,hybrid,"[""未知""]",2fdefe688ec610a58d24900cbcc05982e8265872b4bfc777bb13951ee8583b2f
+final,mem4-06,lexical2,1,1,116,193,vector2,"[""未知""]",2fdefe688ec610a58d24900cbcc05982e8265872b4bfc777bb13951ee8583b2f
+final,mem4-06,recent,1,1,81,170,hybrid,"[""未知""]",2fdefe688ec610a58d24900cbcc05982e8265872b4bfc777bb13951ee8583b2f
+final,mem4-06,vector,1,1,81,170,hybrid,"[""未知""]",2fdefe688ec610a58d24900cbcc05982e8265872b4bfc777bb13951ee8583b2f
+final,mem4-06,vector2,1,1,116,193,,"[""未知""]",2fdefe688ec610a58d24900cbcc05982e8265872b4bfc777bb13951ee8583b2f
+final,mem4-07,hybrid,1,1,89,177,lexical,"[""PatchM""]",5b273eca93936b6c23ed4677fe2e12216224caa6f98f2955fa8209f62e66802b
+final,mem4-07,hybrid2,1,1,132,203,,"[""PatchM""]",5b273eca93936b6c23ed4677fe2e12216224caa6f98f2955fa8209f62e66802b
+final,mem4-07,lexical,1,1,89,177,,"[""PatchM""]",5b273eca93936b6c23ed4677fe2e12216224caa6f98f2955fa8209f62e66802b
+final,mem4-07,lexical2,1,1,132,203,,"[""PatchM""]",5b273eca93936b6c23ed4677fe2e12216224caa6f98f2955fa8209f62e66802b
+final,mem4-07,recent,0,0,89,177,,"[""未知""]",5b273eca93936b6c23ed4677fe2e12216224caa6f98f2955fa8209f62e66802b
+final,mem4-07,vector,1,1,89,177,lexical,"[""PatchM""]",5b273eca93936b6c23ed4677fe2e12216224caa6f98f2955fa8209f62e66802b
+final,mem4-07,vector2,1,1,132,203,hybrid2,"[""PatchM""]",5b273eca93936b6c23ed4677fe2e12216224caa6f98f2955fa8209f62e66802b
+final,mem4-08,hybrid,1,1,83,180,,"[""网关超时""]",f80ad879ee8d736212b0e25a3a091c80f36d15ed5e6fc9b1de5736a1545893b6
+final,mem4-08,hybrid2,1,1,120,206,lexical2,"[""网关超时""]",f80ad879ee8d736212b0e25a3a091c80f36d15ed5e6fc9b1de5736a1545893b6
+final,mem4-08,lexical,1,1,83,180,hybrid,"[""网关超时""]",f80ad879ee8d736212b0e25a3a091c80f36d15ed5e6fc9b1de5736a1545893b6
+final,mem4-08,lexical2,1,1,120,206,,"[""网关超时""]",f80ad879ee8d736212b0e25a3a091c80f36d15ed5e6fc9b1de5736a1545893b6
+final,mem4-08,recent,0,0,83,179,vector,"[""未知""]",f80ad879ee8d736212b0e25a3a091c80f36d15ed5e6fc9b1de5736a1545893b6
+final,mem4-08,vector,0,0,83,179,,"[""未知""]",f80ad879ee8d736212b0e25a3a091c80f36d15ed5e6fc9b1de5736a1545893b6
+final,mem4-08,vector2,1,1,120,206,,"[""网关超时""]",f80ad879ee8d736212b0e25a3a091c80f36d15ed5e6fc9b1de5736a1545893b6
+final,mem5-01,hybrid,1,1,116,193,local,"[""IMG103"", ""IMG102""]",b8220952d7db4e07dff4b0a9532bd382f55925e1b7aca46c7c737b4347eca0c8
+final,mem5-01,legacy,1,0,241,257,,"[""IMG103、IMG102""]",b8220952d7db4e07dff4b0a9532bd382f55925e1b7aca46c7c737b4347eca0c8
+final,mem5-01,local,1,1,116,193,,"[""IMG103"", ""IMG102""]",b8220952d7db4e07dff4b0a9532bd382f55925e1b7aca46c7c737b4347eca0c8
+final,mem5-01,organized,1,1,116,193,,"[""IMG103"", ""IMG102""]",b8220952d7db4e07dff4b0a9532bd382f55925e1b7aca46c7c737b4347eca0c8
+final,mem5-01,raw,1,1,79,169,,"[""IMG103"", ""IMG102""]",b8220952d7db4e07dff4b0a9532bd382f55925e1b7aca46c7c737b4347eca0c8
+final,mem5-02,hybrid,1,1,108,187,,"[""周二""]",3ac66c99ec43cba8a52dc7af7146a5d3857a752f7988383025c100cd93ade90f
+final,mem5-02,legacy,1,1,231,248,,"[""周二""]",3ac66c99ec43cba8a52dc7af7146a5d3857a752f7988383025c100cd93ade90f
+final,mem5-02,local,1,1,108,187,hybrid,"[""周二""]",3ac66c99ec43cba8a52dc7af7146a5d3857a752f7988383025c100cd93ade90f
+final,mem5-02,organized,1,1,108,187,,"[""周二""]",3ac66c99ec43cba8a52dc7af7146a5d3857a752f7988383025c100cd93ade90f
+final,mem5-02,raw,1,1,57,153,,"[""周二""]",3ac66c99ec43cba8a52dc7af7146a5d3857a752f7988383025c100cd93ade90f
+final,mem5-03,hybrid,1,1,68,164,organized,"[""待确认""]",5b2630e71bcdf7e557e627c7db317648da64d22e444c56df23f4118718c52d3c
+final,mem5-03,legacy,0,0,146,204,,"[""WEST9""]",5b2630e71bcdf7e557e627c7db317648da64d22e444c56df23f4118718c52d3c
+final,mem5-03,local,1,1,68,164,organized,"[""待确认""]",5b2630e71bcdf7e557e627c7db317648da64d22e444c56df23f4118718c52d3c
+final,mem5-03,organized,1,1,68,164,,"[""待确认""]",5b2630e71bcdf7e557e627c7db317648da64d22e444c56df23f4118718c52d3c
+final,mem5-03,raw,1,1,45,148,,"[""待确认""]",5b2630e71bcdf7e557e627c7db317648da64d22e444c56df23f4118718c52d3c
+final,mem5-04,hybrid,1,0,154,216,,"[""WAV50、PIX87""]",a66b7a38dccd8fbe1fec94d7ea565b66633e060136779e06d037c3cbbb3bf59e
+final,mem5-04,legacy,1,0,255,265,,"[""WAV50、PIX87""]",a66b7a38dccd8fbe1fec94d7ea565b66633e060136779e06d037c3cbbb3bf59e
+final,mem5-04,local,1,0,154,216,hybrid,"[""WAV50、PIX87""]",a66b7a38dccd8fbe1fec94d7ea565b66633e060136779e06d037c3cbbb3bf59e
+final,mem5-04,organized,1,0,154,216,,"[""WAV50、PIX87""]",a66b7a38dccd8fbe1fec94d7ea565b66633e060136779e06d037c3cbbb3bf59e
+final,mem5-04,raw,1,1,71,164,,"[""WAV50"", ""PIX87""]",a66b7a38dccd8fbe1fec94d7ea565b66633e060136779e06d037c3cbbb3bf59e
+final,mem5-05,hybrid,1,1,120,197,,"[""135""]",53eef78b812a19113934d0487008f9d4c421665cd4c1ec9db4dc1d6cc8e5994c
+final,mem5-05,legacy,0,0,73,167,,"[""未知""]",53eef78b812a19113934d0487008f9d4c421665cd4c1ec9db4dc1d6cc8e5994c
+final,mem5-05,local,1,1,120,197,organized,"[""135""]",53eef78b812a19113934d0487008f9d4c421665cd4c1ec9db4dc1d6cc8e5994c
+final,mem5-05,organized,1,1,120,197,,"[""135""]",53eef78b812a19113934d0487008f9d4c421665cd4c1ec9db4dc1d6cc8e5994c
+final,mem5-05,raw,1,1,80,173,,"[""135""]",53eef78b812a19113934d0487008f9d4c421665cd4c1ec9db4dc1d6cc8e5994c
+final,mem5-06,hybrid,1,1,82,169,,"[""未知""]",222bbc05a7f95f167f09db438832354135fb192de1af5d6f737a659e528d03c0
+final,mem5-06,legacy,1,1,70,156,,"[""未知""]",222bbc05a7f95f167f09db438832354135fb192de1af5d6f737a659e528d03c0
+final,mem5-06,local,1,1,82,169,hybrid,"[""未知""]",222bbc05a7f95f167f09db438832354135fb192de1af5d6f737a659e528d03c0
+final,mem5-06,organized,1,1,82,169,hybrid,"[""未知""]",222bbc05a7f95f167f09db438832354135fb192de1af5d6f737a659e528d03c0
+final,mem5-06,raw,1,1,22,131,,"[""未知""]",222bbc05a7f95f167f09db438832354135fb192de1af5d6f737a659e528d03c0
+final,mem5-07,hybrid,1,1,108,190,local,"[""清泉组""]",f9c2a2277f867d3107ff249a01cbbbba967619ca3150ef7c1a326429161d9dfa
+final,mem5-07,legacy,1,1,112,192,,"[""清泉组""]",f9c2a2277f867d3107ff249a01cbbbba967619ca3150ef7c1a326429161d9dfa
+final,mem5-07,local,1,1,108,190,,"[""清泉组""]",f9c2a2277f867d3107ff249a01cbbbba967619ca3150ef7c1a326429161d9dfa
+final,mem5-07,organized,1,1,108,190,,"[""清泉组""]",f9c2a2277f867d3107ff249a01cbbbba967619ca3150ef7c1a326429161d9dfa
+final,mem5-07,raw,1,1,41,146,,"[""清泉组""]",f9c2a2277f867d3107ff249a01cbbbba967619ca3150ef7c1a326429161d9dfa
+final,mem5-08,hybrid,1,1,166,220,,"[""LAB113""]",08d8cc4d8145172fbcfd61211eef55a582d6a1bce2d1bc6da848e8baea8d0c56
+final,mem5-08,legacy,1,1,94,176,,"[""LAB113""]",08d8cc4d8145172fbcfd61211eef55a582d6a1bce2d1bc6da848e8baea8d0c56
+final,mem5-08,local,1,1,166,220,,"[""LAB113""]",08d8cc4d8145172fbcfd61211eef55a582d6a1bce2d1bc6da848e8baea8d0c56
+final,mem5-08,organized,1,1,166,220,,"[""LAB113""]",08d8cc4d8145172fbcfd61211eef55a582d6a1bce2d1bc6da848e8baea8d0c56
+final,mem5-08,raw,1,1,92,177,,"[""LAB113""]",08d8cc4d8145172fbcfd61211eef55a582d6a1bce2d1bc6da848e8baea8d0c56
+final,mem5-09,hybrid,1,1,154,213,local,"[""未知""]",633e61706fd1a2e18551c4a4dd87779bb33c3bea2d15c4336a94b005c4e015de
+final,mem5-09,legacy,1,1,412,353,,"[""未知""]",633e61706fd1a2e18551c4a4dd87779bb33c3bea2d15c4336a94b005c4e015de
+final,mem5-09,local,1,1,154,213,,"[""未知""]",633e61706fd1a2e18551c4a4dd87779bb33c3bea2d15c4336a94b005c4e015de
+final,mem5-09,organized,1,1,154,213,,"[""未知""]",633e61706fd1a2e18551c4a4dd87779bb33c3bea2d15c4336a94b005c4e015de
+final,mem5-09,raw,1,1,65,158,,"[""未知""]",633e61706fd1a2e18551c4a4dd87779bb33c3bea2d15c4336a94b005c4e015de
+final,mem5-10,hybrid,1,1,77,168,,"[""ZSTD""]",755879be3c12c2a1fc665a619e0342b995ed811f09b4a037d8b0fb1f80c0acb2
+final,mem5-10,legacy,1,1,86,171,,"[""ZSTD""]",755879be3c12c2a1fc665a619e0342b995ed811f09b4a037d8b0fb1f80c0acb2
+final,mem5-10,local,1,1,77,168,hybrid,"[""ZSTD""]",755879be3c12c2a1fc665a619e0342b995ed811f09b4a037d8b0fb1f80c0acb2
+final,mem5-10,organized,1,1,77,168,hybrid,"[""ZSTD""]",755879be3c12c2a1fc665a619e0342b995ed811f09b4a037d8b0fb1f80c0acb2
+final,mem5-10,raw,1,1,65,163,,"[""ZSTD""]",755879be3c12c2a1fc665a619e0342b995ed811f09b4a037d8b0fb1f80c0acb2
+final,accept-01,hybrid,1,1,146,228,organized,"[""FAIL""]",733dacbd95afae4bf458eee64fe40b69b289ee431997c9c469ba236c08be78cd
+final,accept-01,legacy,1,1,120,212,,"[""FAIL""]",733dacbd95afae4bf458eee64fe40b69b289ee431997c9c469ba236c08be78cd
+final,accept-01,local,1,1,146,228,organized,"[""FAIL""]",733dacbd95afae4bf458eee64fe40b69b289ee431997c9c469ba236c08be78cd
+final,accept-01,organized,1,1,146,228,,"[""FAIL""]",733dacbd95afae4bf458eee64fe40b69b289ee431997c9c469ba236c08be78cd
+final,accept-01,raw,1,1,74,183,,"[""FAIL""]",733dacbd95afae4bf458eee64fe40b69b289ee431997c9c469ba236c08be78cd
+final,accept-02,hybrid,1,1,169,263,,"[""GREEN""]",a1c039f596a85f8fa6f161e2bf1670afb7d9cdb13ad9bbe4836a0c53cc8ebe7e
+final,accept-02,legacy,1,1,204,273,,"[""GREEN""]",a1c039f596a85f8fa6f161e2bf1670afb7d9cdb13ad9bbe4836a0c53cc8ebe7e
+final,accept-02,local,1,1,169,263,hybrid,"[""GREEN""]",a1c039f596a85f8fa6f161e2bf1670afb7d9cdb13ad9bbe4836a0c53cc8ebe7e
+final,accept-02,organized,1,1,169,263,,"[""GREEN""]",a1c039f596a85f8fa6f161e2bf1670afb7d9cdb13ad9bbe4836a0c53cc8ebe7e
+final,accept-02,raw,1,1,106,218,,"[""GREEN""]",a1c039f596a85f8fa6f161e2bf1670afb7d9cdb13ad9bbe4836a0c53cc8ebe7e
+final,accept-03,hybrid,1,1,150,234,local,"[""deploy-NORTE-OPAL""]",aa4716cd2c8daf02a06a895341ff844c85efb9c2da92b97162735bdc38c4505e
+final,accept-03,legacy,1,1,136,218,,"[""deploy-NORTE-OPAL""]",aa4716cd2c8daf02a06a895341ff844c85efb9c2da92b97162735bdc38c4505e
+final,accept-03,local,1,1,150,234,,"[""deploy-NORTE-OPAL""]",aa4716cd2c8daf02a06a895341ff844c85efb9c2da92b97162735bdc38c4505e
+final,accept-03,organized,1,1,150,234,,"[""deploy-NORTE-OPAL""]",aa4716cd2c8daf02a06a895341ff844c85efb9c2da92b97162735bdc38c4505e
+final,accept-03,raw,1,1,67,179,,"[""deploy-NORTE-OPAL""]",aa4716cd2c8daf02a06a895341ff844c85efb9c2da92b97162735bdc38c4505e
+final,accept-04,hybrid,1,1,159,242,,"[""HOLD""]",2f09f01bbd645e4026cf2b842325c987fa3e4f7c4235a35f205cd0f1c5c73033
+final,accept-04,legacy,1,1,76,191,,"[""HOLD""]",2f09f01bbd645e4026cf2b842325c987fa3e4f7c4235a35f205cd0f1c5c73033
+final,accept-04,local,1,1,159,242,,"[""HOLD""]",2f09f01bbd645e4026cf2b842325c987fa3e4f7c4235a35f205cd0f1c5c73033
+final,accept-04,organized,1,1,159,242,hybrid,"[""HOLD""]",2f09f01bbd645e4026cf2b842325c987fa3e4f7c4235a35f205cd0f1c5c73033
+final,accept-04,raw,1,1,78,191,,"[""HOLD""]",2f09f01bbd645e4026cf2b842325c987fa3e4f7c4235a35f205cd0f1c5c73033
+final,accept-05,hybrid,1,1,139,228,local,"[""3""]",1ccdcbc62bcc50ac9ee926db096855ca1a6d25a1b9a6f4e593fdb713ec779ee4
+final,accept-05,legacy,1,1,222,280,,"[""3""]",1ccdcbc62bcc50ac9ee926db096855ca1a6d25a1b9a6f4e593fdb713ec779ee4
+final,accept-05,local,1,1,139,228,,"[""3""]",1ccdcbc62bcc50ac9ee926db096855ca1a6d25a1b9a6f4e593fdb713ec779ee4
+final,accept-05,organized,1,1,139,228,,"[""3""]",1ccdcbc62bcc50ac9ee926db096855ca1a6d25a1b9a6f4e593fdb713ec779ee4
+final,accept-05,raw,1,1,53,173,,"[""3""]",1ccdcbc62bcc50ac9ee926db096855ca1a6d25a1b9a6f4e593fdb713ec779ee4
+final,accept-06,hybrid,1,1,256,335,,"[""未知""]",152f425c5a3d1f66725362766bd87e24eca25cbe11f3a45a3c31f5ba72374c4c
+final,accept-06,legacy,1,1,0,157,,"[""未知""]",152f425c5a3d1f66725362766bd87e24eca25cbe11f3a45a3c31f5ba72374c4c
+final,accept-06,local,1,1,256,335,hybrid,"[""未知""]",152f425c5a3d1f66725362766bd87e24eca25cbe11f3a45a3c31f5ba72374c4c
+final,accept-06,organized,1,1,256,335,,"[""未知""]",152f425c5a3d1f66725362766bd87e24eca25cbe11f3a45a3c31f5ba72374c4c
+final,accept-06,raw,1,1,58,199,,"[""未知""]",152f425c5a3d1f66725362766bd87e24eca25cbe11f3a45a3c31f5ba72374c4c
+final,accept-07,hybrid,1,1,90,200,organized,"[""REVIEW""]",7d93f8ce4c3a3a458fc9fb83faeec2c2ba6c32caee1be207fe8bbd08ee1112e3
+final,accept-07,legacy,1,1,96,206,,"[""REVIEW""]",7d93f8ce4c3a3a458fc9fb83faeec2c2ba6c32caee1be207fe8bbd08ee1112e3
+final,accept-07,local,1,1,90,200,organized,"[""REVIEW""]",7d93f8ce4c3a3a458fc9fb83faeec2c2ba6c32caee1be207fe8bbd08ee1112e3
+final,accept-07,organized,1,1,90,200,,"[""REVIEW""]",7d93f8ce4c3a3a458fc9fb83faeec2c2ba6c32caee1be207fe8bbd08ee1112e3
+final,accept-07,raw,1,1,89,202,,"[""REVIEW""]",7d93f8ce4c3a3a458fc9fb83faeec2c2ba6c32caee1be207fe8bbd08ee1112e3
+final,accept-08,hybrid,1,1,172,258,,"[""未知""]",98b18fba8b4ee14524db08e4535cc20e73e6b6a4ed059d59348c36c1db0ee560
+final,accept-08,legacy,1,1,136,242,,"[""未知""]",98b18fba8b4ee14524db08e4535cc20e73e6b6a4ed059d59348c36c1db0ee560
+final,accept-08,local,1,1,172,258,,"[""未知""]",98b18fba8b4ee14524db08e4535cc20e73e6b6a4ed059d59348c36c1db0ee560
+final,accept-08,organized,1,1,172,258,local,"[""未知""]",98b18fba8b4ee14524db08e4535cc20e73e6b6a4ed059d59348c36c1db0ee560
+final,accept-08,raw,1,1,80,203,,"[""未知""]",98b18fba8b4ee14524db08e4535cc20e73e6b6a4ed059d59348c36c1db0ee560
+final,hand-01,hybrid,1,0,272,303,,"[""1150、1900""]",aeeff40da46f31398225172dd4e044f9b17527f3fdbaa82509f6f32c9cc77fa9
+final,hand-01,legacy,1,0,401,386,,"[""1150，1900""]",aeeff40da46f31398225172dd4e044f9b17527f3fdbaa82509f6f32c9cc77fa9
+final,hand-01,local,1,1,272,303,,"[""1150"", ""1900""]",aeeff40da46f31398225172dd4e044f9b17527f3fdbaa82509f6f32c9cc77fa9
+final,hand-01,organized,1,1,272,303,,"[""1150"", ""1900""]",aeeff40da46f31398225172dd4e044f9b17527f3fdbaa82509f6f32c9cc77fa9
+final,hand-01,raw,1,0,369,359,,"[""1150，1900""]",aeeff40da46f31398225172dd4e044f9b17527f3fdbaa82509f6f32c9cc77fa9
+final,hand-02,hybrid,1,0,300,328,,"[""泊月组、杉林组""]",7a9f5af57b045ae90b43b5073554dfb667a17d3a5bd19ac61698392c13a54c0b
+final,hand-02,legacy,1,0,440,439,,"[""泊月组、杉林组""]",7a9f5af57b045ae90b43b5073554dfb667a17d3a5bd19ac61698392c13a54c0b
+final,hand-02,local,1,0,300,328,hybrid,"[""泊月组、杉林组""]",7a9f5af57b045ae90b43b5073554dfb667a17d3a5bd19ac61698392c13a54c0b
+final,hand-02,organized,1,0,300,328,,"[""泊月组、杉林组""]",7a9f5af57b045ae90b43b5073554dfb667a17d3a5bd19ac61698392c13a54c0b
+final,hand-02,raw,1,1,326,345,,"[""泊月组"", ""杉林组""]",7a9f5af57b045ae90b43b5073554dfb667a17d3a5bd19ac61698392c13a54c0b
+final,hand-03,hybrid,1,1,280,294,,"[""ST627"", ""ST612""]",cd1d49bf7c9cfb27f8c8082463e15f2e44dc055290a270a2907856abb1a62bf7
+final,hand-03,legacy,0,0,339,331,,"[""ST627、未知""]",cd1d49bf7c9cfb27f8c8082463e15f2e44dc055290a270a2907856abb1a62bf7
+final,hand-03,local,1,1,280,294,,"[""ST627"", ""ST612""]",cd1d49bf7c9cfb27f8c8082463e15f2e44dc055290a270a2907856abb1a62bf7
+final,hand-03,organized,1,1,541,452,,"[""ST627"", ""ST612""]",cd1d49bf7c9cfb27f8c8082463e15f2e44dc055290a270a2907856abb1a62bf7
+final,hand-03,raw,1,1,386,352,,"[""ST627"", ""ST612""]",cd1d49bf7c9cfb27f8c8082463e15f2e44dc055290a270a2907856abb1a62bf7
+final,hand-04,hybrid,1,1,297,318,,"[""425""]",477331546332c86f831835720808a32b5487d0be8c75e9417f09485005b5c409
+final,hand-04,legacy,1,1,380,369,,"[""425""]",477331546332c86f831835720808a32b5487d0be8c75e9417f09485005b5c409
+final,hand-04,local,1,1,300,320,,"[""425""]",477331546332c86f831835720808a32b5487d0be8c75e9417f09485005b5c409
+final,hand-04,organized,0,0,432,403,,"[""未知""]",477331546332c86f831835720808a32b5487d0be8c75e9417f09485005b5c409
+final,hand-04,raw,1,1,356,350,,"[""425""]",477331546332c86f831835720808a32b5487d0be8c75e9417f09485005b5c409
+final,hand-05,hybrid,1,1,300,322,local,"[""124"", ""44""]",3b3276011f27bac4218dcf042dd3d7bab447a130c558792a18f6f44f814b4c2a
+final,hand-05,legacy,1,0,342,355,,"[""124，44""]",3b3276011f27bac4218dcf042dd3d7bab447a130c558792a18f6f44f814b4c2a
+final,hand-05,local,1,1,300,322,,"[""124"", ""44""]",3b3276011f27bac4218dcf042dd3d7bab447a130c558792a18f6f44f814b4c2a
+final,hand-05,organized,1,1,300,322,,"[""124"", ""44""]",3b3276011f27bac4218dcf042dd3d7bab447a130c558792a18f6f44f814b4c2a
+final,hand-05,raw,1,1,350,362,,"[""124"", ""44""]",3b3276011f27bac4218dcf042dd3d7bab447a130c558792a18f6f44f814b4c2a
+final,hand-06,hybrid,1,1,336,325,,"[""INV317""]",8262bf283093686712ae15bc1d8984a39c082977faa9277d7d385a8acc96a56b
+final,hand-06,legacy,1,1,295,295,,"[""INV317""]",8262bf283093686712ae15bc1d8984a39c082977faa9277d7d385a8acc96a56b
+final,hand-06,local,1,1,336,325,,"[""INV317""]",8262bf283093686712ae15bc1d8984a39c082977faa9277d7d385a8acc96a56b
+final,hand-06,organized,1,1,336,325,,"[""INV317""]",8262bf283093686712ae15bc1d8984a39c082977faa9277d7d385a8acc96a56b
+final,hand-06,raw,1,1,376,341,,"[""INV317""]",8262bf283093686712ae15bc1d8984a39c082977faa9277d7d385a8acc96a56b
+final,hand-07,hybrid,1,1,307,321,local,"[""185"", ""1095""]",04fc3582a17e72c92a7a4e41a4727c3e2b9f10c336f247b20c93f89360c21cd9
+final,hand-07,legacy,1,0,303,304,,"[""185,1095""]",04fc3582a17e72c92a7a4e41a4727c3e2b9f10c336f247b20c93f89360c21cd9
+final,hand-07,local,1,1,307,321,,"[""185"", ""1095""]",04fc3582a17e72c92a7a4e41a4727c3e2b9f10c336f247b20c93f89360c21cd9
+final,hand-07,organized,1,1,307,321,,"[""185"", ""1095""]",04fc3582a17e72c92a7a4e41a4727c3e2b9f10c336f247b20c93f89360c21cd9
+final,hand-07,raw,1,1,356,343,,"[""185"", ""1095""]",04fc3582a17e72c92a7a4e41a4727c3e2b9f10c336f247b20c93f89360c21cd9
+final,hand-08,hybrid,1,1,167,227,,"[""FIR701"", ""FIR715""]",1ae3091cd971f222d2f9726b1ea1bf1084d06f7a00d201e5ee999f9d3961eb54
+final,hand-08,legacy,1,0,295,286,,"[""FIR701、FIR715""]",1ae3091cd971f222d2f9726b1ea1bf1084d06f7a00d201e5ee999f9d3961eb54
+final,hand-08,local,1,1,167,227,hybrid,"[""FIR701"", ""FIR715""]",1ae3091cd971f222d2f9726b1ea1bf1084d06f7a00d201e5ee999f9d3961eb54
+final,hand-08,organized,1,1,167,227,,"[""FIR701"", ""FIR715""]",1ae3091cd971f222d2f9726b1ea1bf1084d06f7a00d201e5ee999f9d3961eb54
+final,hand-08,raw,1,1,367,332,,"[""FIR701"", ""FIR715""]",1ae3091cd971f222d2f9726b1ea1bf1084d06f7a00d201e5ee999f9d3961eb54
+final,hold-01,hybrid,0,0,340,360,,"[""原声轨"", ""街坊""]",b3395cded2287953a20259235b1b777863bf27fc3dc812d1ba909fa18988ae14
+final,hold-01,legacy,1,0,335,353,,"[""RAW，街坊""]",b3395cded2287953a20259235b1b777863bf27fc3dc812d1ba909fa18988ae14
+final,hold-01,local,0,0,349,369,,"[""原声轨"", ""街坊""]",b3395cded2287953a20259235b1b777863bf27fc3dc812d1ba909fa18988ae14
+final,hold-01,organized,0,0,405,404,,"[""原声轨，街坊""]",b3395cded2287953a20259235b1b777863bf27fc3dc812d1ba909fa18988ae14
+final,hold-01,raw,1,1,213,273,,"[""RAW"", ""街坊""]",b3395cded2287953a20259235b1b777863bf27fc3dc812d1ba909fa18988ae14
+final,hold-02,hybrid,1,1,325,364,,"[""20320229""]",c858875e1173d2ee79c9d7fd3d3415cced2e3e99930eba0d8e55ef32e4cf6cd6
+final,hold-02,legacy,1,1,258,318,,"[""20320229""]",c858875e1173d2ee79c9d7fd3d3415cced2e3e99930eba0d8e55ef32e4cf6cd6
+final,hold-02,local,1,1,325,364,,"[""20320229""]",c858875e1173d2ee79c9d7fd3d3415cced2e3e99930eba0d8e55ef32e4cf6cd6
+final,hold-02,organized,1,1,325,364,,"[""20320229""]",c858875e1173d2ee79c9d7fd3d3415cced2e3e99930eba0d8e55ef32e4cf6cd6
+final,hold-02,raw,1,1,209,291,,"[""20320229""]",c858875e1173d2ee79c9d7fd3d3415cced2e3e99930eba0d8e55ef32e4cf6cd6
+final,hold-03,hybrid,1,0,318,342,,"[""白袋、银袋""]",6734eef46479bbd091fd1348c37e19d7f516761e113c34f8941703f745247347
+final,hold-03,legacy,1,0,333,373,,"[""白袋、银袋""]",6734eef46479bbd091fd1348c37e19d7f516761e113c34f8941703f745247347
+final,hold-03,local,1,0,318,342,,"[""白袋、银袋""]",6734eef46479bbd091fd1348c37e19d7f516761e113c34f8941703f745247347
+final,hold-03,organized,1,0,369,374,,"[""白袋、银袋""]",6734eef46479bbd091fd1348c37e19d7f516761e113c34f8941703f745247347
+final,hold-03,raw,1,0,190,264,,"[""白袋、银袋""]",6734eef46479bbd091fd1348c37e19d7f516761e113c34f8941703f745247347
+final,hold-04,hybrid,1,1,259,310,,"[""MH-XS""]",d4ce8f02b234ab5c6c29eb7360c1ef52447653ae949a81ac5b762d4562558463
+final,hold-04,legacy,0,0,306,341,,"[""MH-雪穗""]",d4ce8f02b234ab5c6c29eb7360c1ef52447653ae949a81ac5b762d4562558463
+final,hold-04,local,1,1,259,310,,"[""MH-XS""]",d4ce8f02b234ab5c6c29eb7360c1ef52447653ae949a81ac5b762d4562558463
+final,hold-04,organized,1,1,259,310,,"[""MH-XS""]",d4ce8f02b234ab5c6c29eb7360c1ef52447653ae949a81ac5b762d4562558463
+final,hold-04,raw,1,1,210,284,,"[""MH-XS""]",d4ce8f02b234ab5c6c29eb7360c1ef52447653ae949a81ac5b762d4562558463
+final,hold-05,hybrid,0,0,309,326,,"[""CUE""]",9173fcd14b74cc148fecb479d6fa8a803b0bfa1a0a654e0b5bc4d2dd6d9a07ca
+final,hold-05,legacy,1,1,383,376,,"[""GO""]",9173fcd14b74cc148fecb479d6fa8a803b0bfa1a0a654e0b5bc4d2dd6d9a07ca
+final,hold-05,local,0,0,309,326,,"[""CUE""]",9173fcd14b74cc148fecb479d6fa8a803b0bfa1a0a654e0b5bc4d2dd6d9a07ca
+final,hold-05,organized,0,0,342,347,,"[""CUE""]",9173fcd14b74cc148fecb479d6fa8a803b0bfa1a0a654e0b5bc4d2dd6d9a07ca
+final,hold-05,raw,1,1,224,276,,"[""GO""]",9173fcd14b74cc148fecb479d6fa8a803b0bfa1a0a654e0b5bc4d2dd6d9a07ca
+final,hold-06,hybrid,1,1,355,355,,"[""5"", ""3""]",7c3778d7d6c0c13200819662191e0187fc49722ab01d04e8cc8206f499e72d70
+final,hold-06,legacy,1,1,363,356,,"[""5"", ""3""]",7c3778d7d6c0c13200819662191e0187fc49722ab01d04e8cc8206f499e72d70
+final,hold-06,local,1,1,355,355,,"[""5"", ""3""]",7c3778d7d6c0c13200819662191e0187fc49722ab01d04e8cc8206f499e72d70
+final,hold-06,organized,0,0,355,355,,"[""3"", ""2""]",7c3778d7d6c0c13200819662191e0187fc49722ab01d04e8cc8206f499e72d70
+final,hold-06,raw,1,1,192,254,,"[""5"", ""3""]",7c3778d7d6c0c13200819662191e0187fc49722ab01d04e8cc8206f499e72d70
+final,hold-07,hybrid,0,0,309,341,,"[""未知""]",9b32a6d4e86738556010df86a69c039ca0be3f2ed3a54f30154f2d00e7de6743
+final,hold-07,legacy,1,1,263,314,,"[""黄色""]",9b32a6d4e86738556010df86a69c039ca0be3f2ed3a54f30154f2d00e7de6743
+final,hold-07,local,0,0,309,341,,"[""未知""]",9b32a6d4e86738556010df86a69c039ca0be3f2ed3a54f30154f2d00e7de6743
+final,hold-07,organized,0,0,398,396,,"[""未知""]",9b32a6d4e86738556010df86a69c039ca0be3f2ed3a54f30154f2d00e7de6743
+final,hold-07,raw,1,1,204,272,,"[""黄色""]",9b32a6d4e86738556010df86a69c039ca0be3f2ed3a54f30154f2d00e7de6743
+final,hold-08,hybrid,1,1,284,326,,"[""灰度校正图""]",f8ee5d27484a609b3c840bc00329dbe59a8d232106e58545f0c0ca90e6216429
+final,hold-08,legacy,1,1,352,374,,"[""灰度校正图""]",f8ee5d27484a609b3c840bc00329dbe59a8d232106e58545f0c0ca90e6216429
+final,hold-08,local,1,1,284,326,hybrid,"[""灰度校正图""]",f8ee5d27484a609b3c840bc00329dbe59a8d232106e58545f0c0ca90e6216429
+final,hold-08,organized,1,1,284,326,,"[""灰度校正图""]",f8ee5d27484a609b3c840bc00329dbe59a8d232106e58545f0c0ca90e6216429
+final,hold-08,raw,1,1,202,273,,"[""灰度校正图""]",f8ee5d27484a609b3c840bc00329dbe59a8d232106e58545f0c0ca90e6216429
+review/final2,mem2-01,runtime_parents,1,1,78,169,,"[""POND6""]",317c4e46b9782f340d348f8a0f4d211d681d71ac6cb71b166637461eed8214c7
+review/final2,mem2-01,legacy_cas_or_create,1,1,53,149,,"[""POND6""]",317c4e46b9782f340d348f8a0f4d211d681d71ac6cb71b166637461eed8214c7
+review/final2,mem2-01,coordinated,1,1,78,169,runtime_parents,"[""POND6""]",317c4e46b9782f340d348f8a0f4d211d681d71ac6cb71b166637461eed8214c7
+review/final2,mem2-02,coordinated,1,1,156,209,,"[""spruce""]",5ab1233dda163de3e79ca9cfc675c982dba7fff21070beccd8e0e369ed9aba99
+review/final2,mem2-02,legacy_cas_or_create,1,1,94,163,,"[""spruce""]",5ab1233dda163de3e79ca9cfc675c982dba7fff21070beccd8e0e369ed9aba99
+review/final2,mem2-02,runtime_parents,1,1,154,208,,"[""spruce""]",5ab1233dda163de3e79ca9cfc675c982dba7fff21070beccd8e0e369ed9aba99
+review/final2,mem2-03,runtime_parents,1,0,152,215,,"[""OUT86、ACK42""]",cfaa35d18c2595e5e1367ded7a2bd3ba2fab04c2c25a9306de96dc3940ce808d
+review/final2,mem2-03,legacy_cas_or_create,0,0,30,134,,"[""发送队列为OUT86；回执队列未知""]",cfaa35d18c2595e5e1367ded7a2bd3ba2fab04c2c25a9306de96dc3940ce808d
+review/final2,mem2-03,coordinated,1,1,152,215,,"[""OUT86"", ""ACK42""]",cfaa35d18c2595e5e1367ded7a2bd3ba2fab04c2c25a9306de96dc3940ce808d
+review/final2,mem2-04,coordinated,1,0,106,192,,"[""罗榆、梁秋""]",7874a380c6e0a3f9eec6bb484119c8a65f198d797b2a5c15eed4c5a051b2c40e
+review/final2,mem2-04,legacy_cas_or_create,0,0,24,135,,"[""前端评审人罗榆；后端评审人未知""]",7874a380c6e0a3f9eec6bb484119c8a65f198d797b2a5c15eed4c5a051b2c40e
+review/final2,mem2-04,runtime_parents,1,1,106,192,,"[""罗榆"", ""梁秋""]",7874a380c6e0a3f9eec6bb484119c8a65f198d797b2a5c15eed4c5a051b2c40e
+review/final2,mem2-05,runtime_parents,1,1,71,166,,"[""待确认""]",6076dc4570a7a3a85407e2fe409555a89450961d499b083d5b671a9c6c1cfb0d
+review/final2,mem2-05,legacy_cas_or_create,0,0,30,137,,"[""周三""]",6076dc4570a7a3a85407e2fe409555a89450961d499b083d5b671a9c6c1cfb0d
+review/final2,mem2-05,coordinated,1,1,71,166,runtime_parents,"[""待确认""]",6076dc4570a7a3a85407e2fe409555a89450961d499b083d5b671a9c6c1cfb0d
+review/final2,mem2-06,coordinated,1,1,103,184,,"[""待确认""]",239e3cee53e0301529323774622a4c0e5df49b8376b1eaae61c03a1a7b315aa8
+review/final2,mem2-06,legacy_cas_or_create,0,0,29,134,,"[""PAY73""]",239e3cee53e0301529323774622a4c0e5df49b8376b1eaae61c03a1a7b315aa8
+review/final2,mem2-06,runtime_parents,1,1,103,184,,"[""待确认""]",239e3cee53e0301529323774622a4c0e5df49b8376b1eaae61c03a1a7b315aa8
+review/children,mem2-01,legacy,1,1,53,149,,"[""POND6""]",dbc346b0db62af2076a68ab8f9a5819d232883e64c2dc7f47c70dcbdb1d5adbb
+review/children,mem2-01,siblings,1,1,78,169,,"[""POND6""]",dbc346b0db62af2076a68ab8f9a5819d232883e64c2dc7f47c70dcbdb1d5adbb
+review/children,mem2-01,two_parents,1,1,78,169,siblings,"[""POND6""]",dbc346b0db62af2076a68ab8f9a5819d232883e64c2dc7f47c70dcbdb1d5adbb
+review/children,mem2-02,legacy,1,1,94,163,,"[""spruce""]",0ac7d9868bb7c41d4876a416e0dc39ffab23416e8f7afbed840ff57eb7a15238
+review/children,mem2-02,siblings,1,1,156,209,,"[""spruce""]",0ac7d9868bb7c41d4876a416e0dc39ffab23416e8f7afbed840ff57eb7a15238
+review/children,mem2-02,two_parents,1,1,156,209,,"[""spruce""]",0ac7d9868bb7c41d4876a416e0dc39ffab23416e8f7afbed840ff57eb7a15238
+review/children,mem2-03,legacy,0,0,30,134,,"[""发送队列为OUT86；回执队列未知""]",3459d82a8dedb079b3c11ae784595973a6386fba3486c96e73691b9476ca126b
+review/children,mem2-03,siblings,1,1,152,215,,"[""OUT86"", ""ACK42""]",3459d82a8dedb079b3c11ae784595973a6386fba3486c96e73691b9476ca126b
+review/children,mem2-03,two_parents,1,1,152,215,siblings,"[""OUT86"", ""ACK42""]",3459d82a8dedb079b3c11ae784595973a6386fba3486c96e73691b9476ca126b
+review/children,mem2-04,legacy,0,0,24,135,,"[""罗榆；未知""]",b7c7b80496b7633e165761f89f990cea8519228c5386b11e44c04dd489415760
+review/children,mem2-04,siblings,1,0,106,192,,"[""罗榆、梁秋""]",b7c7b80496b7633e165761f89f990cea8519228c5386b11e44c04dd489415760
+review/children,mem2-04,two_parents,1,0,106,192,siblings,"[""罗榆、梁秋""]",b7c7b80496b7633e165761f89f990cea8519228c5386b11e44c04dd489415760
+review/children,mem2-05,legacy,0,0,27,135,,"[""周三""]",01f201e19eb8e2a1a6929766808c1c17ca90ba092a71b7866bdc8720334b468d
+review/children,mem2-05,siblings,1,1,68,164,,"[""待确认""]",01f201e19eb8e2a1a6929766808c1c17ca90ba092a71b7866bdc8720334b468d
+review/children,mem2-05,two_parents,1,1,68,164,siblings,"[""待确认""]",01f201e19eb8e2a1a6929766808c1c17ca90ba092a71b7866bdc8720334b468d
+review/children,mem2-06,legacy,0,0,29,134,,"[""PAY73""]",49a6657c4d1347a56555e8e2d0854bb2768542a72b1bb77b284dcdd1f288f83a
+review/children,mem2-06,siblings,1,1,103,184,,"[""待确认""]",49a6657c4d1347a56555e8e2d0854bb2768542a72b1bb77b284dcdd1f288f83a
+review/children,mem2-06,two_parents,1,1,103,184,siblings,"[""待确认""]",49a6657c4d1347a56555e8e2d0854bb2768542a72b1bb77b284dcdd1f288f83a

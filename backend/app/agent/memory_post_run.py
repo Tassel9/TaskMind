@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from app.memory import (
     MaintenanceAction,
@@ -28,6 +30,11 @@ from .runtime_helpers import (
     reflection_tool_context,
 )
 
+if TYPE_CHECKING:
+    from app.memory.fusion import FusionMemory
+
+_ReadSet = tuple[tuple[str, str, int], ...]
+
 
 class PostRunMemoryCoordinator:
     """在 Agent critical path 结束后协调 Reflection 与容量维护。"""
@@ -47,6 +54,18 @@ class PostRunMemoryCoordinator:
         self._task_context_provider = task_context_provider
         self._submit = submit
 
+    async def fusion_snapshot(self) -> _ReadSet | None:
+        """在主任务开始时只读版本号。任务被取消或门控跳过时无需清理。"""
+
+        fusion = getattr(self._manager, "fusion", None)
+        if fusion is None or self._reflector is None or not self._reflector.enabled:
+            return None
+        try:
+            return await fusion.snapshot()
+        except Exception:
+            # 不影响主任务。写入时区别读取失败与成功读到空工作区。
+            return None
+
     async def schedule(
         self,
         result: AgentResult,
@@ -54,16 +73,19 @@ class PostRunMemoryCoordinator:
         user_input: str,
         conversation_id: str | None,
         emitter: EventEmitter,
+        fusion_snapshot: _ReadSet | None = None,
         recheck: Callable[[], Awaitable[VerificationReport]] | None = None,
     ) -> None:
         """生成稳定快照并调度 Post-Run Memory；失败不改变主结果。"""
 
         reflector = self._reflector
         manager = self._manager
+        fusion = getattr(manager, "fusion", None)
 
         if reflector is None:
             if (
-                self._maintenance_reflector is not None
+                fusion is None
+                and self._maintenance_reflector is not None
                 and result.stop_reason is AgentStopReason.FINAL_ANSWER
             ):
                 await self.ensure_capacity(required_slots=0, emitter=emitter)
@@ -75,7 +97,8 @@ class PostRunMemoryCoordinator:
                 reflection_skip_reason="disabled",
             )
             if (
-                self._maintenance_reflector is not None
+                fusion is None
+                and self._maintenance_reflector is not None
                 and result.stop_reason is AgentStopReason.FINAL_ANSWER
             ):
                 await self.ensure_capacity(required_slots=0, emitter=emitter)
@@ -107,48 +130,56 @@ class PostRunMemoryCoordinator:
                     reflection_triggered=False,
                     reflection_skip_reason=f"gate:{gate.reason.value}",
                 )
-                if manager is not None:
+                if manager is not None and fusion is None:
                     await self.ensure_capacity(required_slots=0, emitter=emitter)
                 return
 
-        try:
-            if manager is None:
-                raise RuntimeError("memory manager unavailable")
-            core_memory, memory_index = await manager.reflection_context()
-            task_context = ""
-            if self._task_context_provider is not None:
-                task_message = await self._task_context_provider.message_for(
-                    conversation_id
-                )
-                if task_message is not None:
-                    task_context = task_message.content or ""
-            reflection_input = MemoryReflectionInput(
-                run_id=result.run_id,
-                conversation_id=conversation_id,
-                user_input=user_input[:8_000],
-                final_answer=(result.final_message.content or "")[:12_000],
-                tool_context=reflection_tool_context(
-                    result.tool_calls,
-                    max_chars=reflector.config.max_tool_context_chars,
-                ),
-                recalled_memory_ids=tuple(recalled_revisions),
-                core_memory=core_memory,
-                memory_index=memory_index,
-                task_context=task_context,
-            )
-        except Exception as exc:
+        if fusion is not None and fusion_snapshot is None:
             await emitter.emit(
-                AgentEventType.MEMORY_REFLECTION_FAILED,
-                reflection_triggered=True,
-                reflection_error=f"{type(exc).__name__}: {exc}",
-                reflection_mutation_applied=False,
-                provider=reflector.provider_hint,
-                model=reflector.model_hint,
-                usage=ModelUsage(),
+                AgentEventType.MEMORY_REFLECTION_SKIPPED,
+                reflection_triggered=False,
+                reflection_skip_reason="fusion_snapshot_unavailable",
             )
-            if manager is not None:
-                await self.ensure_capacity(required_slots=0, emitter=emitter)
             return
+        if fusion is None:
+            try:
+                if manager is None:
+                    raise RuntimeError("memory manager unavailable")
+                core_memory, memory_index = await manager.reflection_context()
+                task_context = ""
+                if self._task_context_provider is not None:
+                    task_message = await self._task_context_provider.message_for(
+                        conversation_id
+                    )
+                    if task_message is not None:
+                        task_context = task_message.content or ""
+                reflection_input = MemoryReflectionInput(
+                    run_id=result.run_id,
+                    conversation_id=conversation_id,
+                    user_input=user_input[:8_000],
+                    final_answer=(result.final_message.content or "")[:12_000],
+                    tool_context=reflection_tool_context(
+                        result.tool_calls,
+                        max_chars=reflector.config.max_tool_context_chars,
+                    ),
+                    recalled_memory_ids=tuple(recalled_revisions),
+                    core_memory=core_memory,
+                    memory_index=memory_index,
+                    task_context=task_context,
+                )
+            except Exception as exc:
+                await emitter.emit(
+                    AgentEventType.MEMORY_REFLECTION_FAILED,
+                    reflection_triggered=True,
+                    reflection_error=f"{type(exc).__name__}: {exc}",
+                    reflection_mutation_applied=False,
+                    provider=reflector.provider_hint,
+                    model=reflector.model_hint,
+                    usage=ModelUsage(),
+                )
+                if manager is not None:
+                    await self.ensure_capacity(required_slots=0, emitter=emitter)
+                return
 
         async def job() -> None:
             if result.verification is not None:
@@ -164,6 +195,13 @@ class PostRunMemoryCoordinator:
                         reflection_skip_reason="delivery_version_changed",
                     )
                     return
+            if fusion is not None:
+                assert fusion_snapshot is not None
+                await self._run_fusion(
+                    fusion, reflector, result.run_id, user_input, emitter,
+                    snapshot=fusion_snapshot,
+                )
+                return
             await self._run_reflection(
                 reflector=reflector,
                 manager=manager,
@@ -191,6 +229,48 @@ class PostRunMemoryCoordinator:
         else:
             # 直接构造 Runtime 的调用方没有后台 Processor，保持同步 fallback。
             await job()
+
+    @staticmethod
+    async def _run_fusion(
+        fusion: FusionMemory,
+        reflector: PostRunMemoryReflector,
+        run_id: str,
+        user_input: str,
+        emitter: EventEmitter,
+        *,
+        snapshot: _ReadSet,
+    ) -> None:
+        """在相同门控与交付复核之后，只向工作区事实库提交用户原文。"""
+
+        started = time.perf_counter()
+        metadata = {
+            "reflection_triggered": True,
+            "provider": reflector.provider_hint,
+            "model": reflector.model_hint,
+        }
+        await emitter.emit(AgentEventType.MEMORY_REFLECTION_STARTED, **metadata)
+        try:
+            count, usage = await fusion.learn(run_id, user_input, snapshot=snapshot)
+        except Exception as exc:
+            # 验证异常可能含完整原文，不复制到默认 Trace。
+            usage = getattr(exc, "usage", None)
+            await emitter.emit(
+                AgentEventType.MEMORY_REFLECTION_FAILED,
+                **metadata,
+                reflection_duration_ms=(time.perf_counter() - started) * 1000,
+                reflection_error=f"fusion: {type(exc).__name__}",
+                reflection_mutation_applied=False,
+                usage=usage if isinstance(usage, ModelUsage) else ModelUsage(),
+            )
+            return
+        await emitter.emit(
+            AgentEventType.MEMORY_REFLECTION_COMPLETED,
+            **metadata,
+            reflection_action="fusion" if count > 0 else "none",
+            reflection_duration_ms=(time.perf_counter() - started) * 1000,
+            reflection_mutation_applied=count > 0,
+            usage=usage,
+        )
 
     async def _run_reflection(
         self,

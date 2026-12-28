@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -533,6 +534,19 @@ class Application:
             default_provider=self.provider,
             default_model=self.model,
         )
+        if os.getenv("TASKMIND_FUSION_MEMORY") == "1":
+            from app.memory.fusion import FusionMemory
+            from app.memory.ledger import FactLedger
+
+            memory_manager.fusion = FusionMemory(
+                FactLedger(memory_manager.memory_dir, str(self.workspace_root)),
+                self.registry,
+                provider=memory_reflector.provider_hint,
+                model=memory_reflector.model_hint,
+                embedding=memory_embedding_adapter,
+                minimum=memory_embedding_settings.min_similarity,
+            )
+            await memory_manager.fusion.refresh()
         maintenance_config = (
             self._memory_maintenance_config or MemoryMaintenanceConfig()
         )

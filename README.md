@@ -24,7 +24,7 @@ TaskMind 是运行在 Windows 上的本地 Agent Harness。你可以用桌面端
 ## 项目亮点
 
 - 实现**工具结果高低水位控制与分层压缩**，根据运行余量保留完整读取结果，超过高水位后按低水位精简旧回执。在 DeepSeek V4.1 Flash 1214 的 [60 道合成读取任务](docs/context-budget.md)中，相比固定小额度，固定高低水位策略使按序读取并答对的任务从 **31/60 增至 58/60**，模型费用估算降低 **32.11%**。
-- 构建 **Core / Ordinary Memory 分层记忆**，核心偏好常驻，普通记忆按需跨会话召回。通过 Post-Run Reflection 自动提取和更新记忆，结合容量维护归档旧记录，用跨进程文件锁和 [Revision 校验](backend/tests/offline/memory/test_memory_concurrency.py)避免并发更新相互覆盖。
+- 用 **Post-Run Reflection** 从用户原话提取带证据的事实，按字段做版本校验，通过 **SQLite WAL** 事务合并多 Agent 提案。启用[融合记忆](docs/memory-fusion.md)后，8 路并发写入不同字段的首次保留数从 **10/80 提升至 80/80**，减少了冲突重试。[对照实验](docs/memory-fusion-evaluation.md)
 - 设计 **Run–Task–Checkpoint 断点恢复机制**，跨 Run 跟踪任务进度，通过 SQLite 事务去重并发恢复请求，按操作回执核对未决写入。[故障注入测试](https://github.com/Tassel9/TaskMind/issues/2)中，文件写入和发布分别在生效后被强制中断，恢复后各操作累计只执行 **1 次**。
 - 搭建**动态 Harness**，从执行轨迹识别重复读取、无关工具加载和交付偏差，生成候选策略并进行配对评测与独立复核。在 [6 份合成台账](#长文件中保留用户点名的记录)上，保留目标行使整文件回读从 **12 次降至 0 次**，两组均答对 **12/12**，模型总 Token 减少 **74.42%**。
 - 实现**子 Agent 并发隔离**，用 `ContextVar` 隔离执行链，通过 SQLite 事务为同一父任务下的子 Agent 分配共享调用额度。[并发测试](backend/tests/offline/run/test_shared_budget.py#L93-L137)中，整链限额为 4 次时，3 个子 Agent 同时申请，2 个获准调用，父任务保留最后一次调用完成汇总。
@@ -183,6 +183,8 @@ flowchart LR
 
 **记忆保存长期信息。** 核心记忆随请求带入，普通记忆每次运行召回一次，默认最多选取 5 条候选，正文按需读取。配置向量服务后，系统用 RRF 融合 SQLite FTS5 和向量检索结果。向量服务不可用时使用全文检索。记忆作为历史背景，工具授权以当前请求和权限规则为准。
 
+**工作区融合记忆（可选）。** 启动后端前设置 `TASKMIND_FUSION_MEMORY=1`。自动整理按主题、属性和原文证据保存事实，同值合并来源，冲突值等确认后再使用。撤回来源时重新检查剩余证据。旧记忆仍可读取，开关默认关闭。[实现与切换说明](docs/memory-fusion.md)
+
 **技能保存可复用的做法。** TaskMind 从已完成的任务中提炼候选技能，经过人工审核后发布。在 CLI 用 `/skill-candidates` 查看候选，或在桌面端「设置 → 扩展能力」管理已安装技能与 MCP 服务。
 
 <details>
@@ -205,6 +207,12 @@ description: 用户要求核对销售汇总报告时，逐项检查输入版本�
 </details>
 
 ## 评测结果
+
+### 记忆整理和跨会话召回
+
+在 31 道无撤回的合成任务中，旧反思和新整理各调用了 91 次 DeepSeek V4.1 Flash 1214。整理阶段的输入与输出合计从 91,500 降至 48,818 Token，减少 **46.6%**。34 题回归中，旧反思答对 30 题，新整理加本地检索答对 31 题。其中 8 道独立交接题复测分别答对 7 题和 5 题。项目改名和跨主题依赖仍需核对原文。
+
+[实验方法与失败样例](docs/memory-fusion-evaluation.md) · [逐题 CSV](docs/memory-fusion-1214.csv) · [统计与审计记录](docs/memory-fusion-audit.json)
 
 ### 工具结果预算怎么选
 

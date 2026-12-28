@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.models.types import Message, MessageRole
 
@@ -48,6 +49,9 @@ from .search_index import (
 )
 from .store import DEFAULT_MEMORY_DIR, MemoryStore
 
+if TYPE_CHECKING:
+    from .fusion import FusionMemory
+
 logger = logging.getLogger("taskmind.memory.manager")
 
 CORE_MEMORY_MESSAGE_NAME = "taskmind_core_memory"
@@ -70,6 +74,7 @@ class MemoryManager:
         hybrid_search_enabled: bool = True,
     ) -> None:
         self.memory_dir = Path(memory_dir).expanduser().resolve()
+        self.fusion: FusionMemory | None = None
         self.max_active = max_active
         self.store = MemoryStore(self.memory_dir, max_active=max_active)
         self.core = CoreMemoryManager(

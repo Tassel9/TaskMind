@@ -228,6 +228,8 @@ class AgentRuntime:
             conversation_id=conversation_id,
         )
         try:
+            # 同一 Runtime 可并发运行多个任务。快照跟随本次调用及其后台闭包。
+            fusion_snapshot = await self._post_run.fusion_snapshot()
             recovery_checkpoint: RunCheckpoint | None = None
             if recovery_run_id is not None:
                 if self._checkpoint_store is None:
@@ -365,6 +367,7 @@ class AgentRuntime:
                 user_input=user_input,
                 conversation_id=conversation_id,
                 emitter=emitter,
+                fusion_snapshot=fusion_snapshot,
                 recheck=delivery.verify if delivery else None,
             )
             return result

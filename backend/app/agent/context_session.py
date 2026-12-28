@@ -40,9 +40,8 @@ class RuntimeContextInjection:
 class RuntimeContextSession:
     """缓存 Run 级上下文，并在每个 Step 重新读取可变 Task 状态。
 
-    Memory 自动召回遵循"每 Run 一次"：首次 ``build()`` 时用确定性
-    Recall Query 检索并缓存快照，后续所有 Step 复用同一份 Recall Context，
-    不重复检索，也不写入原始聊天历史或滚动摘要。
+    Markdown 自动召回每 Run 缓存一次。可选的工作区事实在每个 Step 重读，
+    以便更正与撤回及时生效。两种临时消息都不写入原始历史或滚动摘要。
     """
 
     def __init__(
@@ -144,6 +143,15 @@ class RuntimeContextSession:
         shared_components = (
             self._shared_components(messages) if collect_shared else None
         )
+        # 融合事实不占用 Skill 的共享配额，也不复用上一步的正文。
+        fusion = getattr(self._memory_manager, "fusion", None)
+        if fusion is not None and self._recall_query is not None:
+            try:
+                facts = await fusion.context(self._recall_query.user_message)
+            except Exception:
+                facts = None
+            if facts is not None:
+                messages.append(facts)
         if recovery_checkpoint is not None:
             messages.append(render_checkpoint_context(recovery_checkpoint))
         if self._task_context_provider is not None:

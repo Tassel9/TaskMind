@@ -42,6 +42,10 @@ docs/*
 !docs/adaptive-harness.md
 !docs/context-budget.md
 !docs/context-budget-1214.csv
+!docs/memory-fusion-1214.csv
+!docs/memory-fusion-audit.json
+!docs/memory-fusion-evaluation.md
+!docs/memory-fusion.md
 
 # Desktop (Electron / Vite)
 desktop/node_modules/
