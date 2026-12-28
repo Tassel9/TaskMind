@@ -44,6 +44,8 @@ docs/*
 !docs/context-budget-1214.csv
 !docs/memory-fusion-1214.csv
 !docs/memory-fusion-audit.json
+!docs/subagent-communication.md
+!docs/subagent-1214.csv
 !docs/memory-fusion-evaluation.md
 !docs/memory-fusion.md
 

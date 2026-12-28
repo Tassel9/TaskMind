@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 # Only host-owned readers bypass the mutation journal. In particular, a
 # provider cannot opt a Shell/HTTP/MCP action in by naming it like a reader.
 _READERS = {
+    "app.agents_tools.AgentInboxTool",
+    "app.agents_tools.WaitAgentTool",
     "app.tools.builtin.current_time.CurrentTimeTool",
     "app.tools.builtin.read_file.ReadFileTool",
     "app.tools.builtin.list_files.ListFilesTool",

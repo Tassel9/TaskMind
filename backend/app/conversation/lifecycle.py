@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -76,6 +77,7 @@ class ConversationLifecycleService:
         post_run_processor: PostRunProcessor,
         *,
         screenshot_dir: str | Path | None = None,
+        purge_subagents: Callable[[str], Awaitable[object]] | None = None,
     ) -> None:
         self._conversation_store = conversation_store
         self._operations = operation_coordinator
@@ -90,6 +92,7 @@ class ConversationLifecycleService:
         self._permission_rule_store = permission_rule_store
         self._automation_scheduler = automation_scheduler
         self._post_run_processor = post_run_processor
+        self._purge_subagents = purge_subagents
         self._screenshot_dir = (
             Path(screenshot_dir).expanduser().resolve()
             if screenshot_dir is not None
@@ -148,6 +151,8 @@ class ConversationLifecycleService:
             if await self._conversation_store.get(normalized) is None:
                 return None
 
+            if self._purge_subagents is not None:
+                await self._purge_subagents(normalized)
             runs = await self._run_store.list_for_conversation(normalized)
             run_ids = tuple(run.id for run in runs)
             event_payloads = (

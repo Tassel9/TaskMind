@@ -22,8 +22,9 @@ import asyncio
 import logging
 import os
 from collections.abc import Callable
+from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.agent.budget import RunBudgetConfig
 from app.agent.events import AgentEventHandler
@@ -135,6 +136,9 @@ from app.tools import (
 )
 from app.tools.builtin._workspace import workspace_root_path
 from app.trace import SQLiteTraceStore
+
+if TYPE_CHECKING:
+    from app.delegation import Supervisor
 
 logger = logging.getLogger("taskmind.application")
 
@@ -351,6 +355,7 @@ class Application:
         self.computer_lease: ComputerLeaseManager | None = None
         self.computer_session: ComputerSessionManager | None = None
         self.tool_registry: ToolRegistry | None = None
+        self.subagent_supervisor: Supervisor | None = None
         self.task_store: FileTaskStore | None = None
         self.memory_manager: MemoryManager | None = None
         self.memory_embedding_adapter: OpenAICompatibleEmbeddingAdapter | None = None
@@ -592,6 +597,21 @@ class Application:
             MCPStatusTool(mcp_manager, configuration_error=mcp_error)
         )
 
+        scope = sha256(str(self.workspace_root).encode()).hexdigest()
+        subagent_db = database.with_name(f"{database.name}.{scope}.subagents.sqlite3")
+        subagents = None
+        if os.getenv("TASKMIND_SUBAGENTS") == "1":
+            from app.agents_tools import register_agent_tools
+            from app.delegation import Supervisor
+
+            subagents = Supervisor(
+                subagent_db,
+                self.registry,
+                provider=self.provider,
+                model=self.model,
+            )
+            register_agent_tools(tool_registry, subagents)
+
         runtime = AgentRuntime(
             self.registry,
             tool_registry,
@@ -643,19 +663,30 @@ class Application:
         run_store = SQLiteRunStore(database)
         # Run 终态 finalizer 顺序：先 end ComputerSession（清 target/snapshot + 通知
         # helper 清 Native 状态），再 release Machine Lease。
-        computer_finalizers: list[object] = []
+        run_finalizers: list[object] = []
         if computer_session is not None:
             end_session = getattr(self._computer_runtime, "end_session", None)
             if callable(end_session):
-                computer_finalizers.append(end_session)
+                run_finalizers.append(end_session)
         if computer_lease is not None:
-            computer_finalizers.append(computer_lease.release)
+            run_finalizers.append(computer_lease.release)
+        if subagents is not None:
+
+            async def cancel_children(run_id: str) -> None:
+                run = await run_store.get(run_id)
+                if run is not None and run.status in (
+                    RunStatus.CANCELLED,
+                    RunStatus.INTERRUPTED,
+                ):
+                    await subagents.cancel_parent(run_id)
+
+            run_finalizers.append(cancel_children)
         run_manager = RunManager(
             run_store,
             checkpoint_store,
             runtime,
             approval_store=approval_store,
-            run_finalizers=tuple(computer_finalizers),
+            run_finalizers=tuple(run_finalizers),
         )
         # 启动 reconciliation（Run + Checkpoint 统一处理）。
         reconciled_runs = await run_manager.initialize()
@@ -688,7 +719,25 @@ class Application:
             conversation_service,
         )
         register_automation_tools(tool_registry, automation_scheduler)
-        await automation_scheduler.start()
+        if subagents is not None:
+            await subagents.start()
+        try:
+            await automation_scheduler.start()
+        except BaseException:
+            if subagents is not None:
+                await subagents.close()
+            raise
+
+        async def purge_subagents(owner: str) -> None:
+            if subagents is not None:
+                await subagents.purge(owner)
+            elif subagent_db.is_file():
+                # 删除历史子会话时无需开启功能或恢复后台任务。
+                from app.delegation.store import Store
+
+                store = Store(subagent_db)
+                await asyncio.to_thread(store.initialize)
+                await asyncio.to_thread(store.purge, owner)
 
         conversation_lifecycle = ConversationLifecycleService(
             conversation_store,
@@ -704,6 +753,7 @@ class Application:
             rule_store,
             automation_scheduler,
             self.post_run_processor,
+            purge_subagents=purge_subagents,
             screenshot_dir=getattr(
                 self._computer_runtime,
                 "screenshot_dir",
@@ -727,6 +777,7 @@ class Application:
         self.artifact_store = artifact_store
         self.artifact_service = artifact_service
         self.tool_registry = tool_registry
+        self.subagent_supervisor = subagents
         self.task_store = task_store
         self.memory_manager = memory_manager
         self.skill_store = skill_store
@@ -785,6 +836,9 @@ class Application:
         await self.post_run_processor.close()
         if self.automation_scheduler is not None:
             await self.automation_scheduler.shutdown()
+        if self.subagent_supervisor is not None:
+            await self.subagent_supervisor.close()
+            self.subagent_supervisor = None
         if self.mcp_manager is not None and self.tool_registry is not None:
             await self.mcp_manager.close(self.tool_registry)
         if self.computer_lease is not None:
