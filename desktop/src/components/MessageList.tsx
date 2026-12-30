@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from 'react'
-import type { Message } from '../api/types'
+import type { Message, VerificationReport } from '../api/types'
 import { EmptyState } from './ui'
 import { AssistantContent } from './AssistantContent'
 import AssistantAuthor from './AssistantAuthor'
@@ -72,13 +72,28 @@ function buildThread(messages: Message[]): RenderedTurn[] {
   return out
 }
 
+// The structured card following the latest answer already has the full receipt.
+// Shorten only an exact host-rendered success. Keep warnings and model text intact.
+function receiptText(text: string, proof?: VerificationReport | null): string {
+  if (proof?.status !== 'satisfied' || !proof.path || !proof.artifact_id
+    || proof.extra_artifact_ids?.length || proof.invalidated_task_ids?.length
+    || !proof.checks.every(c => c.status === 'satisfied')) return text
+  const lead = `文件交付已核实（${proof.path}）。`
+  const receipt = lead + proof.checks.map(c => c.detail).join('。') + `。\n末次交付物 ID 为 ${proof.artifact_id}。`
+  if (text !== receipt) return text
+  const summary = proof.checks.find(c => c.name === 'csv_sum')?.detail
+  return summary ? `${lead}${summary}。` : lead
+}
+
 /** memo：messages 引用未变时跳过整棵树渲染，避免流式事件导致历史消息反复 markdown 解析。 */
 export default memo(function MessageList({
   messages,
+  proof,
   beforeLastReply,
   afterLastReply,
 }: {
   messages: Message[]
+  proof?: VerificationReport | null
   beforeLastReply?: ReactNode
   afterLastReply?: ReactNode
 }): React.JSX.Element {
@@ -112,7 +127,7 @@ export default memo(function MessageList({
           <div key={turn.key} className={turn.author ? 'message-assistant' : 'message-assistant message-assistant--continuation'}>
             {turn.author && <AssistantAuthor />}
             {turn === finalReply && beforeLastReply}
-            {turn.profile ? <div className="profile-text">{turn.content}</div> : <AssistantContent content={turn.content} />}
+            {turn.profile ? <div className="profile-text">{turn.content}</div> : <AssistantContent content={turn === last ? receiptText(turn.content, proof) : turn.content} />}
             {turn === last && !turn.profile && afterLastReply}
             {turn === last && turn.profile && draft && (
               <ProfileFill key={turn.profile + ':' + draft} marker={turn.profile} template={draft} />

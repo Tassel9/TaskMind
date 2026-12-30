@@ -47,7 +47,7 @@ from .collaboration import DRAFT_INSTRUCTION, current_team, final_draft_only
 from .computer_guard import ComputerStagnationGuard
 from .context_session import RuntimeContextSession
 from .decision_context import current as current_neutral
-from .delivery import public_call
+from .delivery import public_call, simple_csv_tools
 from .errors import (
     AgentRuntimeError,
     ContextPreparationError,
@@ -216,6 +216,12 @@ class AgentLoop:
         delivery = current_delivery.get()
         policy = select(
             self._harness_policy, delivery, recovering=recovery_checkpoint is not None
+        )
+        csv_tools = (
+            simple_csv_tools(delivery, user_input)
+            if mode is AgentMode.NORMAL
+            and getattr(self._context_manager, "desktop_budget", None) is not None
+            else None
         )
         hold_drafts = bool(delivery and delivery.enforce) or (
             recovery_checkpoint is not None
@@ -521,6 +527,10 @@ class AgentLoop:
             # Active Skill 的 allowed-tools 只能收窄当前 Run 的工具集合；
             # 未声明的 Skill 不约束（兼容旧格式）。
             skill_tool_scope = context_session.active_skill_tool_scope
+            if csv_tools:
+                skill_tool_scope = self._tool_registry.allowed_names_for_mode(
+                    mode, allowed_tools=skill_tool_scope,
+                ) & csv_tools
             if preference and preference.protects_feedback:
                 # A scoped preference cannot be promoted into global memory.
                 skill_tool_scope = self._tool_registry.allowed_names_for_mode(

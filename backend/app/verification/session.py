@@ -80,6 +80,7 @@ class DeliverySession:
     enforce_tasks: bool
     plan: bool
     send_requirement: bool = False
+    small_csv: bool = False
     writes: set[tuple[str, str | None]] = field(default_factory=set)
     failed_write: bool = False
     decisions: list[TaskDecision] = field(default_factory=list)
@@ -152,6 +153,7 @@ class DeliverySession:
                     root = shell.workspace_root
                 elif root != shell.workspace_root:
                     root = None
+        source = None
         if frozen is None:
             # 旧版本中断记录缺少当时初态，恢复时不能把现状当作初态。
             initial, snapshot = (
@@ -183,6 +185,9 @@ class DeliverySession:
             enforce_tasks=enforce_tasks,
             plan=mode is AgentMode.PLAN,
             send_requirement=send_requirement,
+            small_csv=bool(
+                source and source.content and len(source.content) <= 4096
+            ),
         )
 
     def validate_report_write(self, target: Path) -> None:

@@ -279,7 +279,7 @@ function ConversationPane({
               <div className="chat-body">
                 {loading && <div role="status">正在加载会话…</div>}
                 {history.isError && <p role="alert">无法读取会话。<button className="btn" onClick={() => void history.refetch()}>重试</button></p>}
-                {messages.length > 0 && <MessageList messages={messages} beforeLastReply={inlineTurn ? turn : null}
+                {messages.length > 0 && <MessageList messages={messages} proof={report} beforeLastReply={inlineTurn ? turn : null}
                   afterLastReply={replyTo && usage?.resultId === replyTo && !history.isError ?
                     <PreferenceReceipt key={'preference-' + replyTo} items={usage.items}
                       onSkip={mode === 'normal' && !draft.skipPreferenceOnce ? () => skipOnce(true) : undefined} /> : null} />}

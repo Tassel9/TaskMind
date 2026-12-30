@@ -922,6 +922,36 @@ def test_automation_run_broadcasts_and_keeps_provenance(make_app) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("suffix", "size", "simple"),
+    [("", 2, True), ("请用 Python 脚本核算。", 2, False), ("", 3000, False)],
+)
+def test_desktop_simple_csv_tool_scope(make_app, tmp_path, suffix, size, simple):
+    app, host, adapter = make_app(responses=[_model_response(content="完成")])
+    work = tmp_path / "workspace"
+    work.mkdir()
+    (work / "sales.csv").write_bytes(b"amount\n" + b"3\n" * size)
+    host.workspace_root = work
+    with TestClient(app) as client, client.websocket_connect("/rpc") as ws:
+        cid = _require_result(_rpc_call(ws, 1, "conversation.create")[0])[
+            "conversation"
+        ]["id"]
+        _require_result(_rpc_call(ws, 2, "conversation.send", {
+            "conversation_id": cid,
+            "content": "请汇总 sales.csv 的 amount 列，按“合计=整数”格式"
+                       "在根目录新建 report.md，并发布该文件。" + suffix,
+            "delivery_requirement": {
+                "path": "report.md", "create": True, "publish": True,
+                "csv_sum": {"path": "sales.csv", "column": "amount"},
+            },
+        })[0])
+        tools = {tool.name for tool in adapter.requests[0].tools}
+        if simple:
+            assert tools == {"read_file", "write_file", "artifact_publish"}
+        else:
+            assert "run_shell_command" in tools
+
+
 def test_reconnect_recovers_one_csv_receipt_without_repeating_tools(
     make_app, tmp_path, monkeypatch
 ) -> None:

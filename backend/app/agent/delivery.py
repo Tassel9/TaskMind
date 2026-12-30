@@ -8,9 +8,36 @@ import re
 from app.models.types import Message, MessageRole, ToolCall
 from app.tools.base import ToolNotApplied
 from app.verification import VerificationCheck, VerificationReport, VerificationStatus
+from app.verification.parser import parse_csv_task
 from app.verification.session import DeliverySession
 
 from .result import AgentResult
+
+
+def simple_csv_tools(
+    delivery: DeliverySession | None, text: str
+) -> frozenset[str] | None:
+    """Narrow a confirmed small, single-output task to ordinary file operations."""
+    if not delivery or not delivery.small_csv or not delivery.send_requirement:
+        return None
+    req = delivery.frozen.requirement
+    if (
+        not req.csv_sum or req.content_uncertain
+        or not (req.create or req.require_write)
+    ):
+        return None
+    if re.search(
+        r"脚本|命令|终端|程序|代码|自动化|定时|提醒|邮件|发送|上传|"
+        r"python|powershell|shell|cmd|mcp|https?://", text, re.I,
+    ):
+        return None
+    parsed = parse_csv_task(text)
+    if not parsed or parsed.path != req.path or parsed.publish != req.publish:
+        return None
+    names = {"read_file", "write_file"}
+    if req.publish:
+        names.add("artifact_publish")
+    return frozenset(names)
 
 
 def public_call(call: ToolCall) -> ToolCall:

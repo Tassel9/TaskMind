@@ -200,3 +200,22 @@ describe('MessageList', () => {
     expect(html).toContain('最终回答')
   })
 })
+
+it('已核实的报告只在核验卡片展示完整凭证，保留其他回复及风险提示', () => {
+  const proof = {
+    path: 'report.md', status: 'satisfied' as const, artifact_id: 'receipt-12',
+    checks: [
+      { name: 'file', detail: '已回读文件', status: 'satisfied' as const },
+      { name: 'csv_sum', detail: '合计一致', status: 'satisfied' as const },
+    ],
+  }
+  const content = '文件交付已核实（report.md）。已回读文件。合计一致。\n末次交付物 ID 为 receipt-12。'
+  const render = (suffix = '', extras: string[] = []) => renderToStaticMarkup(
+    <MessageList messages={[{ role: 'assistant', content: content + suffix }]}
+      proof={{ ...proof, extra_artifact_ids: extras }} />,
+  )
+  expect(render()).toContain('合计一致')
+  expect(render()).not.toContain('receipt-12')
+  expect(render('请检查')).toContain('请检查')
+  expect(render('', ['other'])).toContain('receipt-12')
+})

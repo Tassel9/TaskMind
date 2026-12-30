@@ -31,7 +31,7 @@ function VerificationCard({ report }: { report: VerificationReport }): React.JSX
   const extras = report.extra_artifact_ids?.length ?? 0
   const verified = report.status === 'satisfied'
   const expandChecks = !verified || extras > 0 || Boolean(report.invalidated_task_ids?.length)
-    || report.checks.some((check) => check.name === 'csv_sum' || check.name === 'scope')
+    || report.checks.some((check) => check.name === 'scope')
   const desktopInput = report.checks.length === 1 && report.checks[0].name === 'computer_type'
   const statusIcon = verified ? 'check' : report.status === 'unknown' ? 'pause' : 'alert'
   return (

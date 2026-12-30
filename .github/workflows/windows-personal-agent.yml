@@ -6,6 +6,8 @@ on:
       - ".github/workflows/windows-personal-agent.yml"
       - "backend/app/mandate/**"
       - "backend/app/agent/collaboration.py"
+      - "backend/app/agent/delivery.py"
+      - "backend/app/verification/session.py"
       - "backend/app/delegation/**"
       - "backend/app/context/**"
       - "backend/app/server/rpc/methods/subagents.py"
@@ -52,7 +54,7 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - name: Verify persistent grants, budgets and preference settings
         run: >-
-          python -m pytest -v --tb=short
+          python -m pytest -v --tb=short --durations=10
           tests/offline/mandate
           tests/offline/server/test_mandate_continuity.py
           tests/offline/server/test_goal_rpc.py
@@ -64,6 +66,7 @@ jobs:
           tests/offline/server/test_subagent_desktop.py
           tests/offline/server/test_desktop_context_budget.py
           tests/offline/context/test_field_preview.py
+          tests/offline/server/test_agent_server.py::test_desktop_simple_csv_tool_scope
           tests/offline/task/test_delivery_review.py
       - name: Check symlink handling on a Windows runner
         run: >-
