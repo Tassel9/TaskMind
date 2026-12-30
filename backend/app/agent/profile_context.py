@@ -45,6 +45,28 @@ _EXCLUDE = re.compile(
 )
 _OTHER = re.compile(r"(?:朋友|同事|客户|别人|家人|他|她|对方|孩子)的")
 
+# A draft may mention an email or a document. Require an action or a concrete
+# external source before routing a compound request back to ordinary tools.
+_TOOL_WORK = re.compile(
+    r"工作区|项目文件|代码库|仓库|数据库|目录下|表格[里中]|文件[里中]|附件中|"
+    r"读取|读一下|打开|检索|搜索|搜一下|联网|上网|浏览|调用工具|"
+    r"运行(?:脚本|命令|程序|测试)|执行(?:脚本|命令|程序|任务)|"
+    r"写入|保存到|上传|提交到|发布到|发送给|转发给|发到|定时|提醒我|"
+    r"收件箱|未读|查收|邮件(?:列表|标题|主题|内容|记录)|收(?:到|过)的?邮件|"
+    r"\.(?:csv|xlsx?|json|md|txt|pdf|docx?|py|sql)(?![a-z0-9])",
+    re.I,
+)
+
+
+def mixed_profile_task(text: str) -> bool:
+    """External work cannot use local profile fields or inferred preferences."""
+    return bool(
+        _PERSONAL.search(text)
+        and (_FIELD.search(text) or any(label in text for label in _GROUPS))
+        and _TOOL_WORK.search(text)
+    )
+
+
 # The owner must govern the requested field or a list of fields. A topic
 # elsewhere in the prompt may also happen to be a field name.
 _TERM = "(?:" + "|".join((*_ALIASES.values(), *_GROUPS)) + ")"
@@ -62,7 +84,11 @@ def requested_fields(text: str, *, v5: bool = False) -> tuple[str, ...]:
     """Recognize an explicit first-person lookup or text draft, not a topic."""
     if _SHORT_LOOKUP.fullmatch(text.strip()):
         return ("姓名",)
-    if not _PERSONAL.search(text) or not _INTENT.search(text):
+    if (
+        not _PERSONAL.search(text)
+        or not _INTENT.search(text)
+        or mixed_profile_task(text)
+    ):
         return ()
     if _OTHER.search(text) or re.search(
         r"假设|举例|例如|原文|引用|翻译|密码|验证码|身份证|银行卡|"

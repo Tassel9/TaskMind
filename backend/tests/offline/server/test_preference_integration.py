@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.memory import profile
 from app.memory.preferences import store
+from app.models.types import ToolCall
 from tests.offline.memory.test_p2_feedback import FRAME, MATCH, PICK, REQUEST, USE
 from tests.offline.memory.test_preference_store import TokenCipher
 from tests.offline.server.test_agent_server import (
@@ -27,6 +28,7 @@ def desktop(make_app, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(store, "_WindowsDPAPI", TokenCipher)
     monkeypatch.setattr(profile, "_WindowsDPAPI", TokenCipher)
     app, host, adapter = make_app(responses=[])
+    host.workspace_root = host.connectors.root = tmp_path
     app.state.desktop_token = HEADERS["X-TaskMind-Desktop"]
     with TestClient(app, client=("127.0.0.1", 10032)) as client:
         assert host.preference_store.v5 and host.preferences.p2 and host.preferences.p3
@@ -56,7 +58,7 @@ def desktop(make_app, monkeypatch, tmp_path):  # noqa: F811
                     args["item_id"] = item
                 return call("preference.change", **args)
 
-            def send(text, answer, *classifications, reply=None, **kwargs):
+            def send(text, answer, *classifications, reply=None, tool=None, **kwargs):
                 params = {"input_id": uuid4().hex, "content": text, **kwargs}
                 if reply:
                     params["conversation_id"] = reply["conversation_id"]
@@ -70,6 +72,8 @@ def desktop(make_app, monkeypatch, tmp_path):  # noqa: F811
                     _model_response(json.dumps(c, ensure_ascii=False))
                     for c in classifications
                 )
+                if tool:
+                    adapter.responses.append(_model_response("", (tool,)))
                 adapter.responses.append(_model_response(answer))
                 result = call("conversation.send", **params)
                 assert result["content"] == answer
@@ -149,6 +153,50 @@ def test_actual_host_learns_only_from_corrections_and_rechecks_consent(desktop):
         and not stopped["value"]
     )
     assert not change("resume", item["id"])["items"]
+
+
+def test_mixed_profile_task_keeps_workspace_tools_without_profile_values(
+    desktop, tmp_path, monkeypatch
+):
+    call, change, send = desktop
+    name = "合成姓名甲"
+    (tmp_path / "report.csv").write_text("amount\n417\n", encoding="utf8")
+    assert not call("preference.list")["enabled"]
+    assert not call("profile.list")["fields"]
+    for saved in (False, True):
+        if saved:
+            call("profile.update", changes={"姓名": name}, expected_revision=0)
+            change("enable")
+        with monkeypatch.context() as scoped:
+            scoped.setattr(profile.ProfileStore, "list_fields", forbid_profile)
+            scoped.setattr(profile.ProfileStore, "read", forbid_profile)
+            result, requests = send(
+                "读取工作区里的 report.csv 统计总额，附上我的姓名。",
+                "总额为 417，姓名待填。",
+                tool=ToolCall(
+                    id="r", name="read_file", arguments={"path": "report.csv"}
+                ),
+            )
+            assert len(requests) == 2
+            assert any(t.name == "read_file" for t in requests[0].tools)
+            assert any("417" in (m.content or "") for m in requests[1].messages)
+            assert name not in str(requests) and name not in str(result)
+            assert "taskmind_profile_" not in str(requests)
+            assert not result.get("preference_result_id")
+            _, mail = send("查一下我的邮箱，列出昨天收到的邮件标题。", "待核对")
+            assert mail[0].tools and "taskmind_profile_" not in str(mail)
+
+
+async def forbid_profile(*args, **kwargs):
+    pytest.fail("混合任务不得打开个人资料")
+
+
+def test_profile_lookup_without_learning_stays_local(desktop):
+    call, _, send = desktop
+    call("profile.update", changes={"邮箱": "owner@example.test"}, expected_revision=0)
+    result, requests = send("请帮我查一下我的邮箱。", "{{邮箱}}")
+    assert not requests[0].tools and "taskmind_profile_draft" in str(requests)
+    assert "owner@example.test" not in str(requests) + str(result)
 
 
 def test_profile_fill_is_separate_from_learning(desktop):

@@ -14,7 +14,11 @@ from typing import Any
 from uuid import UUID
 from weakref import WeakValueDictionary
 
-from app.agent.profile_context import profile_request, requested_fields
+from app.agent.profile_context import (
+    mixed_profile_task,
+    profile_request,
+    requested_fields,
+)
 from app.application import title_from_content
 from app.conversation import ConversationSource, TriggerContext
 from app.memory.preferences.service import (
@@ -195,6 +199,7 @@ async def conversation_send(
         mode == AgentMode.NORMAL
         and not delivery
         and not skip
+        and not mixed_profile_task(content)
         and params.get("input_id")
         and (preferences := getattr(application, "preferences", None))
         and (session := _session(ctx))
