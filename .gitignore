@@ -40,6 +40,7 @@ docs/*
 !docs/sandbox.md
 !docs/run-budget.md
 !docs/adaptive-harness.md
+!docs/harness-rsi.md
 !docs/context-budget.md
 !docs/context-budget-1214.csv
 !docs/memory-fusion-1214.csv
