@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -11,8 +12,9 @@ from uuid import uuid4
 
 import aiosqlite
 
-from app.models.types import Message, ToolCall
+from app.models.types import Message, MessageRole, ToolCall
 
+from .inputs import InboxItem
 from .models import Conversation, ConversationMessageRecord
 
 DEFAULT_DATABASE_PATH = (
@@ -48,6 +50,21 @@ ON messages(conversation_id, sequence);
 CREATE INDEX IF NOT EXISTS idx_conversations_updated_at
 ON conversations(updated_at DESC);
 
+-- Acknowledged input survives a reconnect. After removal or transcript commit
+-- keep only an idempotency receipt, never a second copy of the user's text.
+CREATE TABLE IF NOT EXISTS conversation_inbox (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    digest BLOB NOT NULL,
+    payload TEXT,
+    steering INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    claimed_run TEXT,
+    PRIMARY KEY(conversation_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_inbox_pending
+ON conversation_inbox(conversation_id, position) WHERE payload IS NOT NULL;
+
 -- No text copies. Only the last verified result may be referenced as feedback.
 CREATE TABLE IF NOT EXISTS preference_turns (
     owner TEXT NOT NULL,
@@ -77,6 +94,7 @@ class SQLiteConversationStore:
         async with self._connect() as database:
             await database.executescript(_SCHEMA)
             await _ensure_column(database, "messages", "reasoning", "TEXT")
+            await _ensure_column(database, "conversation_inbox", "claimed_run", "TEXT")
             await _ensure_column(database, "preference_turns", "usage_refs", "TEXT")
             await database.commit()
 
@@ -289,12 +307,136 @@ class SQLiteConversationStore:
             row = await cursor.fetchone()
             return bytes(row[0]) if row else None
 
+    async def pending_inputs(self, cid: str) -> list[tuple[bool, InboxItem]]:
+        async with self._connect() as db:
+            rows = await db.execute_fetchall(
+                "SELECT steering,payload FROM conversation_inbox "
+                "WHERE conversation_id=? AND payload IS NOT NULL "
+                "AND claimed_run IS NULL ORDER BY position",
+                (cid,),
+            )
+        return [
+            (bool(row[0]), InboxItem.model_validate_json(row[1])) for row in rows
+        ]
+
+    async def claim_inputs(
+        self, cid: str, run_id: str, items: list[InboxItem], *, offset: int,
+    ) -> None:
+        # Bind before model/tool dispatch. A crash cannot expose the same
+        # input both as a recoverable Run and as pending work.
+        async with self._connect() as db:
+            cursor = await db.executemany(
+                "UPDATE conversation_inbox SET claimed_run=?,position=? "
+                "WHERE conversation_id=? AND item_id=? AND claimed_run IS NULL "
+                "AND payload IS NOT NULL",
+                [(run_id, i, cid, x.id) for i, x in enumerate(items, offset)],
+            )
+            if cursor.rowcount != len(items):
+                raise ValueError("消息已被接收，请刷新会话。")
+            await db.commit()
+
+    async def reconcile_inputs(self) -> None:
+        """After exclusive startup reconciliation, retain orphaned inputs once."""
+        async with self._connect() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            runs = await db.execute_fetchall(
+                "SELECT DISTINCT i.conversation_id,i.claimed_run,r.user_message "
+                "FROM conversation_inbox i JOIN runs r ON r.run_id=i.claimed_run "
+                "AND r.conversation_id=i.conversation_id WHERE i.payload IS NOT NULL "
+                "AND r.status NOT IN ('running','pending') ORDER BY r.created_at"
+            )
+            for cid, rid, opening in runs:
+                rows = await db.execute_fetchall(
+                    "SELECT position,payload FROM conversation_inbox "
+                    "WHERE conversation_id=? AND claimed_run=? ORDER BY position",
+                    (cid, rid),
+                )
+                messages = [InboxItem.model_validate_json(r[1]).message() for r in rows]
+                if rows[0][0] > 0:  # Ordinary opening prompt was not queued.
+                    messages.insert(0, Message(role=MessageRole.USER, content=opening))
+                messages.append(Message(
+                    role=MessageRole.ASSISTANT,
+                    content="上次运行在保存对话前中断。已保留输入，请在执行详情核对结果。",
+                ))
+                offset = await db.execute_fetchall(
+                    "SELECT coalesce(max(sequence),-1)+1 FROM messages "
+                    "WHERE conversation_id=?", (cid,),
+                )
+                now = _now_iso()
+                await self._insert_messages(db, cid, messages, now, offset[0][0])
+                await db.execute(
+                    "UPDATE preference_turns SET visible=0,usage_refs=NULL "
+                    "WHERE conversation_id=? AND visible=1", (cid,),
+                )
+                await db.execute(
+                    "UPDATE conversations SET updated_at=? WHERE id=?", (now, cid),
+                )
+                await db.execute(
+                    "UPDATE conversation_inbox SET payload=NULL,claimed_run=NULL "
+                    "WHERE conversation_id=? AND claimed_run=?", (cid, rid),
+                )
+            await db.commit()
+
+    async def enqueue_input(self, cid: str, item: InboxItem, steer: bool) -> bool:
+        payload = item.model_dump_json()
+        digest = hashlib.sha256(payload.encode()).digest()
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "INSERT INTO conversation_inbox "
+                "(conversation_id,item_id,digest,payload,steering,position) "
+                "VALUES(?,?,?,?,?,(SELECT coalesce(max(position),0)+1 "
+                "FROM conversation_inbox WHERE conversation_id=? "
+                "AND payload IS NOT NULL)) "
+                "ON CONFLICT(conversation_id,item_id) DO NOTHING",
+                (cid, item.id, digest, payload, steer, cid),
+            )
+            if cursor.rowcount == 0:
+                rows = await db.execute_fetchall(
+                    "SELECT digest FROM conversation_inbox "
+                    "WHERE conversation_id=? AND item_id=?", (cid, item.id),
+                )
+                if rows[0][0] != digest:
+                    raise ValueError("消息标识已用于另一条输入。")
+                return False
+            await db.commit()
+            return True
+
+    async def update_inputs(
+        self, cid: str, items: list[InboxItem], action: str,
+    ) -> None:
+        async with self._connect() as db:
+            for item in items:
+                if action == "steer":
+                    # Promotion appends after all earlier steers, regardless
+                    # of the original order in the follow-up queue.
+                    cursor = await db.execute(
+                        "UPDATE conversation_inbox SET steering=1, position="
+                        "(SELECT max(position)+1 FROM conversation_inbox "
+                        "WHERE conversation_id=? AND payload IS NOT NULL) "
+                        "WHERE conversation_id=? AND item_id=? "
+                        "AND payload IS NOT NULL AND steering=0 "
+                        "AND claimed_run IS NULL",
+                        (cid, cid, item.id),
+                    )
+                else:
+                    cursor = await db.execute(
+                        "UPDATE conversation_inbox SET payload=? "
+                        "WHERE conversation_id=? AND item_id=? AND payload IS NOT NULL "
+                        "AND claimed_run IS NULL",
+                        (None if action == "remove" else item.model_dump_json(),
+                         cid, item.id),
+                    )
+                if not cursor.rowcount:
+                    raise ValueError("这条消息已处理，请刷新队列。")
+            await db.commit()
+
     async def replace_messages(
         self,
         conversation_id: str,
         messages: Sequence[Message],
         *,
         preference_turn: dict | None = None,
+        input_ids: tuple[str, ...] = (),
     ) -> Conversation:
         """用完整消息历史替换会话内容。"""
 
@@ -311,6 +453,12 @@ class SQLiteConversationStore:
                 (conversation_id,),
             )
             await self._insert_messages(database, conversation_id, messages, now)
+            if input_ids:
+                await database.executemany(
+                    "UPDATE conversation_inbox SET payload=NULL,claimed_run=NULL "
+                    "WHERE conversation_id=? AND item_id=?",
+                    [(conversation_id, key) for key in input_ids],
+                )
             await database.execute(
                 "UPDATE preference_turns SET visible=0, usage_refs=NULL "
                 "WHERE conversation_id=? AND visible=1",
@@ -417,6 +565,7 @@ class SQLiteConversationStore:
         conversation_id: str,
         messages: Sequence[Message],
         created_at: str,
+        offset: int = 0,
     ) -> None:
         rows = [
             (
@@ -437,7 +586,7 @@ class SQLiteConversationStore:
                 message.reasoning,
                 created_at,
             )
-            for sequence, message in enumerate(messages)
+            for sequence, message in enumerate(messages, offset)
         ]
         if rows:
             await database.executemany(

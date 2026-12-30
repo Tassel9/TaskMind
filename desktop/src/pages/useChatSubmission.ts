@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
 
-import { createConversation, sendMessage, type ChatInput } from '../api/conversations'
+import { createConversation, sendMessage, type ChatInput, type InboxAction } from '../api/conversations'
 import type { AgentMode, DeliveryRequirement, Run, VerificationReport } from '../api/types'
 import { RpcError, RpcErrorCode } from '../rpc/errors'
 import { useEventsStore } from '../stores/events'
@@ -13,6 +13,8 @@ export type Drafts = Record<string, {
   review?: DeliveryDraft
   error?: string
   retryInput?: ChatInput
+  retryAfter?: { runId: string | null; count: number }
+  retryInbox?: Extract<InboxAction, { action: 'enqueue' }>
   skipPreferenceOnce?: boolean
 }>
 interface Submission {
@@ -63,13 +65,17 @@ export function useChatSubmission(
     select: mutation => mutation.state.variables as Submission,
   }).find(item => item.id === selectedId)
 
-  function failed(id: string, { content, mode, review, input }: Omit<Submission, 'id'>, cause: unknown): void {
+  function failed(id: string, params: Omit<Submission, 'id'>, cause: unknown): void {
+    const { content, mode, review, input, previousRun, previousCount } = params
     const error = cause instanceof Error ? cause.message : String(cause)
     // 断线时宿主可能已接收原请求。原样重发沿用输入与原回复的关联，编辑后重新分配。
-    const retryInput = cause instanceof RpcError &&
-      (cause.code === RpcErrorCode.NotConnected || cause.code === RpcErrorCode.RequestTimeout) ? input : undefined
+    const uncertain = cause instanceof RpcError &&
+      (cause.code === RpcErrorCode.NotConnected || cause.code === RpcErrorCode.RequestTimeout)
     setDrafts(prev => prev[id]?.text ? prev : {
-      ...prev, [id]: { text: content, mode, review, error, retryInput, skipPreferenceOnce: input?.skip_preference_once },
+      ...prev, [id]: {
+        text: content, mode, review, error, skipPreferenceOnce: input?.skip_preference_once,
+        ...(uncertain ? { retryInput: input, retryAfter: { runId: previousRun, count: previousCount } } : {}),
+      },
     })
   }
 

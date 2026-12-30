@@ -21,10 +21,12 @@ import LiveAgentTurn from '../components/LiveAgentTurn'
 import MessageList from '../components/MessageList'
 import PlanCard from '../components/PlanCard'
 import PreferenceReceipt from '../components/PreferenceReceipt'
+import QueueDock from '../components/QueueDock'
 import RunActivity from '../components/RunActivity'
 import { useEventsStore } from '../stores/events'
 import type { PageKey } from '../App'
 import { rememberRuns, useChatSubmission, type Drafts } from './useChatSubmission'
+import { useChatInbox } from './useChatInbox'
 import './ChatPage.css'
 
 interface ChatProps {
@@ -63,16 +65,15 @@ function ConversationPane({
   const { pending, sending } = submission
   const draftKey = id ?? ''
   const draft = drafts[draftKey] ?? { text: '', mode: 'normal' }
-  const mode = draft.mode
   const setDraft = (text: string) => setDrafts(prev => ({
     ...prev, [draftKey]: { text, mode, skipPreferenceOnce: !!text && draft.skipPreferenceOnce },
   }))
   const setMode = (mode: AgentMode) => setDrafts(prev => ({
-    ...prev, [draftKey]: { ...draft, mode, retryInput: undefined, skipPreferenceOnce: false },
+    ...prev, [draftKey]: { ...draft, mode, retryInput: undefined, retryInbox: undefined, skipPreferenceOnce: false },
   }))
   const skipOnce = (skipPreferenceOnce: boolean) => {
     setDrafts(prev => ({ ...prev, [draftKey]: { ...draft, skipPreferenceOnce, retryInput: undefined } }))
-    root.current?.querySelector('textarea')?.focus()
+    root.current?.querySelector<HTMLTextAreaElement>('.composer__input')?.focus()
   }
 
   const history = useQuery({
@@ -103,7 +104,7 @@ function ConversationPane({
   const wasConnected = useRef(connected)
   useEffect(() => {
     if (connected && !wasConnected.current && id) {
-      for (const key of ['conversation', 'chat-latest', 'tasks']) {
+      for (const key of ['conversation', 'chat-latest', 'chat-inbox', 'tasks']) {
         void client.invalidateQueries({ queryKey: [key, id] })
       }
     }
@@ -127,6 +128,11 @@ function ConversationPane({
   const activeId = pending && candidate === pending.previousRun ? null : candidate
   const status = activeId ? statuses[activeId] ?? (last?.id === activeId ? last.status : undefined) : undefined
   const running = status === 'running' || status === 'pending'
+  const runId = running ? activeId : null
+  const runMode = runId ? (last?.id === runId ? last.mode : pending?.mode) : undefined
+  const queue = useChatInbox(id, runId, draft, setDrafts, runMode)
+  const { inbox, inFlight, mode } = queue
+  const canSteerAll = !!inFlight?.queue.length && inFlight.queue.every(row => !row.verified && row.mode === mode)
   const report = useEventsStore(state => activeId ? state.verifications[activeId] : undefined)
   const events = activeId ? eventsByRun[activeId] ?? [] : []
   const step = [...events].reverse().find(event => event.type === 'model_started')?.step ?? null
@@ -186,7 +192,7 @@ function ConversationPane({
       void client.invalidateQueries({ queryKey: ['chat-latest', id] })
     },
     onSettled: () => {
-      for (const key of [['runs'], ['conversations'], ['conversation', id], ['tasks', id], ['chat-artifacts']]) {
+      for (const key of [['runs'], ['conversations'], ['conversation', id], ['chat-inbox', id], ['tasks', id], ['chat-artifacts']]) {
         void client.invalidateQueries({ queryKey: key })
       }
     },
@@ -213,11 +219,33 @@ function ConversationPane({
     { id: 'settings', label: '打开设置', icon: 'settings', onSelect: () => onNavigate('settings') },
   ]
   const stored = history.data?.messages ?? []
-  const optimistic = pending && stored.length <= pending.previousCount
-  const messages: Message[] = optimistic ? [...stored, { role: 'user', content: pending.content }] : stored
+  // 首条长请求因断线失去回执时，先核对发出之后的新运行或新增历史。
+  // 只清理由断线自动恢复的原文，用户后续编辑会移除 retryAfter。
+  useEffect(() => {
+    const after = draft.retryAfter
+    if (!after || !id) return
+    const accepted = last && last.id !== after.runId && last.user_message === draft.text
+    const saved = history.data?.messages.slice(after.count).some(row => row.role === 'user' && row.content === draft.text)
+    if (accepted || saved) {
+      setDrafts(prev => prev[id]?.retryAfter === after ? { ...prev, [id]: { text: '', mode: draft.mode } } : prev)
+    }
+  }, [draft, history.data, id, last, setDrafts])
+  const opening = pending && stored.length <= pending.previousCount && !inFlight?.automatic ? pending.content
+    : !pending && inFlight?.automatic === false && last?.id === runId && !last.recovered_from_run_id
+      ? last.user_message : undefined
+  const messages = useMemo(() => {
+    if (!opening && !inFlight?.active.length) return stored
+    const visible: Message[] = [...stored]
+    if (opening) visible.push({ role: 'user', content: opening })
+    for (const row of inFlight?.active ?? []) {
+      if (row.before) visible.push({ role: 'assistant', content: row.before })
+      visible.push({ role: 'user', content: row.content })
+    }
+    return visible
+  }, [stored, opening, inFlight?.active])
   const loading = !!id && !history.data && history.isPending && !pending
-  const home = !loading && !history.isError && !messages.length && !activeId && !tasks.length && !pendingPlan && !planNotice
-  const problem = error || draft.error || resolveApproval.error?.message || resolvePlan.error?.message
+  const home = !loading && !history.isError && !messages.length && !activeId && !tasks.length && !pendingPlan && !planNotice && !queue.rows.length
+  const problem = error || draft.error || queue.error || resolveApproval.error?.message || resolvePlan.error?.message
   const hasReply = messages.at(-1)?.role === 'assistant' && !messages.at(-1)?.tool_calls?.length
   const showLive = running || (!!pending && !hasReply)
   const inspector = !!activeId && inspecting
@@ -258,6 +286,7 @@ function ConversationPane({
     const follow = () => { if (following.current) el.scrollTop = el.scrollHeight }
     const frame = requestAnimationFrame(follow)
     const observer = new ResizeObserver(follow)
+    observer.observe(el)
     if (el.firstElementChild) observer.observe(el.firstElementChild)
     return () => { cancelAnimationFrame(frame); observer.disconnect() }
   }, [home, messages.length, activeId])
@@ -284,6 +313,15 @@ function ConversationPane({
                     <PreferenceReceipt key={'preference-' + replyTo} items={usage.items}
                       onSkip={mode === 'normal' && !draft.skipPreferenceOnce ? () => skipOnce(true) : undefined} /> : null} />}
                 {!inlineTurn && turn}
+                {!!inFlight?.steering.length && <div className="tm-history" role="status">
+                  {inFlight.steering.map(row => (
+                    <div key={row.id} className="message-user">
+                      <div className="message-user__body">
+                        <div className="message-user__pending">等待插话</div>{row.content}
+                      </div>
+                    </div>
+                  ))}
+                </div>}
                 <DeliveryEvidence key={`proof-${activeId}`} report={report} artifacts={artifacts.data} />
                 {pendingPlan && !planNotice && <PlanCard task={pendingPlan} busy={resolvePlan.isPending}
                   onAccept={taskId => resolvePlan.mutate({ taskId, accept: true })}
@@ -301,10 +339,25 @@ function ConversationPane({
               本次不学习也不使用日常偏好
               <button type="button" onClick={() => skipOnce(false)}>取消跳过</button>
             </div>}
-            <Composer disabled={loading || history.isError || runAction.isPending}
+            <QueueDock rows={queue.rows} paused={!!inbox?.paused} runId={inFlight?.run_id ?? null} mode={mode}
+              busy={queue.busy} change={queue.change}
+              restore={text => setDraft([draft.text, text].filter(Boolean).join('\n\n'))} />
+            <Composer disabled={loading || history.isError ||
+              (runAction.isPending && !(runAction.variables.action === 'recover' && running))}
               home={home} sending={sending} running={running} onStop={() => void act('pause')}
+              queueBusy={queue.busy}
+              onSteerQueue={runId && canSteerAll
+                ? () => void queue.change({ action: 'steer_all', run_id: runId }) : undefined}
+              onResumeQueue={!running && inbox?.paused && queue.rows.length
+                ? () => void queue.change({ action: 'resume' }) : undefined}
+              onEnqueue={queue.sendViaInbox ? async (...args) => {
+                setError('')
+                setPlanNotice('')
+                following.current = true
+                await queue.enqueue(...args)
+              } : undefined}
               mode={mode} onModeChange={setMode} commands={commands}
-              value={draft.text} onValueChange={setDraft} retryDraft={draft.review}
+              value={draft.text} onValueChange={text => { queue.clearError(); setDraft(text) }} retryDraft={draft.review}
               onSend={async (content, delivery, review) => {
                 setPlanNotice('')
                 setError('')

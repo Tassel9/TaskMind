@@ -128,6 +128,35 @@ class ProfileDraft:
     conversation_id: str
     requested: tuple[str, ...] | None = None
 
+    def narrowed(self, text: str, changes: tuple[Message, ...]) -> ProfileDraft:
+        """A steer can remove fields from a local draft, never authorize new ones."""
+        allowed = set(self.fields).union(self._missing(text))
+        for message in changes:
+            change = message.content or ""
+            if _TOOL_WORK.search(change) or _OTHER.search(change):
+                allowed.clear()
+                break
+            for clause in re.split(r"[，,。；;！!？?\n]", change):
+                named = {m.lastgroup for m in _FIELD.finditer(clause)}
+                for label, keys in _GROUPS.items():
+                    if label in clause:
+                        named.update(keys)
+                if _EXCLUDE.search(clause) or re.search(
+                    r"撤销|撤回|取消|别再|别填|别写|隐藏|删除|不再", clause
+                ):
+                    allowed.difference_update(named)
+                    if not named and re.search(
+                        r"授权|资料|个人信息|占位符|全部|都|撤销|撤回", clause
+                    ):
+                        allowed.clear()
+                elif named and re.search(r"(?:只|仅)(?:保留|留|填|用|写|要)", clause):
+                    allowed.intersection_update(named)
+        return ProfileDraft(
+            tuple(key for key in self.fields if key in allowed),
+            self.conversation_id,
+            tuple(key for key in PROFILE_FIELDS if key in allowed),
+        )
+
     def _missing(self, text: str) -> tuple[str, ...]:
         # Reuse the exact field set that admitted the draft, even when none
         # of those fields are saved locally.
@@ -151,11 +180,13 @@ class ProfileDraft:
             )
             if missing:
                 rule += f"另有未设置的{missing}，请省略，桌面会单独提示。"
-        else:
+        elif missing:
             rule = (
                 f"用户查询的{missing}尚未保存。请用一句话告知可去记忆页的个人资料补充。"
                 "禁止生成任何花括号、占位符或猜测值。"
             )
+        else:
+            rule = "按最新要求给出纯文本。不得包含个人资料、花括号或占位符。"
         return Message(
             role=MessageRole.SYSTEM,
             name="taskmind_profile_draft",

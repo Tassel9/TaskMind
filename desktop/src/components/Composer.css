@@ -46,10 +46,15 @@
 
 .composer__footer {
   margin: 8px 0 0 -6px;
+  flex-wrap: wrap;
   color: var(--text-secondary);
   font-size: 13px;
 }
 .composer__footer small { font-size: 12px; }
+.composer__alternative { margin-left: auto; }
+.composer__alternative + .composer__send { margin-left: 0; }
+.composer__alternative kbd { font: inherit; font-size: 11px; color: var(--text-tertiary); }
+@container desk (width < 560px) { .composer__alternative kbd { display: none; } }
 .composer__mode, .composer__delivery {
   background: transparent;
   color: inherit;

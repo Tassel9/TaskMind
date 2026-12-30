@@ -78,6 +78,7 @@ from .recovery import finalize_recovery
 from .result import (
     AgentResult,
 )
+from .turn_input import current_input
 
 
 class AgentRuntime:
@@ -234,6 +235,9 @@ class AgentRuntime:
         )
         try:
             # 同一 Runtime 可并发运行多个任务。快照跟随本次调用及其后台闭包。
+            channel = current_input(conversation_id, run_id)
+            if channel:
+                await channel.admit()
             profile = current_profile(conversation_id)
             fusion_snapshot = (
                 None if profile else await self._post_run.fusion_snapshot()
@@ -302,6 +306,8 @@ class AgentRuntime:
                     async with scope.activate(
                         recovering=recovery_checkpoint is not None
                     ):
+                        if scope.parent is not None:
+                            channel = None
                         result = await self._loop.run(
                             run_id,
                             user_input,
@@ -312,7 +318,10 @@ class AgentRuntime:
                             recovery_checkpoint=recovery_checkpoint,
                             mode=mode,
                             budget_scope=scope,
+                            channel=channel,
                         )
+                        if channel and channel.steered:
+                            result = result.model_copy(update={"steered": True})
                 if delivery:
                     result = await finalize_delivery(delivery, result, len(history))
                 elif recovery_checkpoint and self._checkpoint_store:
@@ -379,9 +388,12 @@ class AgentRuntime:
             if task and task.isolated and (task.restrict or task.guard_memory):
                 # A transcription contains alternatives, not a personal choice.
                 return result
-            if profile or (preference and preference.protects_feedback):
-                # Neither a template nor an applied/observed preference should
-                # be copied to ordinary memory or fed back as new evidence.
+            if (
+                result.steered or profile
+                or (preference and preference.protects_feedback)
+            ):
+                # Reflection pairs the opening input with the answer. After
+                # steering that pair omits the user's intervening instructions.
                 return result
             await self._post_run.schedule(
                 result,

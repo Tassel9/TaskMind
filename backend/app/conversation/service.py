@@ -18,6 +18,7 @@ load→start→wait→save 逻辑。本 Service 不包含任何 CLI print/input 
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -40,11 +41,13 @@ from app.trace import SQLiteTraceEventHandler, SQLiteTraceStore
 from app.verification import DeliveryRequirement
 
 from .coordinator import ConversationOperationCoordinator
+from .inbox import ConversationInboxes, LiveTurn, Send
 from .inputs import ConversationSource, TriggerContext
 from .store import SQLiteConversationStore
 
 if TYPE_CHECKING:  # 避免 app.context ↔ app.conversation 循环导入
     from app.context import SQLiteConversationSummaryStore
+    from app.memory.preferences.service import PreferenceTurn
     from app.run import Run, RunManager
 
 logger = logging.getLogger("taskmind.conversation.service")
@@ -80,6 +83,7 @@ class ConversationService:
         decision_policy: decision_context.Policy = "off",
     ) -> None:
         self._conversation_store = conversation_store
+        self.inboxes = ConversationInboxes(conversation_store)
         self._run_manager = run_manager
         self._trace_store = trace_store
         self._summary_store = summary_store
@@ -117,8 +121,17 @@ class ConversationService:
         trigger = trigger or TriggerContext(
             source=ConversationSource.MANUAL
         )
-        async with self.operation_coordinator.execution(conversation_id):
+        inbox = (
+            self.inboxes.get(conversation_id).turn(mode)
+            if conversation_id and trigger.source is ConversationSource.MANUAL
+            else nullcontext()
+        )
+        async with (
+            self.operation_coordinator.execution(conversation_id),
+            inbox as channel,
+        ):
             return await self._dispatch_locked(
+                channel=channel,
                 conversation_id=conversation_id,
                 content=content,
                 trigger=trigger,
@@ -131,6 +144,7 @@ class ConversationService:
     async def _dispatch_locked(
         self,
         *,
+        channel: LiveTurn | None,
         conversation_id: str | None,
         content: str,
         trigger: TriggerContext,
@@ -244,6 +258,8 @@ class ConversationService:
                     if delivery_requirement else {}
                 ),
             )
+        if channel:
+            channel.started(run_id)
         if on_run_started is not None:
             await on_run_started(run_id)
         try:
@@ -259,105 +275,80 @@ class ConversationService:
         if task and result is not None:
             task.observe(result.content or "", result.ok)
         if result is None:
-            # 用户取消：runtime 的 CancelledError 直接向上传播，不会产生
-            # AgentResult，conversation 因此无法落库 —— 本次 user 消息与中断
-            # 内容一并丢失，前端还会一直卡在运行态。这里为取消的 Run 合成
-            # 终态结果：落库 user 消息 + 中断说明，并 emit agent_cancelled
-            # 让前端进入 cancelled 终态（本轮部分内容不再显示）。
-            #
-            # 终态事件同样经过 EventEmitter 分配序号：序号从 TraceStore 已
-            # 持久化的最大序号继续，避免与 agent_started(sequence=0) 冲突
-            # 被 UNIQUE(run_id, sequence) 的 INSERT OR IGNORE 静默丢弃。
-            emitter = EventEmitter(
-                handler=handler,
-                run_id=run_id,
-                conversation_id=conversation_id,
-                sequence_offset=await self._trace_store.next_sequence(run_id),
+            result = await self._stopped_result(
+                run, conversation_id, handler, history, content, channel,
             )
-            if run.status is RunStatus.CANCELLED:
-                cancelled_message = Message(
-                    role=MessageRole.ASSISTANT,
-                    content=(
-                        "Run cancelled：已停止，未生成最终回复。"
-                        "（本轮未完成的内容不会显示）"
-                    ),
-                )
-                result = AgentResult(
-                    run_id=run_id,
-                    final_message=cancelled_message,
-                    messages=(
-                        *history,
-                        Message(role=MessageRole.USER, content=content),
-                        cancelled_message,
-                    ),
-                    steps=0,
-                    stop_reason=AgentStopReason.CANCELLED,
-                )
-                await emitter.emit(
-                    AgentEventType.AGENT_CANCELLED,
-                    message=cancelled_message,
-                    stop_reason=AgentStopReason.CANCELLED,
-                    result=result,
-                )
-            elif run.status is RunStatus.INTERRUPTED:
-                # 暂停（中断）：合成 INTERRUPTED 终态结果并 emit agent_failed
-                # (stop_reason=interrupted)，前端进入 interrupted 终态并展示
-                # “Recover/继续”入口，用户可从 Checkpoint 断点恢复执行。
-                interrupted_message = Message(
-                    role=MessageRole.ASSISTANT,
-                    content=(
-                        "Run interrupted：已暂停，可从断点继续。"
-                        "（点击 Recover 从保存的中断点恢复）"
-                    ),
-                )
-                result = AgentResult(
-                    run_id=run_id,
-                    final_message=interrupted_message,
-                    messages=(
-                        *history,
-                        Message(role=MessageRole.USER, content=content),
-                        interrupted_message,
-                    ),
-                    steps=0,
-                    stop_reason=AgentStopReason.INTERRUPTED,
-                )
-                await emitter.emit(
-                    AgentEventType.AGENT_FAILED,
-                    message=interrupted_message,
-                    stop_reason=AgentStopReason.INTERRUPTED,
-                    result=result,
-                )
-            else:
-                raise RuntimeError("RunManager 未返回最终 AgentResult")
+        await self._commit(conversation_id, result, channel, turn)
+        return DispatchResult(run, result, trigger, conversation_id)
 
-        # 4) 把新的完整 history 写回 ConversationStore（保存最新 Summary）。
-        if conversation_id is not None:
-            await self._conversation_store.replace_messages(
-                conversation_id,
-                result.messages,
-                **({"preference_turn": turn.receipt(result, run_id)} if turn else {}),
+    async def _stopped_result(
+        self, run: Run, cid: str | None, handler: AgentEventHandler,
+        history: tuple[Message, ...], content: str, channel: LiveTurn | None,
+    ) -> AgentResult:
+        # A cancelled runtime has no AgentResult. Preserve inputs already
+        # admitted, without reissuing them or recording an incomplete tool pair.
+        if run.status is RunStatus.CANCELLED:
+            reason = AgentStopReason.CANCELLED
+            event = AgentEventType.AGENT_CANCELLED
+            text = "Run cancelled：已停止，未生成最终回复。（本轮未完成的内容不会显示）"
+        elif run.status is RunStatus.INTERRUPTED:
+            reason = AgentStopReason.INTERRUPTED
+            event = AgentEventType.AGENT_FAILED
+            text = (
+                "Run interrupted：已暂停，可从断点继续。"
+                "（点击 Recover 从保存的中断点恢复）"
             )
-        if (
-            self._summary_store is not None
-            and conversation_id is not None
-            and result.summary_state is not None
-        ):
-            await self._summary_store.save(
-                conversation_id,
-                result.summary_state,
-            )
-
-        return DispatchResult(
-            run=run,
-            result=result,
-            trigger=trigger,
-            conversation_id=conversation_id,
+        else:
+            raise RuntimeError("RunManager 未返回最终 AgentResult")
+        if channel:
+            await channel.seal(park=True)
+        final = Message(role=MessageRole.ASSISTANT, content=text)
+        result = AgentResult(
+            run_id=run.id, final_message=final,
+            messages=(
+                *history,
+                *(channel.initial if channel else ()),
+                Message(role=MessageRole.USER, content=content),
+                *(item.message() for item in (channel.taken if channel else ())),
+                final,
+            ),
+            steered=bool(channel and channel.steered),
+            stop_reason=reason,
         )
+        emitter = EventEmitter(
+            handler=handler, run_id=run.id, conversation_id=cid,
+            sequence_offset=await self._trace_store.next_sequence(run.id),
+        )
+        await emitter.emit(event, message=final, stop_reason=reason, result=result)
+        return result
+
+    async def _commit(
+        self, cid: str | None, result: AgentResult,
+        channel: LiveTurn | None, turn: PreferenceTurn | None = None,
+    ) -> None:
+        if cid is None:
+            return
+        if channel:
+            await channel.seal(park=not result.ok)
+        inputs = channel.input_ids if channel else ()
+        receipt = turn.receipt(result, result.run_id) if turn else None
+        await self._conversation_store.replace_messages(
+            cid, result.messages,
+            **({"input_ids": inputs} if inputs else {}),
+            **({"preference_turn": receipt} if turn else {}),
+        )
+        if channel:
+            channel.committed = True
+        if self._summary_store is not None and result.summary_state is not None:
+            await self._summary_store.save(cid, result.summary_state)
+        if channel:
+            channel.completed = result.ok
 
     async def recover(
         self,
         run_id: str,
         *,
+        resume_inputs: Send | None = None,
         trigger: TriggerContext | None = None,
         event_handler: AgentEventHandler | None = None,
         on_run_started: Any | None = None,
@@ -384,8 +375,19 @@ class ConversationService:
             raise KeyError(f"Run 不存在：{run_id}")
         conversation_id = run.conversation_id
         trigger = trigger or TriggerContext(source=ConversationSource.MANUAL)
-        async with self.operation_coordinator.execution(conversation_id):
+        inbox = (
+            self.inboxes.get(conversation_id).turn(
+                getattr(run, "mode", AgentMode.NORMAL), resume=resume_inputs,
+            )
+            if conversation_id and getattr(run, "source", None) != "automation"
+            else nullcontext()
+        )
+        async with (
+            self.operation_coordinator.execution(conversation_id),
+            inbox as channel,
+        ):
             return await self._recover_locked(
+                channel=channel,
                 run_id=run_id,
                 conversation_id=conversation_id,
                 trigger=trigger,
@@ -396,6 +398,7 @@ class ConversationService:
     async def _recover_locked(
         self,
         *,
+        channel: LiveTurn | None,
         run_id: str,
         conversation_id: str | None,
         trigger: TriggerContext,
@@ -434,6 +437,8 @@ class ConversationService:
             summary_state=summary_state,
             event_handler=handler,
         )
+        if channel:
+            channel.started(new_run_id)
         if on_run_started is not None:
             await on_run_started(new_run_id)
         try:
@@ -447,30 +452,12 @@ class ConversationService:
             raise
         result = self._run_manager.result(new_run_id)
         if result is None:
-            raise RuntimeError("RunManager 未返回最终 AgentResult")
-
-        # 4) 把恢复后的完整 history 写回 ConversationStore（保存最新 Summary）。
-        if conversation_id is not None:
-            await self._conversation_store.replace_messages(
-                conversation_id,
-                result.messages,
+            result = await self._stopped_result(
+                recovered_run, conversation_id, handler, history,
+                recovered_run.user_message, channel,
             )
-        if (
-            self._summary_store is not None
-            and conversation_id is not None
-            and result.summary_state is not None
-        ):
-            await self._summary_store.save(
-                conversation_id,
-                result.summary_state,
-            )
-
-        return DispatchResult(
-            run=recovered_run,
-            result=result,
-            trigger=trigger,
-            conversation_id=conversation_id,
-        )
+        await self._commit(conversation_id, result, channel)
+        return DispatchResult(recovered_run, result, trigger, conversation_id)
 
     async def is_run_running(self, run_id: str) -> bool:
         """供 Scheduler 做 max_instances 检查（只读 Run 生命周期查询）。"""

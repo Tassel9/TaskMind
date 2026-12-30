@@ -10,9 +10,11 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, nullcontext
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 from weakref import WeakValueDictionary
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.collaboration import team_request
 from app.agent.profile_context import (
@@ -22,6 +24,8 @@ from app.agent.profile_context import (
 )
 from app.application import title_from_content
 from app.conversation import ConversationSource, TriggerContext
+from app.conversation.inbox import Send
+from app.conversation.inputs import InboxItem
 from app.memory.preferences.service import (
     DuplicateInput,
     PreferenceTurn,
@@ -246,7 +250,7 @@ async def conversation_send(
             INVALID_STATE, "本次输入已处理，请刷新会话查看结果。"
         ) from None
     # 新会话第一次手动发送 → 复用现有标题生成逻辑。
-    if conversation.title == "新会话":
+    if conversation.title == "新会话" and not conversation.message_count:
         await application.conversation_store.rename(
             conversation_id,
             title_from_content(content),
@@ -267,6 +271,89 @@ async def conversation_send(
         # Plan Mode：本轮创建 / 更新的 PENDING Task ID（normal 为 null）。
         "plan_task_id": dispatch.result.plan_task_id,
     }
+
+
+class _InboxCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+    conversation_id: str = Field(min_length=1, max_length=512)
+    action: Literal["list", "enqueue", "edit", "remove", "steer", "steer_all", "resume"]
+    item_id: str | None = None
+    run_id: str | None = Field(default=None, min_length=1, max_length=512)
+    delivery: Literal["steer", "followup"] = "followup"
+    mode: Literal["normal", "plan"] = "normal"
+    content: str | None = None
+    delivery_requirement: DeliveryRequirement | None = None
+    skip_preference_once: bool = False
+
+    def item(self) -> InboxItem | None:
+        if self.action in ("enqueue", "edit", "remove", "steer"):
+            if not self.item_id or self.item_id not in (
+                UUID(self.item_id).hex, str(UUID(self.item_id)),
+            ):
+                raise ValueError
+        if self.action in ("enqueue", "edit") and not (self.content or "").strip():
+            raise ValueError
+        if self.delivery_requirement and (
+            self.delivery == "steer" or self.action != "enqueue"
+        ):
+            raise ValueError
+        if self.action != "enqueue":
+            return None
+        assert self.item_id and self.content
+        return InboxItem(
+            id=self.item_id, content=self.content, mode=AgentMode(self.mode),
+            delivery_requirement=self.delivery_requirement,
+            skip_preference_once=self.skip_preference_once,
+        )
+
+
+def queued_sender(cid: str, ctx: RpcContext) -> Send:
+    async def send(row: InboxItem) -> None:
+        # Re-enter ordinary dispatch after the previous transcript is saved.
+        # No reply_to_result_id: the queued author had not seen that result.
+        await conversation_send({
+            "conversation_id": cid, "input_id": row.id,
+            **row.model_dump(mode="json", exclude={"id"}, exclude_none=True),
+        }, ctx)
+
+    return send
+
+
+async def conversation_inbox(
+    params: dict[str, Any], ctx: RpcContext,
+) -> dict[str, Any]:
+    if not _session(ctx):
+        raise JsonRpcError(INVALID_STATE, "请在本机桌面主窗口管理对话队列。")
+    try:
+        cmd = _InboxCommand.model_validate(params)
+        item = cmd.item()
+    except ValueError:
+        raise JsonRpcError(
+            RpcErrorCode.INVALID_PARAMS, "请检查消息、发送方式和交付要求。"
+        ) from None
+    app = ctx.application
+    cid = cmd.conversation_id
+    if not await app.conversation_store.get(cid):
+        raise JsonRpcError(RESOURCE_NOT_FOUND, "找不到该会话。")
+    if cmd.run_id:
+        run = await app.run_manager.get_run(cmd.run_id)
+        if run is None or run.conversation_id != cid:
+            raise JsonRpcError(INVALID_STATE, "本次运行与当前会话不匹配。")
+
+    box = app.conversation_service.inboxes.get(cid)
+    command = asyncio.create_task(box.command(
+        cmd.action, queued_sender(cid, ctx), item=item, item_id=cmd.item_id,
+        content=cmd.content,
+        run_id=cmd.run_id, steer=cmd.delivery == "steer",
+    ))
+    try:
+        return await asyncio.shield(command)
+    except asyncio.CancelledError:
+        await asyncio.gather(command, return_exceptions=True)
+        raise
+    except ValueError as exc:
+        raise JsonRpcError(INVALID_STATE, str(exc)) from None
 
 
 async def conversation_rename(
@@ -295,6 +382,7 @@ async def conversation_delete(
     result = await lifecycle.delete(conversation_id)
     if result is None:
         raise JsonRpcError(RESOURCE_NOT_FOUND, "conversation not found")
+    ctx.application.conversation_service.inboxes.forget(conversation_id)
     return result.model_dump(mode="json")
 
 
@@ -320,5 +408,6 @@ def register(dispatcher: RpcDispatcher) -> None:
     dispatcher.register("conversation.get", conversation_get)
     dispatcher.register("conversation.create", conversation_create)
     dispatcher.register("conversation.send", conversation_send)
+    dispatcher.register("conversation.inbox", conversation_inbox)
     dispatcher.register("conversation.rename", conversation_rename)
     dispatcher.register("conversation.delete", conversation_delete)

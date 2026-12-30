@@ -11,6 +11,7 @@ import ExtensionsSettings from '../components/ExtensionsSettings'
 import ModelSettingsPanel from '../components/ModelSettingsPanel'
 import { ErrorState } from '../components/PageStates'
 import { PageShell } from '../components/PageShell'
+import { useBusyEnter } from '../stores/busyEnter'
 
 export default function SettingsPage(): React.JSX.Element {
   const [section, setSection] = useState<'general' | 'models' | 'connections' | 'extensions' | 'advanced'>('general')
@@ -31,6 +32,7 @@ export default function SettingsPage(): React.JSX.Element {
   })
 
   const desktop = window.taskmind
+  const busyEnter = useBusyEnter()
 
   return (
     <PageShell
@@ -67,6 +69,22 @@ export default function SettingsPage(): React.JSX.Element {
           {section === 'models' ? <ModelSettingsPanel /> : null}
           {section === 'general' ? (
             <div className="settings-general">
+              {desktop && <section className="settings-group">
+                <header className="settings-group__header busy-enter">
+                  <div>
+                    <h3>运行时的发送方式</h3>
+                    <p>Enter 和发送按钮使用所选方式，{desktop.platform === 'darwin' ? '⌘' : 'Ctrl'}+Enter 使用另一种。</p>
+                  </div>
+                  <div className="segmented-control" role="group" aria-label="运行时的发送方式">
+                    {(['followup', 'steer'] as const).map(value => (
+                      <button key={value} type="button" aria-pressed={busyEnter.primary === value}
+                        className={busyEnter.primary === value ? 'active' : ''} onClick={() => busyEnter.select(value)}>
+                        {value === 'followup' ? '排队发送' : '插话发送'}
+                      </button>
+                    ))}
+                  </div>
+                </header>
+              </section>}
               <section className="settings-group">
                 <header className="settings-group__header">
                   <div><h3>本地服务</h3><p>当前用于对话的模型</p></div>

@@ -10,6 +10,7 @@ export const RpcMethods = {
   conversationGet: 'conversation.get',
   conversationCreate: 'conversation.create',
   conversationSend: 'conversation.send',
+  conversationInbox: 'conversation.inbox',
   conversationRename: 'conversation.rename',
   conversationDelete: 'conversation.delete',
   runList: 'run.list',

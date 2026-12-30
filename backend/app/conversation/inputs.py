@@ -18,6 +18,30 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.models.types import AgentMode, Message, MessageRole
+from app.verification import DeliveryRequirement
+
+
+class InboxItem(BaseModel):
+    """A single identified input. Only a new turn can bind a file requirement."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    content: str
+    mode: AgentMode = AgentMode.NORMAL
+    delivery_requirement: DeliveryRequirement | None = None
+    skip_preference_once: bool = False
+
+    def message(self) -> Message:
+        return Message(role=MessageRole.USER, content=self.content)
+
+    def display(self) -> dict:
+        return {
+            "id": self.id, "content": self.content, "mode": self.mode.value,
+            "verified": self.delivery_requirement is not None,
+        }
+
 
 class ConversationSource(StrEnum):
     MANUAL = "manual"

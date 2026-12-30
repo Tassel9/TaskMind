@@ -76,6 +76,8 @@ class AgentResult(BaseModel):
     plan_task_id: str | None = None
     verification: VerificationReport | None = None
     recovery_pending: bool = False
+    # 单条输入的偏好归因和记忆反思不适用于中途改变过要求的 Run。
+    steered: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @property
     def ok(self) -> bool:
@@ -85,7 +87,7 @@ class AgentResult(BaseModel):
     @property
     def learnable(self) -> bool:
         return (
-            self.ok and not self.recovery_pending
+            self.ok and not self.recovery_pending and not self.steered
             and (self.verification is None or self.verification.learnable)
         )
 

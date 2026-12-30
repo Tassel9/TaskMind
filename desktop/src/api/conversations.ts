@@ -65,6 +65,52 @@ export interface ChatInput {
   skip_preference_once?: boolean
 }
 
+export type InboxDelivery = 'followup' | 'steer'
+
+export interface InboxItem {
+  id: string
+  content: string
+  mode: AgentMode
+  verified?: boolean
+  before?: string
+}
+
+export interface ChatInbox {
+  run_id: string | null
+  mode?: AgentMode | null
+  automatic?: boolean
+  revision: number
+  paused: boolean
+  queue: InboxItem[]
+  steering: InboxItem[]
+  active: InboxItem[]
+}
+
+export type InboxAction =
+  | { action: 'list' | 'resume' }
+  | { action: 'edit'; item_id: string; content: string }
+  | { action: 'remove'; item_id: string }
+  | { action: 'steer'; item_id: string; run_id: string }
+  | { action: 'steer_all'; run_id: string }
+  | {
+    action: 'enqueue'
+    item_id: string
+    run_id?: string
+    content: string
+    delivery: InboxDelivery
+    mode: AgentMode
+    delivery_requirement?: DeliveryRequirement
+    skip_preference_once?: boolean
+  }
+
+export async function conversationInbox(conversationId: string, action: InboxAction): Promise<ChatInbox> {
+  const data = await rpcClient.call<ChatInbox>(RpcMethods.conversationInbox, { conversation_id: conversationId, ...action })
+  if (!Array.isArray(data?.queue) || !Array.isArray(data.steering) || !Array.isArray(data.active)) {
+    throw new Error('未收到有效的会话队列，请刷新后重试。')
+  }
+  return data
+}
+
 export async function sendMessage(
   conversationId: string,
   content: string,

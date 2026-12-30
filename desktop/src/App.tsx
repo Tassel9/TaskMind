@@ -189,7 +189,7 @@ export default function App(): React.JSX.Element {
     // 在详情页删掉所属会话时回到执行历史，避免继续轮询已失效的运行。
     setSelectedRunId(current => current && queryClient.getQueryData<Run>(['run', current])?.conversation_id === id
       ? null : current)
-    for (const key of ['conversation', 'chat-latest', 'chat-plan', 'pending-plan', 'tasks']) {
+    for (const key of ['conversation', 'chat-inbox', 'chat-latest', 'chat-plan', 'pending-plan', 'tasks']) {
       queryClient.removeQueries({ queryKey: [key, id] })
     }
     for (const key of ['conversations', 'runs', 'artifacts', 'approvals', 'automations', 'sidebar-approvals', 'rail-artifacts']) {

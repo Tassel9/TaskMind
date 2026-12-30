@@ -18,6 +18,7 @@ from ..protocol import (
     JsonRpcError,
     RpcErrorCode,
 )
+from .conversations import queued_sender
 from .profile import _session
 
 
@@ -65,6 +66,9 @@ async def run_cancel(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
     except ValueError as exc:
         raise JsonRpcError(INVALID_STATE, str(exc)) from exc
     # cancel 没有对应 AgentEvent，这里显式广播 run.status。
+    if run.conversation_id and updated.status is RunStatus.CANCELLED:
+        box = application.conversation_service.inboxes.get(run.conversation_id)
+        await box.stopped(run_id)
     await ctx.connection.hub.broadcast(
         "run.status",
         {"run_id": run_id, "status": updated.status.value},
@@ -85,6 +89,9 @@ async def run_interrupt(params: dict[str, Any], ctx: RpcContext) -> dict[str, An
     except ValueError as exc:
         raise JsonRpcError(INVALID_STATE, str(exc)) from exc
     # interrupt 没有对应 AgentEvent，这里显式广播 run.status。
+    if run.conversation_id and updated.status is RunStatus.INTERRUPTED:
+        box = application.conversation_service.inboxes.get(run.conversation_id)
+        await box.stopped(run_id)
     await ctx.connection.hub.broadcast(
         "run.status",
         {"run_id": run_id, "status": updated.status.value},
@@ -125,7 +132,13 @@ async def run_recover(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]
             if _session(ctx) != session:
                 raise JsonRpcError(INVALID_STATE, "桌面会话已断开。")
         with resume_team(run.conversation_id, jobs):
-            dispatch = await application.conversation_service.recover(run_id)
+            sender = (
+                queued_sender(run.conversation_id, ctx)
+                if run.conversation_id and session else None
+            )
+            dispatch = await application.conversation_service.recover(
+                run_id, resume_inputs=sender,
+            )
     except (KeyError, ValueError) as exc:
         raise JsonRpcError(INVALID_STATE, str(exc)) from exc
     return {

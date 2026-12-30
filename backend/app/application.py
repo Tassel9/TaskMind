@@ -749,6 +749,7 @@ class Application:
         )
         # 启动 reconciliation（Run + Checkpoint 统一处理）。
         reconciled_runs = await run_manager.initialize()
+        await conversation_store.reconcile_inputs()
         # 孤儿审批：Host 启动后，没有对应活跃 Run（非终态）的 PENDING approval
         # 统一置为 CANCELLED（无人等待，也不应再显示为 pending）。
         await approval_store.reconcile_orphans(await run_store.active_run_ids())
@@ -902,6 +903,8 @@ class Application:
                 *(drain(rid) for rid in manager.active_run_ids),
                 return_exceptions=True,
             )
+            if self.conversation_service is not None:
+                await self.conversation_service.inboxes.close()
             # 入口未能关闭或仍有人在写库时保留执行权，下一次 close 可重试。
             for result in stopped:
                 if isinstance(result, BaseException):

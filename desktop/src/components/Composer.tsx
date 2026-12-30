@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentMode, DeliveryRequirement } from '../api/types'
-import { ArrowUp, ChevronDown, ClipboardCheck, Pause, SlidersHorizontal } from 'lucide-react'
+import type { InboxDelivery } from '../api/conversations'
+import { ArrowUp, ChevronDown, ClipboardCheck, ListPlus, Pause, Play, SlidersHorizontal } from 'lucide-react'
 
 import { suggestDelivery, type DeliveryDraft } from '../agent/deliveryDraft'
 import { profileEdit, type ProfileEdit } from '../agent/profileEdit'
+import { useBusyEnter } from '../stores/busyEnter'
 import CommandPalette, { type ComposerCommand } from './CommandPalette'
 import DeliveryDialog from './DeliveryDialog'
 import SaveDetailsDialog from './SaveDetailsDialog'
@@ -16,9 +18,13 @@ export interface ComposerProps {
   disabled: boolean
   home?: boolean
   sending?: boolean
-  /** 当前 run 正在执行中：发送按钮转为暂停按钮。 */
+  /** 运行时空草稿保留暂停入口，有草稿时允许排队或插话。 */
   running?: boolean
   onStop?: () => void
+  onEnqueue?: (content: string, delivery: InboxDelivery, requirement?: DeliveryRequirement, review?: DeliveryDraft) => Promise<void>
+  onSteerQueue?: () => void
+  onResumeQueue?: () => void
+  queueBusy?: boolean
   mode?: AgentMode
   onModeChange?: (mode: AgentMode) => void
   onSend: (content: string, delivery?: DeliveryRequirement, review?: DeliveryDraft) => Promise<void>
@@ -35,6 +41,10 @@ export default function Composer({
   sending = false,
   running = false,
   onStop,
+  onEnqueue,
+  onSteerQueue,
+  onResumeQueue,
+  queueBusy = false,
   mode = 'normal',
   onModeChange,
   onSend,
@@ -52,8 +62,20 @@ export default function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const draft = value ?? internalValue
   const submitting = useRef(false)
-  const busy = disabled || sending
-  const canSend = draft.trim() !== '' && !busy && !running
+  const preferred = useBusyEnter(state => state.primary)
+  const primary = running ? preferred : 'followup'
+  const alternative = primary === 'followup' ? 'steer' : 'followup'
+  const labels = { followup: '排队发送', steer: '插话发送' }
+  const shortcut = typeof window !== 'undefined' && window.taskmind?.platform === 'darwin' ? '⌘+Enter' : 'Ctrl+Enter'
+  const busy = disabled || (sending && !onEnqueue)
+  const empty = !draft.trim()
+  const canSend = !empty && !busy && !queueBusy && (!running || !!onEnqueue)
+  const resume = !running && empty && !!onResumeQueue
+  const sendLabel = resume ? '继续发送队列' : queueBusy || busy && sending ? '正在发送'
+    : onEnqueue && !empty ? labels[primary] : '发送'
+  const placeholder = home ? '直接说说你想做什么…'
+    : onSteerQueue ? `${shortcut} 插话发送全部排队消息`
+    : running && onEnqueue ? `Enter ${labels[primary]}，${shortcut} ${labels[alternative]}` : '继续对话…'
   const fileTask = /保存为|输出到|写入|(?:新建|生成|导出|发布|交付|核对|核验).{0,14}(?:工作区|文件|报告|表格|文档)|(?:新建|生成|保存|创建|发布|导出|交付|核对|核验|create|save|write|publish).{0,260}\.[a-z][a-z0-9]{0,11}\b/i.test(draft)
   const actions = canSend && mode === 'normal' ? [
     ...(commands ?? []),
@@ -95,16 +117,22 @@ export default function Composer({
     return true
   }
 
-  const submit = async (confirmed?: DeliveryDraft, delivery?: DeliveryRequirement, ordinary = false): Promise<void> => {
+  const submit = async (target: InboxDelivery = primary, confirmed?: DeliveryDraft,
+    delivery?: DeliveryRequirement, ordinary = false): Promise<void> => {
     const content = draft.trim()
-    if (!canSend || submitting.current) return
+    if (!canSend || (!onEnqueue && submitting.current)) return
     const local = !ordinary && profileEdit(content)
     if (local) {
       setReview(null)
       setEdit(local)
       return
     }
-    if (mode === 'normal' && !confirmed && openReview(false)) return
+    if ((!onEnqueue || target === 'followup' || retryDraft) && mode === 'normal' && !confirmed && openReview(false)) return
+    if (onEnqueue) {
+      setReview(null)
+      await onEnqueue(content, target, delivery, delivery ? confirmed : undefined)
+      return
+    }
     submitting.current = true
     retry.current = null
     setReview(null)
@@ -137,10 +165,13 @@ export default function Composer({
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
               event.preventDefault()
-              void submit()
+              if (event.repeat || busy || queueBusy) return
+              const accelerated = running && (event.ctrlKey || event.metaKey)
+              if (accelerated && empty) onSteerQueue?.()
+              else void submit(accelerated ? alternative : primary)
             }
           }}
-          placeholder={home ? '直接说说你想做什么…' : '继续对话…'}
+          placeholder={placeholder}
           autoFocus
           rows={1}
           disabled={busy}
@@ -156,7 +187,7 @@ export default function Composer({
             </select>
             <ChevronDown size={13} aria-hidden="true" />
           </label>
-          {mode === 'plan' && <small>先调查并生成计划，等你确认后执行</small>}
+          {mode === 'plan' && !running && <small>先调查并生成计划，等你确认后执行</small>}
           {mode === 'normal' && canSend && fileTask ? (
             <button
               type="button" className="composer__delivery"
@@ -166,7 +197,13 @@ export default function Composer({
               <ClipboardCheck size={15} aria-hidden="true" />交付核验
             </button>
           ) : null}
-          {running ? (
+          {running && onEnqueue && !empty && (
+            <button type="button" className="composer__delivery composer__alternative"
+              disabled={!canSend} onClick={() => void submit(alternative)} title={`${labels[alternative]} (${shortcut})`}>
+              {labels[alternative]} <kbd>{shortcut}</kbd>
+            </button>
+          )}
+          {running && (empty || !onEnqueue) ? (
             <button
               type="button"
               className="composer__send composer__stop"
@@ -180,24 +217,27 @@ export default function Composer({
             <button
               type="button"
               className="composer__send"
-              onClick={() => void submit()}
-              disabled={!canSend}
-              aria-label={sending ? '正在发送' : '发送'}
-              title="发送"
+              onClick={() => resume ? onResumeQueue?.() : void submit()}
+              disabled={resume ? busy || queueBusy : !canSend}
+              aria-label={sendLabel}
+              title={sendLabel}
             >
-              {sending ? <span className="spinner spinner--light" /> : <ArrowUp size={19} aria-hidden="true" />}
+              {queueBusy || busy && sending ? <span className="spinner spinner--light" />
+                : resume ? <Play size={17} aria-hidden="true" />
+                : onEnqueue && primary === 'followup' ? <ListPlus size={19} aria-hidden="true" />
+                : <ArrowUp size={19} aria-hidden="true" />}
             </button>
           )}
         </div>
       </div>
       {edit && <SaveDetailsDialog changes={edit} onCancel={() => setEdit(null)}
-        onChat={() => { setEdit(null); void submit(undefined, undefined, true) }}
+        onChat={() => { setEdit(null); void submit(primary, undefined, undefined, true) }}
         onSaved={message => { setEdit(null); setDraft(''); setNotice(message) }} />}
       {review && canSend && mode === 'normal' ? (
         <DeliveryDialog
           initial={review}
           onCancel={() => setReview(null)}
-          onSend={(edited, delivery) => void submit(edited, delivery)}
+          onSend={(edited, delivery) => void submit('followup', edited, delivery)}
         />
       ) : null}
       <CommandPalette

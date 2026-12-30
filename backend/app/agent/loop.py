@@ -81,6 +81,7 @@ from .runtime_helpers import (
 )
 from .tool_hooks import AgentEventHook
 from .tool_round_executor import ToolRoundExecutor
+from .turn_input import TurnInput
 
 # Plan Mode 系统指令（补充；真正的限制由工具过滤 + 执行层硬阻断保证）。
 _PLAN_MODE_SYSTEM_MESSAGE = (
@@ -209,6 +210,7 @@ class AgentLoop:
         recovery_checkpoint: RunCheckpoint | None,
         mode: AgentMode,
         budget_scope: BudgetScope,
+        channel: TurnInput | None = None,
     ) -> AgentResult:
         """执行一次已分配 Run ID 的 Agent 循环。"""
 
@@ -244,13 +246,18 @@ class AgentLoop:
             closed or (neutral and neutral.guard_memory)
             or (preference and preference.routing and preference.selected)
         )
+        # 停止后保留的插话与唤醒本轮的首条输入一起进入当前上下文。
+        initial = channel.initial if channel else ()
+        steered = bool(initial)
+        if profile and initial:
+            profile = profile.narrowed(user_input, initial)
         user_message = Message(
             role=MessageRole.USER, content=user_input,
             name=profile.marker(user_input) if profile else None,
         )
         # 原始消息用于 AgentResult 和数据库持久化，始终保留完整工具协议。
         historical_message_count = len(history)
-        messages = [*history, user_message]
+        messages = [*history, *initial, user_message]
         transformed_history = tuple(
             without_legacy_fixed_date(message) for message in history
         )
@@ -361,6 +368,10 @@ class AgentLoop:
             reports = await team.prepare(run_id, user_input, budget_scope)
             usage = add_usage(usage, reports.usage)
             hold_drafts = hold_drafts or bool(reports.notice)
+        draft_only = (
+            mode is AgentMode.NORMAL and budget_scope.parent is None
+            and not (profile or delivery or steered) and final_draft_only(user_input)
+        )
 
         async def stop_with_error(
             error: AgentRuntimeError,
@@ -409,7 +420,9 @@ class AgentLoop:
             # The first attempt has already settled. Keep a slot for the answer.
             return not budget_scope.decision(extra_calls=1).exceeded
 
-        for step in range(1, self._max_steps + 2):
+        step = 0
+        while step <= self._max_steps:
+            step += 1
             finalization_step = step > self._max_steps
             if finalization_step and not finalization_pending:
                 break
@@ -464,10 +477,12 @@ class AgentLoop:
                         **run_budget_event_fields(budget_decision, budget_config),
                     )
             if (
-                step == 1 and closed and neutral and neutral.direct and not reports
+                step == 1 and not steered and closed and neutral and neutral.direct
+                and not reports
                 and neutral.plan.literal and not budget_forces_final
                 and not (preference and preference.managed)
                 and not await self._has_unwritten_task_progress(conversation_id)
+                and (channel is None or await channel.finish_if_empty())
             ):
                 # The source is this user's complete closed enumeration.
                 # Preserve normal completion, trace, receipt and cancellation.
@@ -488,6 +503,26 @@ class AgentLoop:
                     usage=usage,
                     summary_state=current_summary_state,
                 )
+            # 在完整工具批次之后、构建模型请求之前一次接收所有插话。
+            # 独立的用户消息进入原始历史，与其他输入共用本轮预算和权限。
+            prior = messages[-1]
+            before = (
+                prior.content if prior.role is MessageRole.ASSISTANT
+                and not (prior.tool_calls or hold_drafts or profile) else None
+            )
+            if channel and (batch := await channel.take(before)):
+                messages.extend(batch)
+                steered = True
+                if draft_only:
+                    # 首句的成稿要求追加在请求末尾，复用旧前缀会把它带回来。
+                    draft_only = False
+                    request_prefix_state = None
+                if profile:
+                    # 本机预览从最后一条用户消息读取允许的占位符范围。
+                    profile = profile.narrowed(user_input, batch)
+                    messages[-1] = messages[-1].model_copy(
+                        update={"name": profile.marker(user_input)}
+                    )
             if self._checkpoint_store is not None:
                 await self._checkpoint_store.before_model(run_id, step=step)
             tool_round_limit_reached = (
@@ -600,14 +635,18 @@ class AgentLoop:
                     trailing_system_messages.append(reports.message)
                 if profile:
                     trailing_system_messages.append(profile.instruction(user_input))
-                elif preference and (pref_hint := await preference.hint()):
+                # 首句推导的偏好和格式要求可能已过时，原有工具限制仍然生效。
+                elif (
+                    not steered and preference
+                    and (pref_hint := await preference.hint())
+                ):
                     trailing_system_messages.append(pref_hint)
                     if neutral and neutral.instruct and preference.routing:
                         trailing_system_messages.append(Message(
                             role=MessageRole.USER, name="taskmind_neutral",
                             content=neutral.plan.instruction,
                         ))
-                elif neutral and neutral.instruct:
+                elif not steered and neutral and neutral.instruct:
                     trailing_system_messages.append(Message(
                         role=MessageRole.USER,
                         name="taskmind_neutral",
@@ -670,10 +709,8 @@ class AgentLoop:
                             content=_RUN_BUDGET_CLOSING_MESSAGE,
                         ),
                     )
-                elif reports or (
-                    mode is AgentMode.NORMAL and budget_scope.parent is None
-                    and not (profile or delivery or force_final_answer)
-                    and final_draft_only(user_input)
+                elif (reports and not steered) or (
+                    draft_only and not force_final_answer
                 ):
                     request_messages = (
                         *request_messages,
@@ -684,7 +721,7 @@ class AgentLoop:
                             ),
                         ),
                     )
-                elif force_final_answer:
+                elif force_final_answer and not reports:
                     if computer_halted:
                         final_instruction = (
                             "Computer 操作已因同一失败且桌面无进展而停止。不要再输出"
@@ -1143,8 +1180,8 @@ class AgentLoop:
                         step=max(0, step - 1),
                     )
                 if (
-                    preference and preference.work and preference.managed
-                    and not await preference.valid()
+                    not steered and preference and preference.work
+                    and preference.managed and not await preference.valid()
                 ):
                     # Reservation and context assembly can yield after hint().
                     # Strip the standalone hint before dispatch. Keep the
@@ -1183,7 +1220,10 @@ class AgentLoop:
                 )
 
             usage = add_usage(usage, response.usage)
-            if preference and preference.managed and not await preference.valid():
+            if (
+                not steered and preference and preference.managed
+                and not await preference.valid()
+            ):
                 # No streamed token or tool call from an obsolete decision.
                 preference.invalidate()
                 continue
@@ -1357,7 +1397,7 @@ class AgentLoop:
                 final_message = assistant_message
                 final_step = step
                 if (
-                    neutral and neutral.checks_format
+                    not steered and neutral and neutral.checks_format
                     and not tool_rounds
                     and not tool_calls and not (preference and preference.managed)
                 ):
@@ -1370,7 +1410,7 @@ class AgentLoop:
                         messages[-1] = final_message
                         note("neutral_delivery", "decorations")
                 if (
-                    preference and preference.verifies_delivery
+                    not steered and preference and preference.verifies_delivery
                     and mode is AgentMode.NORMAL and hold_drafts
                     and not tool_rounds and not tool_calls
                     and not (delivery and delivery.enforce)
@@ -1439,6 +1479,18 @@ class AgentLoop:
                         )
                         plan_task_id = None
                         messages[-1] = final_message
+                # 最后一条文本生成或校验时仍可收到插话。与接收方原子地
+                # 确认本轮结束；若有待处理输入，在相同 Run 中再走一步。
+                if (
+                    channel and final_step < self._max_steps
+                    and not budget_forces_final and not budget_scope.decision().exceeded
+                    and not await channel.finish_if_empty()
+                ):
+                    if hold_drafts:
+                        messages.pop()
+                    # 偏好复核可能已消费下一步，不能重用其序号或预算。
+                    step = final_step
+                    continue
                 return self._result(
                     computer_input=computer_input,
                     run_id=run_id,
