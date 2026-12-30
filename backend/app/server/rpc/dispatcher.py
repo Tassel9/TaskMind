@@ -12,10 +12,11 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from .protocol import JsonRpcError, RpcErrorCode
+from .protocol import INVALID_STATE, JsonRpcError, RpcErrorCode
 
 if TYPE_CHECKING:
     from app.application import Application
+    from app.server.workspaces import WorkspaceCatalog
 
     from .connection import RpcConnection
 
@@ -39,7 +40,9 @@ class RpcContext:
 class RpcDispatcher:
     """显式 method 注册表。"""
 
-    def __init__(self) -> None:
+    def __init__(self, catalog: WorkspaceCatalog | None = None) -> None:
+        self._catalog = catalog
+        self.in_flight = 0
         self._methods: dict[str, Handler] = {}
 
     def register(self, method: str, handler: Handler) -> None:
@@ -70,6 +73,9 @@ class RpcDispatcher:
                 RpcErrorCode.METHOD_NOT_FOUND,
                 f"Method not found: {method}",
             )
+        if self._catalog and self._catalog.pending:
+            raise JsonRpcError(INVALID_STATE, "正在切换工作区，请等待重连。")
+        self.in_flight += 1
         try:
             return await handler(params, ctx)
         except JsonRpcError:
@@ -80,6 +86,8 @@ class RpcDispatcher:
                 RpcErrorCode.INTERNAL_ERROR,
                 "Internal error",
             ) from exc
+        finally:
+            self.in_flight -= 1
 
 
 def rpc_method(name: str) -> Callable[[Handler], Handler]:

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AgentMode, DeliveryRequirement } from '../api/types'
 import type { InboxDelivery } from '../api/conversations'
@@ -8,6 +8,7 @@ import { suggestDelivery, type DeliveryDraft } from '../agent/deliveryDraft'
 import { profileEdit, type ProfileEdit } from '../agent/profileEdit'
 import { useBusyEnter } from '../stores/busyEnter'
 import CommandPalette, { type ComposerCommand } from './CommandPalette'
+import { useAttachments } from './Attachments'
 import DeliveryDialog from './DeliveryDialog'
 import SaveDetailsDialog from './SaveDetailsDialog'
 import './Composer.css'
@@ -31,6 +32,10 @@ export interface ComposerProps {
   retryDraft?: DeliveryDraft
   value?: string
   onValueChange?: (value: string) => void
+  workspaceRoot?: string
+  files?: File[]
+  onFilesChange?: (files: File[]) => void
+  modelPicker?: ReactNode
   /** 轻量 Command palette 项（CtrlK）。 */
   commands?: ComposerCommand[]
 }
@@ -51,6 +56,10 @@ export default function Composer({
   retryDraft,
   value,
   onValueChange,
+  workspaceRoot,
+  files = [],
+  onFilesChange,
+  modelPicker,
   commands,
 }: ComposerProps): React.JSX.Element {
   const [internalValue, setInternalValue] = useState('')
@@ -67,8 +76,10 @@ export default function Composer({
   const alternative = primary === 'followup' ? 'steer' : 'followup'
   const labels = { followup: '排队发送', steer: '插话发送' }
   const shortcut = typeof window !== 'undefined' && window.taskmind?.platform === 'darwin' ? '⌘+Enter' : 'Ctrl+Enter'
-  const busy = disabled || (sending && !onEnqueue)
-  const empty = !draft.trim()
+  const locked = disabled || (sending && !onEnqueue)
+  const attachments = useAttachments(files, next => onFilesChange?.(next), locked || queueBusy, workspaceRoot)
+  const busy = locked || attachments.busy
+  const empty = !draft.trim() && !files.length
   const canSend = !empty && !busy && !queueBusy && (!running || !!onEnqueue)
   const resume = !running && empty && !!onResumeQueue
   const sendLabel = resume ? '继续发送队列' : queueBusy || busy && sending ? '正在发送'
@@ -107,7 +118,7 @@ export default function Composer({
   }, [draft])
 
   const openReview = (manual: boolean): boolean => {
-    const content = draft.trim()
+    const content = draft.trim() || (files.length ? '请查看附件。' : '')
     const saved = retryDraft ? { content, draft: retryDraft } : retry.current
     const suggestion = saved?.content === content
       ? { prompt: true, draft: saved.draft }
@@ -119,15 +130,16 @@ export default function Composer({
 
   const submit = async (target: InboxDelivery = primary, confirmed?: DeliveryDraft,
     delivery?: DeliveryRequirement, ordinary = false): Promise<void> => {
-    const content = draft.trim()
     if (!canSend || (!onEnqueue && submitting.current)) return
-    const local = !ordinary && profileEdit(content)
+    const local = !ordinary && !files.length && profileEdit(draft.trim())
     if (local) {
       setReview(null)
       setEdit(local)
       return
     }
     if ((!onEnqueue || target === 'followup' || retryDraft) && mode === 'normal' && !confirmed && openReview(false)) return
+    const content = files.length ? await attachments.prepare(draft.trim()) : draft.trim()
+    if (content === null) return
     if (onEnqueue) {
       setReview(null)
       await onEnqueue(content, target, delivery, delivery ? confirmed : undefined)
@@ -137,6 +149,7 @@ export default function Composer({
     retry.current = null
     setReview(null)
     setDraft('')
+    if (files.length) onFilesChange?.([])
     try {
       await onSend(content, delivery, delivery ? confirmed : undefined)
     } catch {
@@ -153,7 +166,8 @@ export default function Composer({
   return (
     <div className="composer-dock" data-home={home}>
       {notice && <div className="composer__notice" role="status">{notice}</div>}
-      <div className={`composer ${busy ? 'composer--busy' : ''}`}>
+      <div className={`composer ${busy ? 'composer--busy' : ''}`} {...attachments.handlers}>
+        {attachments.tray}
         <textarea
           ref={textareaRef}
           className="composer__input"
@@ -178,6 +192,7 @@ export default function Composer({
           aria-label="消息输入框"
         />
         <div className="composer__footer">
+          {workspaceRoot && attachments.button}
           <label className="composer__mode">
             <SlidersHorizontal size={15} aria-hidden="true" />
             <select aria-label="执行模式" value={mode} disabled={busy || running || !onModeChange}
@@ -197,6 +212,7 @@ export default function Composer({
               <ClipboardCheck size={15} aria-hidden="true" />交付核验
             </button>
           ) : null}
+          {modelPicker}
           {running && onEnqueue && !empty && (
             <button type="button" className="composer__delivery composer__alternative"
               disabled={!canSend} onClick={() => void submit(alternative)} title={`${labels[alternative]} (${shortcut})`}>

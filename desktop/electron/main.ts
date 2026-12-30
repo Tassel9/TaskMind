@@ -3,15 +3,21 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  Menu,
   Notification,
   screen,
   shell,
 } from 'electron'
 import path from 'node:path'
-import { attachDesktopSession } from './desktopSession'
+import { approvalDocument, attachDesktopSession, isMainDocument } from './desktopSession'
 import { showReminder } from './reminder'
+import { attachEditingShortcuts } from './windowChrome'
+import { workspaceDirectory } from './workspaceDirectory'
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? 'http://127.0.0.1:5173'
+const APP_ID = 'TaskMind.Desktop'
+const APP_ICON = path.join(__dirname, '..', '..', 'design', process.platform === 'win32' ? 'taskmind.ico' : 'taskmind.png')
+const integratedTitleBar = process.platform === 'win32' || process.platform === 'linux'
 const NOTIFICATION_KINDS = new Set(['approval', 'run', 'artifact'])
 const MAX_NOTIFICATION_TITLE = 100
 const MAX_NOTIFICATION_BODY = 240
@@ -61,6 +67,7 @@ function createApprovalWindow(): void {
     minimizable: false,
     maximizable: false,
     title: 'TaskMind Approval',
+    icon: APP_ICON,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       // 安全边界：Renderer 不获得任意 Node 权限。
@@ -73,13 +80,12 @@ function createApprovalWindow(): void {
   })
   approvalWindow = win
 
-
-  if (!app.isPackaged) {
-    void win.loadURL(`${DEV_SERVER_URL}/approval.html`)
-  } else {
-    // 从 dist-electron/electron 回到桌面根目录再进入 Vite 产物。
-    void win.loadFile(path.join(__dirname, '..', '..', 'dist', 'approval.html'))
-  }
+  const document = approvalDocument(DEV_SERVER_URL)
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url !== document) event.preventDefault()
+  })
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  void win.loadURL(document)
   win.webContents.on('did-finish-load', () => {
     console.log('[approval] floating window loaded')
   })
@@ -95,7 +101,7 @@ function positionApprovalWindow(): void {
   const cursor = screen.getCursorScreenPoint()
   const display = screen.getDisplayNearestPoint(cursor)
   const workArea = display.workArea
-  const [width, height] = approvalWindow.getSize()
+  const [width] = approvalWindow.getSize()
   approvalWindow.setPosition(
     workArea.x + workArea.width - width - APPROVAL_RIGHT_MARGIN,
     workArea.y + APPROVAL_TOP_MARGIN,
@@ -126,6 +132,11 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 640,
     title: 'TaskMind',
+    icon: APP_ICON,
+    ...(integratedTitleBar ? {
+      titleBarStyle: 'hidden' as const,
+      titleBarOverlay: { color: '#ffffff', symbolColor: '#292929', height: 42 },
+    } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       // 安全边界：Renderer 不获得任意 Node 权限。
@@ -137,7 +148,9 @@ function createWindow(): void {
     },
   })
   mainWindow = win
-  attachDesktopSession(win, DEV_SERVER_URL)
+  if (process.platform === 'win32') win.setAppDetails({ appId: APP_ID, appIconPath: APP_ICON })
+  if (integratedTitleBar) attachEditingShortcuts(win)
+  attachDesktopSession(win, DEV_SERVER_URL, () => approvalWindow)
 
   if (!app.isPackaged) {
     void win.loadURL(DEV_SERVER_URL)
@@ -172,11 +185,38 @@ ipcMain.handle('taskmind:open-external', async (_event, url: unknown) => {
   return true
 })
 
-ipcMain.handle('taskmind:pick-workspace-file', async (event, root: unknown) => {
+function workspaceOwner(event: Electron.IpcMainInvokeEvent): BrowserWindow | null {
   const win = mainWindow
   if (!win || win.isDestroyed() || event.sender !== win.webContents ||
       event.senderFrame !== win.webContents.mainFrame ||
-      typeof root !== 'string' || !path.isAbsolute(root) || /^[\\/]{2}/.test(root)) {
+      !isMainDocument(win.webContents.getURL(), DEV_SERVER_URL)) return null
+  return win
+}
+
+ipcMain.handle('taskmind:pick-workspace-directory', async event => {
+  const win = workspaceOwner(event)
+  if (!win) throw new Error('请在 TaskMind 主窗口选择工作区。')
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: '选择工作区文件夹',
+    properties: ['openDirectory', 'dontAddToRecent'],
+  })
+  if (canceled || !filePaths.length || workspaceOwner(event) !== win) return null
+  const directory = await workspaceDirectory(filePaths[0])
+  if (!directory) throw new Error('请选择有效的本机文件夹。')
+  return directory
+})
+
+ipcMain.handle('taskmind:open-workspace-directory', async (event, value: unknown) => {
+  const win = workspaceOwner(event)
+  if (!win) return false
+  const directory = await workspaceDirectory(value)
+  if (!directory || workspaceOwner(event) !== win) return false
+  return (await shell.openPath(directory)) === ''
+})
+
+ipcMain.handle('taskmind:pick-workspace-file', async (event, root: unknown) => {
+  const win = workspaceOwner(event)
+  if (!win || typeof root !== 'string' || !path.isAbsolute(root) || /^[\\/]{2}/.test(root)) {
     throw new Error('无效的本地工作区。')
   }
   const { canceled, filePaths } = await dialog.showOpenDialog(win, {
@@ -221,6 +261,7 @@ ipcMain.on('taskmind:notify', (_event, payload: unknown) => {
   ) return
 
   const notification = new Notification({
+    icon: APP_ICON,
     title: value.title.slice(0, MAX_NOTIFICATION_TITLE),
     body: value.body.slice(0, MAX_NOTIFICATION_BODY),
   })
@@ -245,6 +286,8 @@ ipcMain.on('taskmind:approval-set-size', (_event, height: unknown) => {
 })
 
 void app.whenReady().then(() => {
+  if (process.platform === 'win32') app.setAppUserModelId(APP_ID)
+  if (integratedTitleBar) Menu.setApplicationMenu(null)
   createWindow()
   // 浮窗常驻（隐藏），保持 WS 订阅，审批到来时立即弹出。
   createApprovalWindow()

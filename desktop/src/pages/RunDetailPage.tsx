@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 
 import { listArtifacts } from '../api/artifacts'
+import { modelKey, readModel } from '../api/chatModel'
 import { SERVER_URL } from '../api/config'
 import { getLatestComputerObservation } from '../api/computer'
 import { cancelRun, getRun, getRunTrace, listRuns, recoverRun } from '../api/runs'
@@ -89,7 +90,8 @@ export default function RunDetailPage({
     onSettled: () => { setConfirmCancel(false); refresh() },
   })
   const recover = useMutation({
-    mutationFn: recoverRun,
+    mutationFn: (runId: string) => recoverRun(runId,
+      window.taskmind && run?.conversation_id ? readModel(modelKey(run.conversation_id, '')) : undefined),
     onSuccess: ({ run: next }) => {
       queryClient.setQueryData(['run', next.id], next)
       toast.success(`已从断点继续 · 新执行 ${next.id.slice(0, 8)}`)

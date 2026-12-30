@@ -28,6 +28,10 @@ const desktopApi = {
   },
   openExternal: (url: string): Promise<boolean> =>
     ipcRenderer.invoke('taskmind:open-external', url) as Promise<boolean>,
+  pickWorkspaceDirectory: (): Promise<string | null> =>
+    ipcRenderer.invoke('taskmind:pick-workspace-directory') as Promise<string | null>,
+  openWorkspaceDirectory: (directory: string): Promise<boolean> =>
+    ipcRenderer.invoke('taskmind:open-workspace-directory', directory) as Promise<boolean>,
   pickWorkspaceFile: (root: string): Promise<string | null> =>
     ipcRenderer.invoke('taskmind:pick-workspace-file', root) as Promise<string | null>,
   showReminder: (link: ReminderLink): Promise<boolean> =>

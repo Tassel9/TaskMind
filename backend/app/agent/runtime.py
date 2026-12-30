@@ -23,6 +23,7 @@ from app.memory import (
 )
 from app.memory.preferences.service import current_turn
 from app.models.registry import ModelAdapterRegistry
+from app.models.replay import tool_replays
 from app.models.types import (
     AgentMode,
     Message,
@@ -301,6 +302,7 @@ class AgentRuntime:
                 query = user_input if eligible else ""
                 with (
                     pin_budget(self._context_manager),
+                    tool_replays(),
                     activate(strategy, query=query) as attempt,
                 ):
                     async with scope.activate(

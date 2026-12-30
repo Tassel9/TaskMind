@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { FolderOpen, ListTree, PanelLeft } from 'lucide-react'
+import { ListTree, PanelLeft } from 'lucide-react'
+import { WorkspacePicker } from './WorkspaceSession'
 
 import { ConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
@@ -92,8 +93,8 @@ export default function RunStatusBar({
       >
         <PanelLeft size={18} aria-hidden />
       </button>
-      {home && <FolderOpen size={16} aria-hidden />}
-      <span className="tm-run-heading" title={title}>{title}</span>
+      <WorkspacePicker home={home} />
+      <span className="tm-run-heading" title={home ? undefined : title}>{!home && title}</span>
       {!home && hasRun && (
         <button
           type="button"

@@ -62,6 +62,7 @@ from app.context import (
     ModelContextSummarizer,
     SQLiteConversationSummaryStore,
 )
+from app.context.capabilities import build_model_capability_registry
 from app.context.desktop import DesktopContextBudget
 from app.conversation import (
     DEFAULT_DATABASE_PATH,
@@ -616,6 +617,9 @@ class Application:
         )
 
         context_settings = ContextSettings()
+        self.model_capabilities = build_model_capability_registry(
+            context_settings=context_settings,
+        )
         self.context_budget = (
             await asyncio.to_thread(
                 DesktopContextBudget, self.database, context_settings
@@ -680,6 +684,7 @@ class Application:
             policy_engine=policy_engine,
             rule_store=rule_store,
             context_manager=ContextManager(
+                registry=self.model_capabilities,
                 desktop_budget=self.context_budget,
                 context_settings=context_settings,
                 conversation_reducer=(

@@ -22,6 +22,8 @@ from app.memory.preferences.diagnostics import note
 from app.memory.preferences.service import current_turn
 from app.models.prefix import PrefixTracker
 from app.models.registry import ModelAdapterRegistry
+from app.models.replay import remember
+from app.models.selection import current_selection
 from app.models.types import (
     AgentMode,
     Message,
@@ -346,13 +348,16 @@ class AgentLoop:
         prior_preview = None
         preview_counted = False
 
+        selection = current_selection()
+        provider = selection.provider if selection else self._provider
+        model = selection.model if selection else self._model
         await emitter.emit(
             AgentEventType.AGENT_STARTED,
             harness_policy=policy.value,
             harness_fingerprint=fingerprint(policy),
             message=user_message,
-            provider=provider_name(self._provider),
-            model=self._model,
+            provider=provider_name(provider),
+            model=model,
         )
 
         # One dispatch, one parent ledger. Child runtimes inherit that ledger
@@ -609,8 +614,8 @@ class AgentLoop:
                 )
             # 先解析实际使用的模型和输出上限，确保预算与请求完全一致。
             try:
-                adapter = self._model_registry.get(self._provider)
-                resolved_model = self._model or adapter.default_model
+                adapter = self._model_registry.get(provider)
+                resolved_model = model or adapter.default_model
                 resolved_provider = adapter.provider
                 effective_max_output_tokens = (
                     self._max_output_tokens or adapter.config.default_max_output_tokens
@@ -1200,6 +1205,10 @@ class AgentLoop:
                     model=resolved_model,
                     tools=request_tools,
                     max_output_tokens=effective_max_output_tokens,
+                    extra_body=(
+                        selection.extra_body(adapter.config.api_style)
+                        if selection else {}
+                    ),
                 )
                 with prefix_tracker.track(request):
                     if preference and preference.work:
@@ -1247,6 +1256,7 @@ class AgentLoop:
             # 单次响应修复提示只属于刚完成的 ModelRequest；无论模型返回文本
             # 还是工具调用，都不能进入原始聊天历史或后续请求。
             response_repair_message = None
+            remember(assistant_message, request, response)
             messages.append(assistant_message)
             await emitter.emit(
                 AgentEventType.MODEL_COMPLETED,

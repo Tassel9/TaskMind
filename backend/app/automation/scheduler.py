@@ -110,6 +110,15 @@ class AutomationScheduler:
                 guard.release()
         self._scheduler.start()
 
+    @property
+    def busy(self) -> bool:
+        return bool(self._running or self._inflight)
+
+    def pause_dispatch(self) -> None:
+        """Seal delivery until Host shutdown after an idle workspace switch."""
+        self._stopping = True
+        self._scheduler.pause()
+
     async def shutdown(self) -> None:
         """停掉入口，等待在途回调退出后再让宿主释放执行权。"""
 

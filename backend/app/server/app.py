@@ -26,15 +26,19 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import FileResponse
 
 from app.application import Application
+from app.models.basalt import discover_basalt
 
 from .desktop_session import verified_session
 from .rpc import (
     RpcBroadcastEventHandler,
     RpcConnection,
+    RpcDispatcher,
     RpcHub,
     build_dispatcher,
 )
+from .rpc.methods import approvals
 from .version import __version__
+from .workspaces import WorkspaceCatalog
 
 logger = logging.getLogger("taskmind.server")
 
@@ -134,6 +138,8 @@ def create_app(
     application: Application | None = None,
     *,
     restart_callback: Callable[[], None] | None = None,
+    workspaces: WorkspaceCatalog | None = None,
+    discover_local: bool = False,
 ) -> FastAPI:
     """构造 TaskMind Host 应用。
 
@@ -155,7 +161,9 @@ def create_app(
     broadcast = RpcBroadcastEventHandler(hub)
     application.shared_event_handler = broadcast
 
-    dispatcher = build_dispatcher()
+    dispatcher = build_dispatcher(workspaces)
+    approval_dispatcher = RpcDispatcher(workspaces)
+    approvals.register(approval_dispatcher)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -174,6 +182,10 @@ def create_app(
             application.model,
         )
         try:
+            if discover_local:
+                await discover_basalt(
+                    application.registry, application.model_capabilities,
+                )
             yield
         finally:
             await application.close()
@@ -213,10 +225,19 @@ def create_app(
 
     @app.websocket("/rpc")
     async def rpc_endpoint(websocket: WebSocket) -> None:
+        token = app.state.desktop_token
+        session = verified_session(websocket, token)
+        methods = dispatcher
+        if not session and verified_session(websocket, token, approval=True):
+            methods = approval_dispatcher
+        elif not session and workspaces and workspaces.root != workspaces.default:
+            # A custom folder is granted to the local desktop, not to arbitrary
+            # webpages that can connect to the Host's loopback port.
+            await websocket.close(code=1008)
+            return
         await websocket.accept()
         connection = RpcConnection(
-            websocket, dispatcher, application, hub,
-            desktop_session=verified_session(websocket, app.state.desktop_token),
+            websocket, methods, application, hub, desktop_session=session,
         )
         await hub.register(connection)
         try:

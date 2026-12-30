@@ -47,6 +47,14 @@ class ModelAdapterRegistry:
             self._configs[name] = config
         self._instances.pop(name, None)
 
+    def configured(self) -> dict[str, ProviderConfig]:
+        """Enumerate live keys and injected profiles without constructing SDKs."""
+        configured = {
+            name.value: self.settings.provider_config(name)
+            for name in self.settings.configured_providers()
+        }
+        return {**configured, **self._configs}
+
     def get(
         self,
         provider: ModelProvider | str | None = None,

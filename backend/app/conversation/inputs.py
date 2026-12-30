@@ -18,6 +18,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.models.selection import ModelSelection
 from app.models.types import AgentMode, Message, MessageRole
 from app.verification import DeliveryRequirement
 
@@ -32,6 +33,9 @@ class InboxItem(BaseModel):
     mode: AgentMode = AgentMode.NORMAL
     delivery_requirement: DeliveryRequirement | None = None
     skip_preference_once: bool = False
+    model_selection: ModelSelection | None = Field(
+        default=None, exclude_if=lambda selection: selection is None
+    )
 
     def message(self) -> Message:
         return Message(role=MessageRole.USER, content=self.content)

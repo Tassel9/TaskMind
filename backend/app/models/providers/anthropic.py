@@ -12,6 +12,7 @@ from ..adapter import ModelAdapter
 from ..config import ProviderConfig
 from ..errors import ModelAdapterError, UnsupportedMessageError
 from ..prefix import observe_sdk_input
+from ..replay import replay_for
 from ..types import (
     ApiStyle,
     Message,
@@ -75,7 +76,7 @@ class AnthropicAdapter(ModelAdapter):
         return _normalize_anthropic_response(response, self.provider)
 
     def _request_kwargs(self, request: ModelRequest) -> dict[str, Any]:
-        system, messages = _anthropic_messages(request.messages)
+        system, messages = _anthropic_messages(request.messages, request.model)
         kwargs: dict[str, Any] = {
             "model": request.model or self.default_model,
             "max_tokens": (
@@ -101,6 +102,7 @@ class AnthropicAdapter(ModelAdapter):
 
 def _anthropic_messages(
     messages: tuple[Message, ...],
+    model: str | None = None,
 ) -> tuple[str | None, list[dict[str, Any]]]:
     system_parts: list[str] = []
     result: list[dict[str, Any]] = []
@@ -132,7 +134,8 @@ def _anthropic_messages(
 
         content: str | list[dict[str, Any]]
         if message.tool_calls:
-            blocks: list[dict[str, Any]] = []
+            prior = replay_for(message, "anthropic", model)
+            blocks: list[dict[str, Any]] = list(prior.blocks) if prior else []
             if message.content:
                 blocks.append({"type": "text", "text": message.content})
             blocks.extend(

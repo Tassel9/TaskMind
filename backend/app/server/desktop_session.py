@@ -42,7 +42,9 @@ def desktop_token(host: str, port: int) -> Iterator[str | None]:
                 path.unlink()
 
 
-def verified_session(socket: WebSocket, token: str | None) -> str | None:
+def verified_session(
+    socket: WebSocket, token: str | None, *, approval: bool = False
+) -> str | None:
     if not token or not socket.client or socket.client.host not in {"127.0.0.1", "::1"}:
         return None
     origin = socket.headers.get("origin")
@@ -53,7 +55,8 @@ def verified_session(socket: WebSocket, token: str | None) -> str | None:
         "http://localhost:5173",
     }:
         return None
-    provided = socket.headers.get("x-taskmind-desktop", "")
+    header = "x-taskmind-approval" if approval else "x-taskmind-desktop"
+    provided = socket.headers.get(header, "")
     if not provided.isascii() or not hmac.compare_digest(token, provided):
         return None
     return uuid4().hex

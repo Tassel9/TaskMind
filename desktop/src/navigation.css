@@ -16,6 +16,49 @@
   flex-direction: column;
   overflow: hidden;
 }
+
+/* Electron 复用内容标题区拖动窗口，右上角留给系统窗口按钮。 */
+.workspace-shell:is([data-window-platform=win32], [data-window-platform=linux]) {
+  --window-controls-width: max(146px, calc(100vw - env(titlebar-area-width, 100vw)));
+  --window-controls-height: max(42px, env(titlebar-area-height, 42px));
+}
+.workspace-shell:is([data-window-platform=win32], [data-window-platform=linux])
+  :is(.workspace-brand, .workspace-toolbar, .workspace-alert, .tm-run-head, .page-shell__header) {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.workspace-shell[data-window-platform]
+  :is(.workspace-brand, .workspace-toolbar, .workspace-alert, .tm-run-head, .page-shell__header)
+  :is(button, a, input, textarea, select, summary, label, [role=button], [contenteditable]) {
+  -webkit-app-region: no-drag;
+}
+.workspace-shell:is([data-window-platform=win32], [data-window-platform=linux]) .workspace-main
+  > :first-child:is(.workspace-toolbar, .workspace-alert),
+.workspace-shell:is([data-window-platform=win32], [data-window-platform=linux]) .workspace-main
+  > .chat-desk:first-child .tm-run-head {
+  padding-right: calc(var(--window-controls-width) + 12px);
+}
+.workspace-shell:is([data-window-platform=win32], [data-window-platform=linux]) .workspace-main
+  > :first-child:is(.workspace-toolbar, .workspace-alert) {
+  min-height: var(--window-controls-height);
+}
+.workspace-shell:is([data-window-platform=win32], [data-window-platform=linux]) .workspace-main
+  > .page-shell:first-child .page-shell__header {
+  padding-top: var(--window-controls-height);
+}
+.workspace-shell:is([data-window-platform=win32], [data-window-platform=linux]) .toast-viewport {
+  top: calc(var(--window-controls-height) + 8px);
+}
+.tm-workspace-loading::before {
+  position: absolute;
+  content: "";
+  inset: 0 0 auto;
+  height: 42px;
+  -webkit-app-region: drag;
+}
+.workspace-shell :is(.toast, .workspace-menu, .command-palette-layer, dialog) {
+  -webkit-app-region: no-drag;
+}
 .workspace-sidebar {
   flex: 0 0 248px;
   min-width: 0;

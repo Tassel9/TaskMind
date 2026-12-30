@@ -8,6 +8,8 @@ interface TaskMindDesktopApi {
     chrome: string
   }
   openExternal: (url: string) => Promise<boolean>
+  pickWorkspaceDirectory: () => Promise<string | null>
+  openWorkspaceDirectory: (path: string) => Promise<boolean>
   pickWorkspaceFile?: (root: string) => Promise<string | null>
   showReminder?: (link: import('./api/mandates').ReminderLink) => Promise<boolean>
   onReminderClick?: (open: (link: import('./api/mandates').ReminderLink) => void) => () => void

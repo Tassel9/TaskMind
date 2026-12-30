@@ -13,6 +13,7 @@ from ..adapter import ModelAdapter
 from ..config import ProviderConfig
 from ..errors import ModelAdapterError
 from ..prefix import observe_sdk_input
+from ..replay import deepseek_tool_mode, replay_for
 from ..types import (
     ApiStyle,
     Message,
@@ -105,6 +106,21 @@ class OpenAICompatibleAdapter(ModelAdapter):
     async def close(self) -> None:
         await self._client.close()
 
+    def _chat_limit_key(self, model: str) -> str:
+        if self.provider == "openai" and model.startswith(("gpt-5", "o1", "o3", "o4-")):
+            return "max_completion_tokens"
+        return "max_tokens"
+
+    def _chat_messages(self, request: ModelRequest) -> list[dict[str, Any]]:
+        messages = [_chat_message(message) for message in request.messages]
+        if self.provider == "deepseek" and deepseek_tool_mode(request):
+            # DeepSeek requires this field for assistant history in tool mode.
+            for message, wire in zip(request.messages, messages, strict=True):
+                if message.role is MessageRole.ASSISTANT:
+                    prior = replay_for(message, self.provider, request.model)
+                    wire["reasoning_content"] = prior.text if prior else ""
+        return messages
+
     async def _complete_responses(
         self,
         request: ModelRequest,
@@ -133,7 +149,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
     ) -> ModelResponse:
         kwargs: dict[str, Any] = {
             "model": request.model or self.default_model,
-            "messages": [_chat_message(message) for message in request.messages],
+            "messages": self._chat_messages(request),
         }
         if request.tools:
             kwargs["tools"] = [_chat_tool(tool) for tool in request.tools]
@@ -142,7 +158,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
         if request.temperature is not None:
             kwargs["temperature"] = request.temperature
         if request.max_output_tokens is not None:
-            kwargs["max_tokens"] = request.max_output_tokens
+            kwargs[self._chat_limit_key(kwargs["model"])] = request.max_output_tokens
         if request.extra_body:
             kwargs["extra_body"] = request.extra_body
 
@@ -227,7 +243,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
     ) -> ModelResponse:
         kwargs: dict[str, Any] = {
             "model": request.model or self.default_model,
-            "messages": [_chat_message(message) for message in request.messages],
+            "messages": self._chat_messages(request),
             "stream": True,
             "stream_options": {"include_usage": True},
         }
@@ -238,7 +254,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
         if request.temperature is not None:
             kwargs["temperature"] = request.temperature
         if request.max_output_tokens is not None:
-            kwargs["max_tokens"] = request.max_output_tokens
+            kwargs[self._chat_limit_key(kwargs["model"])] = request.max_output_tokens
         if request.extra_body:
             kwargs["extra_body"] = request.extra_body
 

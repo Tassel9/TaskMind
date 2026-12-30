@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateActio
 
 import { approveApproval, denyApproval, listApprovals } from '../api/approvals'
 import { listArtifacts } from '../api/artifacts'
+import { attachmentSummary } from '../api/attachments'
 import { getConversation } from '../api/conversations'
 import type { PreferenceUsage } from '../api/preferences'
 import { cancelRun, interruptRun, listRuns, recoverRun } from '../api/runs'
@@ -12,6 +13,8 @@ import { latestRunId } from '../agent/runAnalysis'
 import { chatShouldShowApproval } from '../approval/computerApproval'
 import ApprovalCard from '../components/ApprovalCard'
 import ChatEmptyState from '../components/ChatEmptyState'
+import { ChatModelPicker, useChatModel } from '../components/ChatModelPicker'
+import { useWorkspace } from '../components/WorkspaceSession'
 import RunStatusBar from '../components/RunStatusBar'
 import { CollaborationProgress } from '../components/Collaboration'
 import Composer, { type ComposerCommand } from '../components/Composer'
@@ -39,6 +42,7 @@ interface ChatProps {
   onOpenRun: (id: string) => void
   drafts: Drafts
   setDrafts: Dispatch<SetStateAction<Drafts>>
+  onModelSettings?: () => void
 }
 
 export default function ChatPage(props: ChatProps): React.JSX.Element {
@@ -49,7 +53,7 @@ export default function ChatPage(props: ChatProps): React.JSX.Element {
 
 function ConversationPane({
   selectedId: id, submission, drafts, setDrafts, onNewConversation, onOpenRun,
-  onNavigate, conversationSidebarOpen, onToggleConversationSidebar,
+  onNavigate, conversationSidebarOpen, onToggleConversationSidebar, onModelSettings,
 }: ChatProps & { submission: ReturnType<typeof useChatSubmission> }): React.JSX.Element {
   const client = useQueryClient()
   const connected = useEventsStore(state => state.connected)
@@ -64,9 +68,14 @@ function ConversationPane({
   const following = useRef(true)
   const { pending, sending } = submission
   const draftKey = id ?? ''
+  const workspace = useWorkspace()
+  const models = useChatModel(id, workspace?.current.root ?? '')
   const draft = drafts[draftKey] ?? { text: '', mode: 'normal' }
   const setDraft = (text: string) => setDrafts(prev => ({
-    ...prev, [draftKey]: { text, mode, skipPreferenceOnce: !!text && draft.skipPreferenceOnce },
+    ...prev, [draftKey]: { text, mode, files: prev[draftKey]?.files, skipPreferenceOnce: !!text && draft.skipPreferenceOnce },
+  }))
+  const setFiles = (files: File[]) => setDrafts(prev => ({
+    ...prev, [draftKey]: { ...(prev[draftKey] ?? draft), files, retryInbox: undefined, retryInput: undefined, retryAfter: undefined },
   }))
   const setMode = (mode: AgentMode) => setDrafts(prev => ({
     ...prev, [draftKey]: { ...draft, mode, retryInput: undefined, retryInbox: undefined, skipPreferenceOnce: false },
@@ -130,7 +139,7 @@ function ConversationPane({
   const running = status === 'running' || status === 'pending'
   const runId = running ? activeId : null
   const runMode = runId ? (last?.id === runId ? last.mode : pending?.mode) : undefined
-  const queue = useChatInbox(id, runId, draft, setDrafts, runMode)
+  const queue = useChatInbox(id, runId, draft, setDrafts, runMode, models.selection)
   const { inbox, inFlight, mode } = queue
   const canSteerAll = !!inFlight?.queue.length && inFlight.queue.every(row => !row.verified && row.mode === mode)
   const report = useEventsStore(state => activeId ? state.verifications[activeId] : undefined)
@@ -177,7 +186,7 @@ function ConversationPane({
 
   const runAction = useMutation({
     mutationFn: async ({ action, runId }: { action: 'pause' | 'cancel' | 'recover'; runId: string }) => {
-      if (action === 'recover') return (await recoverRun(runId)).run
+      if (action === 'recover') return (await recoverRun(runId, models.selection)).run
       return action === 'pause' ? interruptRun(runId) : cancelRun(runId)
     },
     onMutate: () => setError(''),
@@ -317,7 +326,7 @@ function ConversationPane({
                   {inFlight.steering.map(row => (
                     <div key={row.id} className="message-user">
                       <div className="message-user__body">
-                        <div className="message-user__pending">等待插话</div>{row.content}
+                        <div className="message-user__pending">等待插话</div>{attachmentSummary(row.content)}
                       </div>
                     </div>
                   ))}
@@ -357,6 +366,9 @@ function ConversationPane({
                 await queue.enqueue(...args)
               } : undefined}
               mode={mode} onModeChange={setMode} commands={commands}
+              workspaceRoot={workspace?.current.root} files={draft.files} onFilesChange={setFiles}
+              modelPicker={<ChatModelPicker state={models} disabled={queue.busy || loading}
+                running={running} openSettings={onModelSettings ?? (() => onNavigate('settings'))} />}
               value={draft.text} onValueChange={text => { queue.clearError(); setDraft(text) }} retryDraft={draft.review}
               onSend={async (content, delivery, review) => {
                 setPlanNotice('')
@@ -368,7 +380,8 @@ function ConversationPane({
                     input_id: crypto.randomUUID(),
                     ...(draft.skipPreferenceOnce ? { skip_preference_once: true } : replyTo ? { reply_to_result_id: replyTo } : {}),
                   } : undefined
-                await submission.submit({ content, mode, delivery, review, input, previousRun: activeId, previousCount: stored.length })
+                await submission.submit({ content, mode, delivery, review, input, model: models.selection,
+                  previousRun: activeId, previousCount: stored.length })
               }} />
           </ChatEmptyState>
         </main>

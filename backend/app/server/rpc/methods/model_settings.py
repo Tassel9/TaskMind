@@ -7,10 +7,73 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.model_settings import ModelSettingsUpdate, ProviderSettingsUpdate
+from app.models.basalt import LOCAL_QWEN, discover_basalt
 from app.models.errors import ModelAdapterError
+from app.models.selection import ModelSelection, model_options
 
 from ..dispatcher import RpcContext, RpcDispatcher
 from ..protocol import INVALID_STATE, JsonRpcError, RpcErrorCode
+from .profile import _session
+
+
+def _desktop(ctx: RpcContext) -> None:
+    if not _session(ctx):
+        raise JsonRpcError(INVALID_STATE, "请在本机桌面主窗口选择对话模型。")
+
+
+def chat_selection(
+    raw: Any, ctx: RpcContext,
+) -> ModelSelection | None:
+    if raw is None:
+        return None
+    _desktop(ctx)
+    try:
+        selection = ModelSelection.model_validate(raw)
+        config = ctx.application.registry.configured()[selection.provider]
+        if selection.provider == LOCAL_QWEN and selection.model != config.model:
+            raise ValueError
+        selection.extra_body(config.api_style)
+        return selection
+    except (KeyError, ValueError):
+        raise JsonRpcError(
+            RpcErrorCode.INVALID_PARAMS, "模型、服务商或思考深度不可用，请重新选择。"
+        ) from None
+
+
+async def model_settings_options(
+    params: dict[str, Any], ctx: RpcContext
+) -> dict[str, Any]:
+    _desktop(ctx)
+    app = ctx.application
+    if params == {"discover_local": True}:
+        await discover_basalt(app.registry, app.model_capabilities)
+        params = {}
+    configs = app.registry.configured()
+
+    def option(provider: str, model: str) -> dict:
+        candidate = ModelSelection(provider=provider, model=model)
+        return {
+            "provider": provider, "model": model,
+            "efforts": list(candidate.efforts(configs[provider].api_style)),
+        }
+
+    # Use live settings only. Saved edits may still be awaiting a host restart.
+    pairs = dict.fromkeys(
+        (provider, model)
+        for provider, config in configs.items()
+        for model in model_options(config)
+    )
+    if app.provider in configs:
+        pairs[app.provider, app.model] = None
+    result = {
+        "default": {"provider": app.provider, "model": app.model},
+        "options": [option(p, m) for p, m in pairs],
+    }
+    if params:
+        custom = chat_selection(params, ctx)
+        assert custom is not None
+        result["custom"] = option(custom.provider, custom.model)
+    return result
 
 
 def _invalid_params(exc: ValueError) -> JsonRpcError:
@@ -70,6 +133,7 @@ async def model_settings_test(
 
 
 def register(dispatcher: RpcDispatcher) -> None:
+    dispatcher.register("model_settings.options", model_settings_options)
     dispatcher.register("model_settings.get", model_settings_get)
     dispatcher.register("model_settings.update", model_settings_update)
     dispatcher.register("model_settings.test", model_settings_test)

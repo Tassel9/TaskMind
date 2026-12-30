@@ -108,20 +108,17 @@ class ModelCapabilityRegistry:
     ) -> ModelCapabilities:
         """为用户覆盖当前模型的能力；未提供的字段沿用既有值。"""
 
-        base = self.lookup(provider, model)
+        if context_window is None or max_output_tokens is None:
+            base = self.lookup(provider, model)
+            if context_window is None:
+                context_window = base.context_window
+            if max_output_tokens is None:
+                max_output_tokens = base.max_output_tokens
         capabilities = ModelCapabilities(
             provider=provider,
             model=model,
-            context_window=(
-                context_window
-                if context_window is not None
-                else base.context_window
-            ),
-            max_output_tokens=(
-                max_output_tokens
-                if max_output_tokens is not None
-                else base.max_output_tokens
-            ),
+            context_window=context_window,
+            max_output_tokens=max_output_tokens,
             source=CapabilitySource.OVERRIDE,
         )
         self._overrides[(provider, model)] = capabilities

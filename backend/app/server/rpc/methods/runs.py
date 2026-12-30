@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.agent.collaboration import resume_team
+from app.models.selection import select_model
 from app.run import RunStatus
 
 from ..dispatcher import RpcContext, RpcDispatcher
@@ -19,6 +20,7 @@ from ..protocol import (
     RpcErrorCode,
 )
 from .conversations import queued_sender
+from .model_settings import chat_selection
 from .profile import _session
 
 
@@ -101,6 +103,7 @@ async def run_interrupt(params: dict[str, Any], ctx: RpcContext) -> dict[str, An
 
 async def run_recover(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
     run_id = _require_str(params, "run_id")
+    selection = chat_selection(params.get("model_selection"), ctx)
     application = ctx.application
     run = await application.run_manager.get_run(run_id)
     if run is None:
@@ -131,7 +134,7 @@ async def run_recover(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]
             jobs = (await control.snapshot(run.conversation_id, source.id))["jobs"]
             if _session(ctx) != session:
                 raise JsonRpcError(INVALID_STATE, "桌面会话已断开。")
-        with resume_team(run.conversation_id, jobs):
+        with resume_team(run.conversation_id, jobs), select_model(selection):
             sender = (
                 queued_sender(run.conversation_id, ctx)
                 if run.conversation_id and session else None

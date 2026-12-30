@@ -56,7 +56,7 @@ class Message(BaseModel):
     tool_call_id: str | None = None
     tool_calls: tuple[ToolCall, ...] = ()
     # Provider Adapter 可临时承载推理内容；AgentRuntime 会在事件与持久化前清除，
-    # 不向用户展示，也不随后续请求回传给模型。
+    # 同轮工具续写所需的协议数据由临时 replay 隔离，聊天历史中始终为空。
     reasoning: str | None = None
 
 

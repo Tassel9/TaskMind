@@ -8,7 +8,9 @@ import { getComputerStatus } from './api/computer'
 import { deleteConversation, listConversations, renameConversation } from './api/conversations'
 import { listRuns } from './api/runs'
 import type { Conversation, Run } from './api/types'
+import { modelKey, rememberModel } from './api/chatModel'
 import { useEventsStore } from './stores/events'
+import { WorkspaceSession, useWorkspaceDrafts } from './components/WorkspaceSession'
 import { toast } from './stores/toasts'
 import { createDesktopNotificationController } from './notifications/desktop'
 import { startMandateDelivery } from './notifications/mandates'
@@ -25,7 +27,6 @@ import MemoryPage from './pages/MemoryPage'
 import RunDetailPage from './pages/RunDetailPage'
 import RunsPage from './pages/RunsPage'
 import SettingsPage from './pages/SettingsPage'
-import type { Drafts } from './pages/useChatSubmission'
 import './navigation.css'
 
 export type PageKey =
@@ -39,25 +40,29 @@ export type PageKey =
   | 'settings'
 
 export default function App(): React.JSX.Element {
+  const connect = useEventsStore(state => state.connect)
+  const disconnect = useEventsStore(state => state.disconnect)
+  useEffect(() => {
+    connect()
+    return () => disconnect()
+  }, [connect, disconnect])
+  return <WorkspaceSession><WorkspacePage /></WorkspaceSession>
+}
+
+function WorkspacePage(): React.JSX.Element {
   const queryClient = useQueryClient()
   const [page, setPage] = useState<PageKey>('chat')
+  const [modelsFirst, setModelsFirst] = useState(false)
   const [followup, setFollowup] = useState<ReminderLink>()
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   // 未发送的草稿不创建会话。切换到管理页时也保留各个会话的输入。
-  const [drafts, setDrafts] = useState<Drafts>({})
+  const [drafts, setDrafts] = useWorkspaceDrafts()
   const [everConnected, setEverConnected] = useState(false)
 
-  const connect = useEventsStore((state) => state.connect)
-  const disconnect = useEventsStore((state) => state.disconnect)
   const connected = useEventsStore((state) => state.connected)
   const runStatuses = useEventsStore((state) => state.runStatuses)
-
-  useEffect(() => {
-    connect()
-    return () => disconnect()
-  }, [connect, disconnect])
 
   useEffect(() => {
     if (connected) setEverConnected(true)
@@ -136,6 +141,7 @@ export default function App(): React.JSX.Element {
   const pendingApprovalCount = pendingApprovalsQuery.data?.length ?? 0
 
   const navigate = (next: PageKey): void => {
+    setModelsFirst(false)
     setFollowup(undefined)
     setPage(next)
     setSelectedRunId(null)
@@ -179,6 +185,7 @@ export default function App(): React.JSX.Element {
       throw error
     }
     setSelectedConversationId(current => current === id ? null : current)
+    rememberModel(modelKey(id, ''))
     setDrafts(previous => {
       const next = { ...previous }
       delete next[id]
@@ -200,7 +207,7 @@ export default function App(): React.JSX.Element {
   const toggleSidebar = (): void => setSidebarOpen(open => !open)
 
   return (
-    <div className="app-shell workspace-shell">
+    <div className="app-shell workspace-shell" data-window-platform={window.taskmind?.platform}>
       <Sidebar
         open={sidebarOpen}
         current={page}
@@ -249,6 +256,7 @@ export default function App(): React.JSX.Element {
         ) : null}
         {page === 'chat' && (
           <ChatPage
+            onModelSettings={() => { navigate('settings'); setModelsFirst(true) }}
             onNavigate={navigate}
             onOpenRun={openRun}
             selectedId={selectedConversationId}
@@ -276,7 +284,7 @@ export default function App(): React.JSX.Element {
         {page === 'artifacts' && <ArtifactsPage onOpenRun={openRun} />}
         {page === 'computer' && <ComputerPage />}
         {page === 'memory' && <MemoryPage />}
-        {page === 'settings' && <SettingsPage />}
+        {page === 'settings' && <SettingsPage modelsFirst={modelsFirst} />}
       </div>
       <ToastViewport />
     </div>

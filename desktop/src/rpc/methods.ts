@@ -3,6 +3,10 @@
 export const RpcMethods = {
   systemInfo: 'system.info',
   systemRestart: 'system.restart',
+  workspaceGet: 'workspace.get',
+  workspaceSwitch: 'workspace.switch',
+  workspaceUpload: 'workspace.upload',
+  modelSettingsOptions: 'model_settings.options',
   modelSettingsGet: 'model_settings.get',
   modelSettingsUpdate: 'model_settings.update',
   modelSettingsTest: 'model_settings.test',

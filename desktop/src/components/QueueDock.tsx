@@ -1,5 +1,6 @@
 import { Check, ChevronDown, ChevronUp, ListOrdered, Pencil, Send, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
+import { attachmentSummary } from '../api/attachments'
 import type { InboxAction, InboxItem } from '../api/conversations'
 import type { AgentMode } from '../api/types'
 import './QueueDock.css'
@@ -71,7 +72,7 @@ export default function QueueDock({ rows, runId, mode, paused, busy, change, res
               </>
             ) : (
               <>
-                <span title={row.content}>{row.mode === 'plan' && '规划 · '}{row.verified && '交付核验 · '}{row.content}</span>
+                <span title={row.content}>{row.mode === 'plan' && '规划 · '}{row.verified && '交付核验 · '}{attachmentSummary(row.content)}</span>
                 <button type="button" aria-label="编辑排队消息" title="编辑" disabled={busy || !!edit}
                   onClick={() => setEdit({ id: row.id, text: row.content, original: row.content })}><Pencil size={14} /></button>
                 <button type="button" aria-label="删除排队消息" title="删除" disabled={busy}

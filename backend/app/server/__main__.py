@@ -67,6 +67,7 @@ async def _serve(args: argparse.Namespace) -> int:
     from app.application import Application
     from app.server.app import create_app
     from app.server.desktop_session import desktop_token
+    from app.server.workspaces import WorkspaceCatalog
 
     while True:
         restart_requested = False
@@ -78,17 +79,27 @@ async def _serve(args: argparse.Namespace) -> int:
             if server is not None:
                 server.should_exit = True
 
+        workspaces = (
+            WorkspaceCatalog(args.database)
+            if args.host in {"127.0.0.1", "localhost"} else None
+        )
         try:
+            kwargs = _application_kwargs(args)
+            if workspaces:
+                kwargs.update(workspaces.application_kwargs())
             application = Application(
                 provider=args.provider,
                 model=args.model,
-                **_application_kwargs(args),
+                **kwargs,
             )
         except ValueError as exc:
             print(f"启动失败：{exc}", file=sys.stderr)
             return 2
 
-        app = create_app(application, restart_callback=request_restart)
+        app = create_app(
+            application, restart_callback=request_restart, workspaces=workspaces,
+            discover_local=workspaces is not None,
+        )
         config = uvicorn.Config(
             app,
             host=args.host,
@@ -101,6 +112,12 @@ async def _serve(args: argparse.Namespace) -> int:
             with desktop_token(args.host, listener.getsockname()[1]) as token:
                 app.state.desktop_token = token
                 await server.serve(sockets=[listener])
+        if not server.started and workspaces and workspaces.root != workspaces.default:
+            logging.getLogger("taskmind.server").error(
+                "Workspace failed to start, returning to the default folder"
+            )
+            workspaces.remember(workspaces.default)
+            continue
         if not restart_requested:
             return 0
         logging.getLogger("taskmind.server").info(

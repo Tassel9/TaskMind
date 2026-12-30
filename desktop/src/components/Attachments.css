@@ -1,0 +1,61 @@
+.attachment-button, .attachment-chip button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+}
+.attachment-button:hover:enabled, .attachment-chip button:hover:enabled {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.attachment-button:disabled, .attachment-chip button:disabled {
+  cursor: default;
+  opacity: .55;
+}
+.attachment-tray {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(100%, 265px);
+  padding: 4px 4px 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.attachment-chip svg, .attachment-chip small { flex: none; }
+.attachment-chip span {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-chip button {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+.attachment-tray [role=alert] { width: 100%; color: var(--danger); }
+.attachment-drop {
+  width: 100%;
+  border: 1px dashed var(--border-strong);
+  border-radius: 7px;
+  padding: 7px;
+  text-align: center;
+  pointer-events: none;
+}

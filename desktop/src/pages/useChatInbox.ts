@@ -2,6 +2,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
 
 import type { DeliveryDraft } from '../agent/deliveryDraft'
+import type { ChatModel } from '../api/chatModel'
 import { conversationInbox, type ChatInbox, type InboxAction, type InboxDelivery } from '../api/conversations'
 import type { AgentMode, DeliveryRequirement } from '../api/types'
 import { RpcError, RpcErrorCode } from '../rpc/errors'
@@ -18,6 +19,7 @@ export function useChatInbox(
   draft: Drafts[string],
   setDrafts: Dispatch<SetStateAction<Drafts>>,
   runMode?: AgentMode,
+  model?: ChatModel,
 ) {
   const client = useQueryClient()
   const key = ['chat-inbox', id]
@@ -95,17 +97,18 @@ export function useChatInbox(
       action: 'enqueue', item_id: crypto.randomUUID(), content, mode,
       delivery, ...(runId ? { run_id: runId } : {}),
       ...(requirement ? { delivery_requirement: requirement } : {}),
+      ...(model ? { model_selection: model } : {}),
       ...(draft.skipPreferenceOnce ? { skip_preference_once: true } : {}),
     }
     try {
       await mutation.mutateAsync(action)
-      setDrafts(prev => prev[id]?.text === draft.text
+      setDrafts(prev => prev[id]?.text === draft.text && prev[id]?.files === draft.files
         ? { ...prev, [id]: { text: '', mode: draft.mode } } : prev)
     } catch (cause) {
       const uncertain = cause instanceof RpcError &&
         (cause.code === RpcErrorCode.NotConnected || cause.code === RpcErrorCode.RequestTimeout)
-      setDrafts(prev => prev[id]?.text === draft.text ? {
-        ...prev, [id]: { ...draft, review, retryInbox: uncertain ? action : undefined },
+      setDrafts(prev => prev[id]?.text === draft.text && prev[id]?.files === draft.files ? {
+        ...prev, [id]: { ...draft, text: content, files: undefined, review, retryInbox: uncertain ? action : undefined },
       } : prev)
     }
   }

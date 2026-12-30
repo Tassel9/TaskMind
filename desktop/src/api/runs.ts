@@ -2,6 +2,7 @@
 
 import { rpcClient } from '../rpc'
 import { RpcMethods } from '../rpc/methods'
+import type { ChatModel } from './chatModel'
 import type {
   AgentEvent,
   AgentRunTrace,
@@ -49,9 +50,13 @@ export async function interruptRun(runId: string): Promise<Run> {
 
 export async function recoverRun(
   runId: string,
+  selection?: ChatModel,
 ): Promise<{ recovered_from_run_id: string; run: Run; result: AgentResult | null }> {
   // Host 会等待后继运行完成并写回会话。与发送消息一样，长任务和审批等待不设固定超时。
-  return rpcClient.call(RpcMethods.runRecover, { run_id: runId }, { timeoutMs: 0 })
+  return rpcClient.call(RpcMethods.runRecover, {
+    run_id: runId,
+    ...(selection ? { model_selection: selection } : {}),
+  }, { timeoutMs: 0 })
 }
 
 export async function getRunTrace(

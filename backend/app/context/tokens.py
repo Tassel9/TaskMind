@@ -21,6 +21,7 @@ from typing import Any
 import tiktoken
 from tiktoken import Encoding
 
+from app.models.replay import replay_for
 from app.models.types import Message, ToolDefinition
 
 DEFAULT_ENCODING = "cl100k_base"
@@ -95,6 +96,8 @@ class TokenEstimator:
         for message in messages:
             # 每条消息的角色 / 格式开销
             total += 3
+            if replay := replay_for(message, provider, model):
+                total += self.estimate_text(replay.text, model=model, provider=provider)
             if message.role is not None:
                 total += self.estimate_text(
                     message.role.value,

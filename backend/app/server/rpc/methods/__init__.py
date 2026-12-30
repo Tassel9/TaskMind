@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app.server.workspaces import WorkspaceCatalog
+
 from ..dispatcher import RpcDispatcher
 from . import (
     approvals,
@@ -23,13 +25,17 @@ from . import (
     system,
     tasks,
     trace,
+    uploads,
+    workspaces,
 )
 
 
-def build_dispatcher() -> RpcDispatcher:
+def build_dispatcher(catalog: WorkspaceCatalog | None = None) -> RpcDispatcher:
     """构建并注册全部 RPC method（显式注册，不动态调用）。"""
 
-    dispatcher = RpcDispatcher()
+    dispatcher = RpcDispatcher(catalog)
+    workspaces.register(dispatcher, catalog)
+    uploads.register(dispatcher)
     system.register(dispatcher)
     subagents.register(dispatcher)
     conversations.register(dispatcher)

@@ -33,11 +33,13 @@ from app.memory.preferences.service import (
 )
 from app.memory.preferences.store import PreferenceError
 from app.memory.profile import ProfileError
+from app.models.selection import ModelSelection, select_model
 from app.models.types import AgentMode
 from app.verification import DeliveryRequirement
 
 from ..dispatcher import RpcContext, RpcDispatcher
 from ..protocol import INVALID_STATE, RESOURCE_NOT_FOUND, JsonRpcError, RpcErrorCode
+from .model_settings import chat_selection
 from .profile import _session, require_profile_desktop
 
 # Dispatch already serializes a single conversation. A resend can land in
@@ -146,6 +148,7 @@ async def conversation_send(
     content = _require_str(params, "content")
     if not content.strip():
         raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "content must be non-empty")
+    selection = chat_selection(params.get("model_selection"), ctx)
 
     # 可选执行模式：normal（默认）/ plan。
     mode = AgentMode.NORMAL
@@ -237,7 +240,11 @@ async def conversation_send(
     try:
         gate = _one_delivery(turn) if v5 and turn else nullcontext()
         async with gate:
-            with scope, team_request(conversation_id, content, worker):
+            with (
+                scope,
+                team_request(conversation_id, content, worker),
+                select_model(selection),
+            ):
                 dispatch = await application.conversation_service.dispatch(
                     conversation_id=conversation_id,
                     content=content,
@@ -285,6 +292,7 @@ class _InboxCommand(BaseModel):
     content: str | None = None
     delivery_requirement: DeliveryRequirement | None = None
     skip_preference_once: bool = False
+    model_selection: ModelSelection | None = None
 
     def item(self) -> InboxItem | None:
         if self.action in ("enqueue", "edit", "remove", "steer"):
@@ -305,6 +313,7 @@ class _InboxCommand(BaseModel):
             id=self.item_id, content=self.content, mode=AgentMode(self.mode),
             delivery_requirement=self.delivery_requirement,
             skip_preference_once=self.skip_preference_once,
+            model_selection=self.model_selection,
         )
 
 
@@ -328,6 +337,10 @@ async def conversation_inbox(
     try:
         cmd = _InboxCommand.model_validate(params)
         item = cmd.item()
+        if cmd.model_selection:
+            if item is None:
+                raise ValueError
+            chat_selection(cmd.model_selection, ctx)
     except ValueError:
         raise JsonRpcError(
             RpcErrorCode.INVALID_PARAMS, "请检查消息、发送方式和交付要求。"

@@ -329,6 +329,12 @@ class ConversationInboxes:
         self._boxes: dict[str, Inbox] = {}
         self.closed = False
 
+    @property
+    def busy(self) -> bool:
+        return any(
+            box.worker or box._turn or box.lock.locked() for box in self._boxes.values()
+        )
+
     def get(self, cid: str) -> Inbox:
         if cid not in self._boxes:
             self._boxes[cid] = Inbox(cid, self.store)

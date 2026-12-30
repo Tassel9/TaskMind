@@ -3,6 +3,7 @@
 import { rpcClient } from '../rpc'
 import { RpcMethods } from '../rpc/methods'
 import type { PreferenceUsage } from './preferences'
+import type { ChatModel } from './chatModel'
 import type {
   AgentMode,
   Conversation,
@@ -101,6 +102,7 @@ export type InboxAction =
     mode: AgentMode
     delivery_requirement?: DeliveryRequirement
     skip_preference_once?: boolean
+    model_selection?: ChatModel
   }
 
 export async function conversationInbox(conversationId: string, action: InboxAction): Promise<ChatInbox> {
@@ -117,6 +119,7 @@ export async function sendMessage(
   mode: AgentMode = 'normal',
   delivery?: DeliveryRequirement,
   input?: ChatInput,
+  model?: ChatModel,
 ): Promise<SendMessageResponse> {
   // conversation.send 可能长时间运行（Agent 多步 / 等待审批），不设客户端
   // 固定超时（timeoutMs: 0 = 无客户端超时；WebSocket 断线仍会 reject）。
@@ -128,6 +131,7 @@ export async function sendMessage(
       mode,
       ...(delivery ? { delivery_requirement: delivery } : {}),
       ...input,
+      ...(model ? { model_selection: model } : {}),
     },
     { timeoutMs: 0 },
   )
