@@ -25,6 +25,14 @@ jobs:
             backend/requirements-dev.txt
       - name: Install dependencies
         run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Recompute synthetic Harness results offline
+        run: |
+          python -m tests.eval.paired_followup.review
+          python -m tests.eval.preview_boundaries --review tests/eval/preview_evidence/paired.jsonl
+          python -m tests.eval.preview_instruction --review tests/eval/preview_evidence/control.jsonl
+          python -m tests.eval.split_audit check tests/eval/split_evidence
+          python -m tests.eval.split_diagnosis check tests/eval/split_evidence
+          python -m tests.eval.split_review tests/eval/split_evidence
       - name: Test
         run: python -m pytest
       - name: Lint
