@@ -1,6 +1,22 @@
 # TaskMind 进程执行边界
 
-Windows 下，应用通过 SandboxSupervisor 启动受限 Shell 与本地 stdio MCP。权限审批决定是否允许调用，Windows 进程令牌、访问控制和 Job Object 限制调用能做什么。运行记录中 windows_appcontainer 代表隔离后端，host 代表显式可信的宿主模式。
+Windows x64 的受限 Shell 和隔离式本地 stdio MCP 共用 [Arapuca v0.2.9](https://github.com/LeGambiArt/arapuca/releases/tag/v0.2.9)。TaskMind 负责审批、输入快照和交付核验，Arapuca 负责启动受限进程。运行记录中的后端名称沿用 `windows_appcontainer`。`host` 代表显式信任的宿主模式，按当前用户权限运行。
+
+## 安装隔离引擎
+
+完成[后端依赖安装](../README.md#本地运行)后，在 `backend` 目录执行一次。已有用户从旧版升级时也需要安装。
+
+```powershell
+.\.venv\Scripts\python.exe -m app.sandbox.install_arapuca
+```
+
+安装器下载上游 Windows x64 发布包，依次校验 ZIP 和程序的 SHA-256，再原子写入 `%LOCALAPPDATA%\TaskMind\engines\arapuca\0.2.9\arapuca.exe`。重复执行会复用已校验的程序。离线机器可先从发布页取得 `arapuca-windows-x86_64.zip`，将原包放入当前目录后执行以下命令。
+
+```powershell
+.\.venv\Scripts\python.exe -m app.sandbox.install_arapuca --archive .\arapuca-windows-x86_64.zip
+```
+
+看到 `Arapuca 0.2.9 SHA-256 OK` 后即可使用。程序缺失或摘要不符时，Shell 停止执行，隔离 MCP 预检会提示修复。重新运行安装命令后再试。工具调用期间不会自动下载、搜索 `PATH` 或切换到宿主模式。
 
 ## 使用范围
 
@@ -51,16 +67,33 @@ none 不提供工作区输入，read_only 提供只读快照，workspace_write �
 
 ## 实现与验收
 
-- 可信启动器在 CreateProcessW 时设置低权限 AppContainer、空网络能力、标准句柄白名单和 Job Object。每次启动独立生成身份，访问权限只授予临时工作目录、临时缓存与所需程序。Windows 自身允许访问的公共资源由系统策略决定。
-- Job 上限为 512 MiB、8 个活动进程、120 秒累计用户态 CPU 时间。最后一个 Job 句柄关闭时回收成员。Shell 另设最长 120 秒墙钟时间，标准输出和错误输出各限制 1 MiB。磁盘写入量没有操作系统级配额，8 MiB 仅限导入和导出。
-- 导入前核对会话归属、操作标识、正常退出和 Job 活动进程数为零的回执。超时、取消或缺少证据时不导入。宿主重启后检查本应用的临时记录，核对当前用户、目录身份、持有者 PID 和创建时间。活跃会话保留，归属不明的记录留待核实。恢复清理不会重放命令。
+- [Arapuca 的 Windows 后端](https://github.com/LeGambiArt/arapuca/blob/v0.2.9/src/platform/windows.rs)创建低权限 AppContainer（LPAC）、配置目录访问权限、禁用网络并启动受限进程。引擎只接收会话快照和必要的程序目录。Windows 公共资源的访问由系统策略决定。
+- 引擎的 Job Object 限制内存为 512 MiB、活动进程为 8 个。TaskMind 的外层 Job 管理会话生命周期，累计用户态 CPU 时间上限为 120 秒，监控进程退出时关闭最后一个句柄并回收成员。Shell 另设最长 120 秒墙钟时间，标准输出和错误输出各限制 1 MiB。磁盘写入量没有系统级配额。
+- 启动前再次校验引擎的会话副本，导入前核对会话归属、引擎摘要、操作标识、零退出码和子进程清空回执。超时、取消或缺少证据时拒绝导入。重启后只清理归属可核验的遗留会话，保留活跃或归属不明的记录，清理时不重放命令。
 
-在 backend 目录的 Windows 开发者 PowerShell 中使用 MSVC 编译测试夹具后运行以下命令。编译产物保留在临时目录。未指定夹具时会跳过依赖原生测试程序的用例。
+安装引擎和开发依赖后，在 `backend` 目录打开 Windows 开发者 PowerShell，用 MSVC 编译测试程序。未指定 `TASKMIND_TEST_PROBE` 时，依赖该程序的用例会跳过。
 
 ```powershell
 $env:TASKMIND_TEST_PROBE = Join-Path $env:TEMP "taskmind-sandbox-probe.exe"
 cl.exe /nologo /O1 /MT tests/fixtures/sandbox_probe.c /Fe:$env:TASKMIND_TEST_PROBE /Fo:$env:TEMP\taskmind-probe.obj
-.\.venv\Scripts\python.exe -m pytest tests/offline/sandbox
+.\.venv\Scripts\python.exe -m pytest -q -rs -s tests/offline/sandbox/test_arapuca.py `
+  tests/offline/sandbox/test_windows_sandbox.py tests/offline/sandbox/test_windows_sessions.py `
+  tests/offline/extensions/test_isolated_mcp.py tests/offline/extensions/test_mcp_desktop_roundtrip.py `
+  tests/offline/extensions/test_extensions_rpc.py tests/offline/verification/test_sandbox_delivery.py
 ```
 
-测试中以同一程序在宿主成功连接的本机回环端口作为网络对照。若系统拒绝创建孙进程，测试单独验证拒绝结果。只有允许创建时才检查两层进程的回收。
+## 开源后端迁移记录
+
+2026-12-30 从 [a18c81e](https://github.com/Tassel9/TaskMind/commit/a18c81e3d6471edbf3fc8511dd1c362b6c401ea1) 迁移至 [Arapuca 适配器](https://github.com/Tassel9/TaskMind/commit/308b1d97fdc66845fba596aa5a78e93d19799706)。移除了 TaskMind 自行创建隔离身份、授予目录权限和启动受限进程的代码。选用上游 CLI 是为了让 Shell 和需要双向标准流的 MCP 共用一套隔离实现。原有配置字段保持兼容。
+
+[上游版本](https://github.com/LeGambiArt/arapuca/tree/2ec2daa224018418cf10e1aa46c989cbebc746b1)采用 [Apache-2.0](https://github.com/LeGambiArt/arapuca/blob/v0.2.9/LICENSE)。仓库只保存[固定版本、下载地址与摘要](../backend/app/sandbox/arapuca.py)，二进制文件按用户安装。
+
+| 核验项 | 实测结果 |
+| --- | --- |
+| 安装与完整性 | 在线安装、离线 ZIP 和重复安装通过。损坏包、缺失程序、同尺寸篡改及启动前替换会话副本均被拒绝。 |
+| Windows x64 定向回归 | 本机和 [GitHub Windows 运行器](https://github.com/Tassel9/TaskMind/actions/runs/52672223506)各通过 89 项。宿主可连接的回环端口在隔离进程中被拒绝。原生 MCP 连续两次启动并返回 `pong`。中文带空格路径、只读快照、取消和失败后禁止导入均通过。 |
+| Windows 全量离线回归 | Python 3.12 下 2,119 项通过、3 项跳过、4 项失败。与迁移前逐项对照，原有通过项全部通过。4 项均为本机缺少符号链接权限（WinError 1314），涉及 Skills 3 项和任务存储 1 项。 |
+| [Ubuntu 与桌面端回归](https://github.com/Tassel9/TaskMind/actions/runs/52672223280) | 后端 2,084 项通过、42 项跳过，桌面端 365 项通过。静态检查、类型检查和构建通过。 |
+| 强制终止 | 已核实受限进程退出。两台机器在创建孙进程时均返回拒绝访问（错误 5），两层进程回收继续由 [#13](https://github.com/Tassel9/TaskMind/issues/13) 跟踪。 |
+
+[Windows 专项工作流](../.github/workflows/windows-sandbox.yml)在相关代码变更时编译测试程序，记录系统是否允许创建孙进程。每次升级需一起核对上游参数、进程退出行为、异常清理时的身份命名和发布包摘要，再复跑上表用例。
