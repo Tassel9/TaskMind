@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from app.connectors.store import ConnectorError
 from app.mandate import MandateService
+from app.mandate.goals import Window
 from app.mandate.resources import DAILY, RESERVED, Budget, bind_budget, read_budget
 from tests.offline.mandate.test_mandate import clock as clock
 from tests.offline.mandate.test_mandate import grant
@@ -20,6 +21,61 @@ def used(checks=0, rechecks=0, notifications=0):
     return dict(
         checks=checks, rechecks=rechecks, notifications=notifications, model_calls=0
     )
+
+
+@pytest.mark.parametrize("end", ["stop", "revoke", "missed", "expired"])
+async def test_shared_deferral_disappears_on_close_without_another_scan(
+    service, clock, monkeypatch, end
+):
+    monkeypatch.setitem(DAILY, "checks", 0)
+    gid = await grant(service, clock)
+    item = await service.create(gid, **clock.window(10, 60))
+    clock.advance(10)
+    await service.scan()
+    (waiting,) = await service.list()
+    assert waiting["budget"]["blocked"] == "shared_checks"
+    if end == "stop":
+        await service.update(item["id"], 1, "stop")
+    elif end == "revoke":
+        await service.connectors.revoke(gid)
+    else:
+        clock.advance(50 if end == "missed" else 3590)
+    (row,) = (await service.goals.snapshot())["mandates"]
+    assert row["state"] == "finished" and row["budget"]["blocked"] is None
+    assert row["stop_reason"] == {"stop": "stopped", "revoke": "revoked"}.get(end, end)
+    assert (await service.list())[0] == row
+    assert not await service.pull()
+
+
+async def test_active_shared_block_wins_over_prior_silent_window(
+    service, clock, monkeypatch
+):
+    clock.now = datetime(2027, 1, 1, tzinfo=UTC)
+    monkeypatch.setitem(DAILY, "checks", 1)
+    monkeypatch.setitem(RESERVED, "checks", 0)
+    gid = await grant(service, clock)
+    windows = [
+        Window(due_at=w["due_at"], until=w["until"])
+        for w in [clock.window(10, 60), clock.window(60, 120)]
+    ]
+    await service.goals.create(gid, "静默跟进", "UTC", windows, Budget(notifications=0))
+    clock.advance(10)
+    await service.scan()
+    (goal,) = (await service.goals.snapshot())["goals"]
+    assert goal["checks"][0]["stop_reason"] == "budget_exhausted"
+    assert goal["budget"]["blocked"] == "notifications"
+    clock.advance(50)
+    await service.scan()
+    (goal,) = (await service.goals.snapshot())["goals"]
+    assert goal["state"] == "active"
+    assert goal["budget"]["blocked"] == "shared_checks"
+    assert goal["checks"][1]["budget"]["blocked"] == "shared_checks"
+    clock.advance(60)
+    (goal,) = (await service.goals.snapshot())["goals"]
+    assert goal["state"] == "finished" and goal["stop_reason"] == "missed"
+    assert goal["checks"][1]["budget"]["blocked"] is None
+    assert goal["budget"]["used"] == used(1)
+    assert not await service.pull()
 
 
 @pytest.mark.parametrize(

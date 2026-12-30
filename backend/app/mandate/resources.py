@@ -114,7 +114,7 @@ def public_budget(row) -> dict:
 
 
 async def read_budget(db: aiosqlite.Connection, goal_id: str, now: datetime) -> dict:
-    """在目标快照中优先呈现永久耗尽，其次呈现当前暂缓的原因。"""
+    """达成或耗尽初检额度优先。当前阻塞优先于旧窗口的提醒或重查额度。"""
     rows = await db.execute_fetchall(
         "SELECT b.*, (SELECT CASE WHEN m.stop_reason!='satisfied' "
         "OR m.stop_reason IS NULL THEN u.blocked END FROM mandate_budget_members a "
@@ -124,7 +124,7 @@ async def read_budget(db: aiosqlite.Connection, goal_id: str, now: datetime) -> 
         "m.stop_reason='budget_exhausted' OR "
         "(m.state!='finished' AND m.until>? AND u.blocked IS NOT NULL)) "
         "ORDER BY (m.stop_reason IS 'satisfied') DESC,(u.blocked IS 'checks') DESC,"
-        "(m.state='finished') DESC,m.until,m.id LIMIT 1) AS blocked "
+        "(m.state!='finished') DESC,m.until DESC,m.id LIMIT 1) AS blocked "
         "FROM mandate_budgets b WHERE b.owner=?",
         (now.isoformat(), goal_id),
     )
@@ -147,6 +147,8 @@ async def shared_budget(db: aiosqlite.Connection, now: datetime) -> dict:
 
 def attach_budget(result: dict) -> None:
     """清除内部账户字段，目标构造中的成员待统一绑定。"""
+    if result["state"] == "finished" and str(result["blocked"]).startswith("shared_"):
+        result["blocked"] = None
     if result.pop("owner") is not None:
         result["budget"] = public_budget(result)
     for name in DAILY:

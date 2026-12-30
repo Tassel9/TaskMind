@@ -81,10 +81,7 @@ class MandateGoals:
 
     async def snapshot(self) -> dict:
         """桌面一次读事务内查看所有时点、目标终态和当日额度。"""
-        async with aiosqlite.connect(self.store.store.database) as db:
-            db.row_factory = aiosqlite.Row
-            await db.execute("BEGIN")
-            now = self.store.clock()
+        async with self.store.current_snapshot() as (db, now):
             checks = await self.store.current(db)
             return {
                 "mandates": checks,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -139,11 +140,43 @@ class MandateStore:
             db.row_factory = aiosqlite.Row
             return await shared_budget(db, self.clock())
 
-    async def list(self, *, opportunities: bool = False) -> list[dict[str, Any]]:
+    @staticmethod
+    async def _close_elapsed(db, stamp):
+        await db.execute(
+            _END + " WHERE state!='finished' AND until<=? AND grant_id IN "
+            "(SELECT id FROM connector_grants WHERE expires_at<=?)",
+            ("expired", stamp, stamp, stamp),
+        )
+        await db.execute(
+            _END + " WHERE state!='finished' AND until<=?",
+            ("missed", stamp, stamp),
+        )
+
+    @asynccontextmanager
+    async def current_snapshot(self):
+        """唤醒后桌面可能早于扫描器读取。仅在存在过窗项时进入写事务。"""
         async with aiosqlite.connect(self.store.database) as db:
             db.row_factory = aiosqlite.Row
-            if not opportunities:
+            await db.execute("BEGIN")
+            now = self.clock()
+            if not await db.execute_fetchall(
+                "SELECT 1 FROM mandate_checks WHERE state!='finished' AND until<=? "
+                "LIMIT 1",
+                (now.isoformat(),),
+            ):
+                yield db, now
+                return
+        async with self.store.transaction() as db:
+            now = self.clock()
+            await self._close_elapsed(db, now.isoformat())
+            yield db, now
+
+    async def list(self, *, opportunities: bool = False) -> list[dict[str, Any]]:
+        if not opportunities:
+            async with self.current_snapshot() as (db, _):
                 return await self.current(db)
+        async with aiosqlite.connect(self.store.database) as db:
+            db.row_factory = aiosqlite.Row
             # 包含从未唤醒、约定之后才改约的旧版本。提前取消的约定不入分母。
             rows = await db.execute_fetchall(
                 _HISTORY + " WHERE due_at<=? AND "
@@ -345,10 +378,7 @@ class MandateStore:
         async with self.store.transaction() as db:
             now = self.clock()
             stamp = now.isoformat()
-            await db.execute(
-                _END + " WHERE state!='finished' AND until<=?",
-                ("missed", stamp, stamp),
-            )
+            await self._close_elapsed(db, stamp)
             rows = await db.execute_fetchall(
                 "SELECT m.id,m.version,COALESCE(g.connection_id,m.grant_id) source,"
                 "CASE WHEN m.provider!='delivery' THEN m.until END read_until "
@@ -551,9 +581,13 @@ class MandateStore:
                     row["version"],
                 ),
             )
-            if dispatch and not satisfied:
+            if not satisfied:
                 updated = await self._get(db, row["id"], row["version"])
-                return await self._dispatch(db, updated, datetime.fromisoformat(stamp))
+                now = datetime.fromisoformat(stamp)
+                if dispatch:
+                    return await self._dispatch(db, updated, now)
+                # 静默委托不等待桌面领取。这里只预检，实际投递时才扣提醒额度。
+                await self._afford(db, updated, now, "notifications", preview=True)
 
     async def take(self, expected: str | None = None) -> dict[str, Any] | None:
         """返回一条待交付通知或一个重查认领。先提交送达未知，再向桌面返回。"""
@@ -561,10 +595,7 @@ class MandateStore:
             # 一次轮询先清掉超窗项。到期早的待发项优先，重查只取原通知。
             now = self.clock()
             stamp = now.isoformat()
-            await db.execute(
-                _END + " WHERE state='pending' AND until<=?",
-                ("missed", stamp, stamp),
-            )
+            await self._close_elapsed(db, stamp)
             rows = await db.execute_fetchall(
                 "SELECT m.* FROM mandate_checks m "
                 + ACCOUNT_JOIN
