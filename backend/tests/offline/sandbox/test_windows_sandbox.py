@@ -167,6 +167,7 @@ def test_abrupt_launcher_death_reaps_all_processes(tmp_path, probe, mode):
             if line == "child_error 5":
                 # Some LPAC configurations disallow child creation altogether.
                 assert mode == "tree" and proc.wait(timeout=3) == 5
+                print("LPAC denied child creation (5), two-level cleanup untested")
                 return
             ids = [int(value) for value in line.split()]
             assert len(ids) == (2 if mode == "tree" else 1), line
@@ -179,6 +180,7 @@ def test_abrupt_launcher_death_reaps_all_processes(tmp_path, probe, mode):
             for handle in handles:
                 assert kernel.WaitForSingleObject(ctypes.c_void_p(handle), 3000) == 0
                 kernel.CloseHandle(ctypes.c_void_p(handle))
+            print(f"Confirmed shutdown of {len(handles)} sandbox process(es)")
         finally:
             proc.kill()
             proc.communicate(timeout=5)
