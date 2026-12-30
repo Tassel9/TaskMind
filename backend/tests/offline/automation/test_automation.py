@@ -10,10 +10,13 @@ Scheduler 不再直接启动 Run —— 用 FakeConversationService 记录 dispa
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from apscheduler.events import EVENT_JOB_EXECUTED
 
 from app.automation.models import (
     AutomationStatus,
@@ -270,6 +273,60 @@ async def test_pause_resume_cancel_lifecycle(make_scheduler) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("count", [49, 50, 51, 100])
+async def test_start_restores_all_active_beyond_display_limit(
+    make_scheduler,
+    count,
+) -> None:
+    store, scheduler, service = await make_scheduler()
+    when = _future()
+    schedule = Schedule(kind=ScheduleKind.ONCE, run_at=when)
+
+    async def create():
+        return await store.create(
+            title="提醒",
+            prompt="执行",
+            conversation_id="conv-1",
+            schedule=schedule,
+            next_run_at=when,
+        )
+
+    active = [await create() for _ in range(count)]
+    for status in (
+        AutomationStatus.PAUSED,
+        AutomationStatus.CANCELLED,
+        AutomationStatus.COMPLETED,
+    ):
+        inactive = await create()
+        await store.update_status(inactive.id, status)
+
+    await scheduler.start()
+    assert len(await scheduler.list(status=AutomationStatus.ACTIVE)) == min(count, 50)
+    assert len(await store.list(limit=3)) == 3
+    jobs = scheduler._scheduler.get_jobs()
+    assert {job.id for job in jobs} == {f"automation-{item.id}" for item in active}
+    assert service.dispatched == []
+
+
+async def test_restart_keeps_future_interval_deadline(make_scheduler) -> None:
+    store, scheduler, service = await make_scheduler()
+    deadline = datetime.now(UTC) + timedelta(minutes=7)
+    automation = await store.create(
+        title="每小时总结",
+        prompt="总结",
+        conversation_id="conv-1",
+        schedule=Schedule(kind=ScheduleKind.INTERVAL, interval_seconds=3600),
+        next_run_at=deadline,
+    )
+
+    await scheduler.start()
+    job = scheduler._scheduler.get_job(f"automation-{automation.id}")
+    assert job is not None
+    assert job.next_run_time == deadline
+    assert (await store.require(automation.id)).next_run_at == deadline
+    assert service.dispatched == []
+
+
 async def test_restart_reloads_active_automations(tmp_path) -> None:
     store = SQLiteAutomationStore(tmp_path / "taskmind.db")
     await store.initialize()
@@ -374,6 +431,7 @@ async def test_recurring_misfire_does_not_batch_catchup(tmp_path) -> None:
             job for job in jobs if job.id == f"automation-{automation.id}"
         ]
         assert len(automation_jobs) == 1
+        assert automation_jobs[0].next_run_time == updated.next_run_at
     finally:
         await scheduler.shutdown()
 
@@ -418,27 +476,210 @@ async def test_no_overlap_when_previous_run_still_running(make_scheduler) -> Non
 # ---------------------------------------------------------------------------
 
 
-async def test_dispatch_failure_does_not_crash_scheduler(make_scheduler) -> None:
+@asynccontextmanager
+async def _wait_for_job(scheduler):
+    """让 APScheduler 消费 DateTrigger，等调度回调退出后再检查队列。"""
+    finished = asyncio.Event()
+
+    def on_executed(event):
+        finished.set()
+
+    scheduler._scheduler.add_listener(on_executed, EVENT_JOB_EXECUTED)
+    try:
+        yield
+        await asyncio.wait_for(finished.wait(), timeout=5)
+    finally:
+        scheduler._scheduler.remove_listener(on_executed)
+
+
+async def _run_due_job(scheduler, schedule):
+    async with _wait_for_job(scheduler):
+        return await scheduler.create_automation(
+            title="到期",
+            prompt="执行",
+            conversation_id="conv-1",
+            schedule=schedule,
+            next_run_at=datetime.now(UTC),
+        )
+
+
+@pytest.mark.parametrize("started", [False, True], ids=["before-run", "after-start"])
+@pytest.mark.parametrize("kind", [ScheduleKind.INTERVAL, ScheduleKind.CRON])
+async def test_dispatch_error_registers_one_future_job(
+    make_scheduler,
+    kind,
+    started,
+    monkeypatch,
+) -> None:
     store, scheduler, service = await make_scheduler()
-    schedule = Schedule(
-        kind=ScheduleKind.INTERVAL,
-        interval_seconds=3600,
-        timezone="UTC",
-    )
-    automation = await scheduler.create_automation(
-        title="失败任务",
+    await scheduler.start()
+    attempts = []
+
+    async def fail(*, trigger, on_run_started, **kwargs):
+        attempts.append(trigger)
+        if started:
+            await on_run_started("run-started")
+        raise RuntimeError("dispatch failed")
+
+    monkeypatch.setattr(service, "dispatch", fail)
+    now = datetime.now(UTC)
+    if kind is ScheduleKind.INTERVAL:
+        schedule = Schedule(kind=kind, interval_seconds=3600)
+    else:
+        deadline = (now + timedelta(hours=2)).replace(minute=0, second=0, microsecond=0)
+        schedule = Schedule(kind=kind, cron_expr=f"0 {deadline.hour} * * *")
+
+    automation = await _run_due_job(scheduler, schedule)
+    updated = await store.require(automation.id)
+    assert len(attempts) == 1
+    assert updated.status is AutomationStatus.ACTIVE
+    assert updated.last_run_id == ("run-started" if started else None)
+    assert updated.last_run_at == (attempts[0].triggered_at if started else None)
+    jobs = scheduler._scheduler.get_jobs()
+    assert len(jobs) == 1
+    assert jobs[0].id == f"automation-{automation.id}"
+    assert jobs[0].next_run_time == updated.next_run_at
+    if kind is ScheduleKind.INTERVAL:
+        assert now + timedelta(hours=1) <= updated.next_run_at
+        assert updated.next_run_at <= datetime.now(UTC) + timedelta(hours=1)
+    else:
+        assert updated.next_run_at == deadline
+
+
+async def test_cron_at_exact_boundary_advances_past_current_tick(
+    make_scheduler,
+) -> None:
+    store, scheduler, _ = await make_scheduler()
+    tick = datetime.now(UTC).replace(second=0, microsecond=0)
+    automation = await store.create(
+        title="每分钟",
         prompt="执行",
         conversation_id="conv-1",
-        schedule=schedule,
-        next_run_at=_future(hours=1),
+        schedule=Schedule(kind=ScheduleKind.CRON, cron_expr="* * * * *"),
+        next_run_at=tick,
     )
+    assert scheduler._next_future(automation, tick) == tick + timedelta(minutes=1)
 
+
+@pytest.mark.parametrize(
+    "status", [AutomationStatus.PAUSED, AutomationStatus.CANCELLED]
+)
+@pytest.mark.parametrize("stage", ["before-run", "after-start", "success"])
+async def test_dispatch_respects_inflight_stop(
+    make_scheduler,
+    status,
+    stage,
+    monkeypatch,
+) -> None:
+    store, scheduler, service = await make_scheduler()
+    await scheduler.start()
+    stop = scheduler.pause if status is AutomationStatus.PAUSED else scheduler.cancel
+
+    async def dispatch(*, trigger, on_run_started, **kwargs):
+        if stage != "before-run":
+            await on_run_started("run-started")
+        await stop(trigger.automation_id)
+        if stage == "success":
+            return _FakeDispatch("run-started")
+        raise RuntimeError("dispatch failed")
+
+    monkeypatch.setattr(service, "dispatch", dispatch)
+    automation = await _run_due_job(
+        scheduler, Schedule(kind=ScheduleKind.INTERVAL, interval_seconds=3600)
+    )
+    updated = await store.require(automation.id)
+    assert updated.status is status
+    assert updated.next_run_at == (
+        automation.next_run_at if stage == "before-run" else None
+    )
+    assert scheduler._scheduler.get_jobs() == []
+
+
+@pytest.mark.parametrize("action", ["pause", "cancel", "shutdown"])
+async def test_stop_between_deadline_write_and_job_registration(
+    make_scheduler,
+    action,
+    monkeypatch,
+) -> None:
+    store, scheduler, service = await make_scheduler()
+    await scheduler.start()
     service.fail_on_dispatch = True
-    await scheduler._job_func(automation.id)()
-    service.fail_on_dispatch = False
+    set_next_run_at = store.set_next_run_at
 
-    await scheduler._trigger(automation.id)
-    assert len(service.dispatched) == 1
+    async def write_then_stop(automation_id, next_run_at):
+        updated = await set_next_run_at(automation_id, next_run_at)
+        if action == "shutdown":
+            await scheduler.shutdown()
+        else:
+            await getattr(scheduler, action)(automation_id)
+        return updated
+
+    monkeypatch.setattr(store, "set_next_run_at", write_then_stop)
+    automation = await _run_due_job(
+        scheduler, Schedule(kind=ScheduleKind.INTERVAL, interval_seconds=3600)
+    )
+    assert automation.id not in scheduler._job_ids
+    assert scheduler._scheduler.get_jobs() == []
+
+
+@pytest.mark.parametrize("started", [False, True], ids=["before-run", "after-start"])
+async def test_once_dispatch_error_never_registers_a_cycle(
+    make_scheduler,
+    started,
+) -> None:
+    service = CrashAfterStartService() if started else FakeConversationService()
+    service.fail_on_dispatch = True
+    store, scheduler, _ = await make_scheduler(service)
+    await scheduler.start()
+    automation = await _run_due_job(
+        scheduler, Schedule(kind=ScheduleKind.ONCE, run_at=datetime.now(UTC))
+    )
+    updated = await store.require(automation.id)
+    assert updated.last_run_id == ("run-crash" if started else None)
+    assert updated.next_run_at == (None if started else automation.next_run_at)
+    assert scheduler._scheduler.get_jobs() == []
+    await scheduler.shutdown()
+
+    # 同一份 SQLite 重启后，只有尚未创建 Run 的一次性任务会补跑。
+    reopened, restarted, retry_service = await make_scheduler()
+    if started:
+        await restarted.start()
+    else:
+        async with _wait_for_job(restarted):
+            await restarted.start()
+    completed = await reopened.require(automation.id)
+    assert completed.status is AutomationStatus.COMPLETED
+    assert completed.last_run_id == ("run-crash" if started else "run-1")
+    assert len(retry_service.dispatched) == (0 if started else 1)
+    assert restarted._scheduler.get_jobs() == []
+
+
+async def test_dispatch_failure_does_not_crash_scheduler(make_scheduler) -> None:
+    store, scheduler, service = await make_scheduler()
+    await scheduler.start()
+    automation = await _run_due_job(
+        scheduler, Schedule(kind=ScheduleKind.INTERVAL, interval_seconds=3600)
+    )
+    first = await store.require(automation.id)
+    service.finish_run(first.last_run_id)
+    job_id = f"automation-{automation.id}"
+
+    # 提前唤醒已注册的 job，验证上次 Run 记录在失败后保留，下一次还能投递。
+    service.fail_on_dispatch = True
+    async with _wait_for_job(scheduler):
+        scheduler._scheduler.modify_job(job_id, next_run_time=datetime.now(UTC))
+    failed = await store.require(automation.id)
+    assert failed.last_run_id == first.last_run_id == "run-1"
+    assert failed.last_run_at == first.last_run_at
+    assert failed.next_run_at > datetime.now(UTC)
+    assert scheduler._scheduler.get_job(job_id).next_run_time == failed.next_run_at
+
+    service.fail_on_dispatch = False
+    async with _wait_for_job(scheduler):
+        scheduler._scheduler.modify_job(job_id, next_run_time=datetime.now(UTC))
+    assert len(service.dispatched) == 2
+    assert service.dispatched[-1]["trigger"].scheduled_for == failed.next_run_at
+    assert (await store.require(automation.id)).last_run_id == "run-2"
 
 
 # ---------------------------------------------------------------------------
@@ -716,8 +957,6 @@ def _integration_result():
 
 
 async def test_scheduler_auto_triggers_without_manual_trigger(tmp_path) -> None:
-    import asyncio
-
     from app.context import SQLiteConversationSummaryStore
     from app.conversation.service import ConversationService
     from app.conversation.store import SQLiteConversationStore

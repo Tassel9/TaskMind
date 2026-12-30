@@ -174,6 +174,21 @@ class SQLiteAutomationStore:
             rows = await cursor.fetchall()
         return tuple(_automation_from_row(row) for row in rows)
 
+    async def list_active(self) -> tuple[Automation, ...]:
+        """启动恢复需要全部 ACTIVE 记录，独立于展示列表的分页。"""
+
+        async with self._connect() as database:
+            cursor = await database.execute(
+                """
+                SELECT * FROM automations
+                WHERE status = ?
+                ORDER BY updated_at DESC
+                """,
+                (AutomationStatus.ACTIVE.value,),
+            )
+            rows = await cursor.fetchall()
+        return tuple(_automation_from_row(row) for row in rows)
+
     async def list_for_conversation(
         self,
         conversation_id: str,
@@ -249,18 +264,21 @@ class SQLiteAutomationStore:
         automation_id: str,
         next_run_at: datetime,
     ) -> Automation:
-        """仅更新下一次触发时间（不改状态，用于重启恢复时重新校准计划）。"""
+        """仅推进仍处于 ACTIVE 的计划，保留已记录的 Run 信息。"""
 
         async with self._connect() as database:
-            await database.execute("BEGIN IMMEDIATE")
-            await _require_row(database, automation_id)
             await database.execute(
                 """
                 UPDATE automations
                 SET next_run_at = ?, updated_at = ?
-                WHERE id = ?
+                WHERE id = ? AND status = ?
                 """,
-                (next_run_at.astimezone(UTC).isoformat(), _now(), automation_id),
+                (
+                    next_run_at.astimezone(UTC).isoformat(),
+                    _now(),
+                    automation_id,
+                    AutomationStatus.ACTIVE.value,
+                ),
             )
             await database.commit()
         return await self.require(automation_id)
