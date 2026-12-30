@@ -1,0 +1,58 @@
+name: Windows issue verification
+
+on:
+  push:
+    branches: [verify/windows-receipts-7-15]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Issue ${{ matrix.issue }} on Windows
+    strategy:
+      fail-fast: false
+      matrix:
+        issue: [7, 15]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PYTHONUTF8: "1"
+      PYTHON_DOTENV_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install repository test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Skills and Task Store, including all four symlink boundaries
+        if: matrix.issue == 7
+        run: >-
+          python -m pytest -vv -rs
+          tests/offline/skills/test_skills.py
+          tests/offline/task/test_task_store.py
+      - name: Budget, abrupt process exit, restart and late receipts
+        if: ${{ !cancelled() && matrix.issue == 7 }}
+        run: >-
+          python -m pytest -sv -rs tests/eval/issue7_recovery.py
+          tests/offline/run/test_shared_budget.py
+          tests/offline/run/test_run_budget.py
+          tests/offline/run/test_run_usage.py
+      - name: Publication constraints and input receipts
+        if: matrix.issue == 15
+        run: >-
+          python -m pytest -v -rs
+          tests/offline/verification/test_csv_sum.py
+          tests/offline/computer/test_input_verification.py
+          tests/offline/task/test_dependencies.py
+      - name: Native UI Automation in the fixture's own Windows controls
+        if: ${{ !cancelled() && matrix.issue == 15 }}
+        env:
+          FIXTURE_RUNNER_KIND: ${{ runner.environment }}
+        run: python -m tests.eval.windows_receipt_check
