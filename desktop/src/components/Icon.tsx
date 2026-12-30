@@ -13,6 +13,7 @@ import {
   ExternalLink,
   FileText,
   ListChecks,
+  Mail,
   MessageSquare,
   Monitor,
   MoreHorizontal,
@@ -53,6 +54,7 @@ export type IconName =
   | 'panelClose'
   | 'panelOpen'
   | 'file'
+  | 'mail'
   | 'close'
   | 'pause'
   | 'agent'
@@ -81,6 +83,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   panelClose: PanelLeftClose,
   panelOpen: PanelLeftOpen,
   file: FileText,
+  mail: Mail,
   close: X,
   pause: Pause,
   agent: Bot,

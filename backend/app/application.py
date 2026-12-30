@@ -53,6 +53,7 @@ from app.computer import (
     ComputerSessionManager,
     register_computer_tools,
 )
+from app.connectors.service import ConnectorService
 from app.context import (
     ContextManager,
     ContextSettings,
@@ -74,6 +75,7 @@ from app.evidence import (
     SQLiteEvidenceStore,
     register_evidence_tools,
 )
+from app.mandate import MandateService
 from app.mcp import (
     DEFAULT_MCP_CONFIG_PATH,
     MCPClientManager,
@@ -256,6 +258,8 @@ class Application:
         self.database = Path(database).expanduser().resolve()
         self.tasks_dir = Path(tasks_dir).expanduser().resolve()
         self.workspace_root = workspace_root_path(workspace_root)
+        self.connectors = ConnectorService(self.database, self.workspace_root)
+        self.mandates = MandateService(self.connectors)
         self._database_owner: DatabaseOwner
         self._shutdown_task: asyncio.Task[None] | None = None
         self._lifecycle_lock = asyncio.Lock()
@@ -408,6 +412,8 @@ class Application:
         database = self.database
         conversation_store = SQLiteConversationStore(database)
         await conversation_store.initialize()
+        await self.connectors.initialize()
+        await self.mandates.initialize()
         evidence_store = SQLiteEvidenceStore(database)
         await evidence_store.initialize()
         summary_store = SQLiteConversationSummaryStore(database)
@@ -729,9 +735,11 @@ class Application:
         if subagents is not None:
             await subagents.start()
         try:
+            await self.mandates.start()
             await automation_scheduler.start()
         except BaseException:
             await automation_scheduler.shutdown()
+            await self.mandates.stop()
             if subagents is not None:
                 await subagents.close()
             raise
@@ -850,7 +858,11 @@ class Application:
             assert manager is not None and self.automation_scheduler is not None
             # 拒绝新运行，等已经通过入口、尚在落库的运行登记到活动集合。
             await manager.stop_accepting()
-            await self.automation_scheduler.shutdown()
+            stopped = await asyncio.gather(
+                self.automation_scheduler.shutdown(),
+                self.mandates.stop(),
+                return_exceptions=True,
+            )
 
             async def drain(run_id: str) -> None:
                 await manager.interrupt(run_id)
@@ -861,6 +873,9 @@ class Application:
                 return_exceptions=True,
             )
             # 入口未能关闭或仍有人在写库时保留执行权，下一次 close 可重试。
+            for result in stopped:
+                if isinstance(result, BaseException):
+                    raise result
             if manager.active_run_ids:
                 raise RuntimeError("仍有运行未结束，请重试关闭")
             try:
@@ -876,6 +891,7 @@ class Application:
         # 先 drain post-run 后台任务（可能仍在用模型 registry / memory store），
         # 避免 event loop 关闭时遗留 pending task；有界等待，超时后 cancel。
         await self.post_run_processor.close()
+        self.connectors.close()
         if self.subagent_supervisor is not None:
             await self.subagent_supervisor.close()
             self.subagent_supervisor = None

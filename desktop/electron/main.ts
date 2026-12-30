@@ -1,12 +1,14 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Notification,
   screen,
   shell,
 } from 'electron'
 import path from 'node:path'
+import { attachDesktopSession } from './desktopSession'
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? 'http://127.0.0.1:5173'
 const NOTIFICATION_KINDS = new Set(['approval', 'run', 'artifact'])
@@ -133,6 +135,7 @@ function createWindow(): void {
     },
   })
   mainWindow = win
+  attachDesktopSession(win, DEV_SERVER_URL)
 
   if (!app.isPackaged) {
     void win.loadURL(DEV_SERVER_URL)
@@ -165,6 +168,44 @@ ipcMain.handle('taskmind:open-external', async (_event, url: unknown) => {
   if (typeof url !== 'string' || !isHttpUrl(url)) return false
   await shell.openExternal(url)
   return true
+})
+
+ipcMain.handle('taskmind:pick-workspace-file', async (event, root: unknown) => {
+  const win = mainWindow
+  if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+      event.senderFrame !== win.webContents.mainFrame ||
+      typeof root !== 'string' || !path.isAbsolute(root) || /^[\\/]{2}/.test(root)) {
+    throw new Error('无效的本地工作区。')
+  }
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: '选择工作区内要核对的文件',
+    defaultPath: root,
+    properties: ['openFile', 'dontAddToRecent'],
+  })
+  if (canceled || !filePaths.length) return null
+  const relative = path.relative(root, filePaths[0])
+  if (!relative || relative === '..' || relative.startsWith('..' + path.sep) ||
+      path.isAbsolute(relative)) {
+    throw new Error('请选择工作区内的文件。')
+  }
+  return relative.split(path.sep).join('/')
+})
+
+// 只在系统报告展示后确认。超时或平台不支持时保留投递未知。
+ipcMain.handle('taskmind:show-reminder', (event, title: unknown, body: unknown) => {
+  if (event.sender !== mainWindow?.webContents || !Notification.isSupported()
+      || typeof title !== 'string' || typeof body !== 'string') return false
+  return new Promise<boolean>(resolve => {
+    const notification = new Notification({
+      title: title.slice(0, MAX_NOTIFICATION_TITLE),
+      body: body.slice(0, MAX_NOTIFICATION_BODY),
+    })
+    const timer = setTimeout(() => resolve(false), 5000)
+    notification.once('show', () => { clearTimeout(timer); resolve(true) })
+    notification.once('failed', () => { clearTimeout(timer); resolve(false) })
+    notification.on('click', showMainWindow)
+    notification.show()
+  })
 })
 
 ipcMain.on('taskmind:notify', (_event, payload: unknown) => {
