@@ -63,13 +63,36 @@ cl.exe /nologo /O1 /MT tests/fixtures/sandbox_probe.c /Fe:$env:TASKMIND_TEST_PRO
 .\.venv\Scripts\python.exe -m pytest -q -rs -s tests/offline/sandbox/test_windows_sandbox.py `
   tests/offline/sandbox/test_windows_sessions.py tests/offline/extensions/test_isolated_mcp.py `
   tests/offline/extensions/test_mcp_desktop_roundtrip.py tests/offline/extensions/test_extensions_rpc.py `
-  tests/offline/verification/test_sandbox_delivery.py
+  tests/offline/verification/test_sandbox_delivery.py tests/offline/sandbox/test_windows_job_tree.py `
+  tests/offline/extensions/test_mcp_host_trust.py tests/offline/trace/test_process_events.py
 ```
 
-测试中以同一程序在宿主成功连接的本机回环端口作为网络对照。若系统拒绝创建孙进程，测试单独验证拒绝结果。只有允许创建时才检查两层进程的回收。
+网络测试以同一程序在宿主成功连接的本机回环端口作为对照。进程回收分别测量普通用户 Job 和真实 AppContainer。单独复核 [#13](https://github.com/Tassel9/TaskMind/issues/13) 时，保留上面的原生夹具并在 backend 目录运行以下命令。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q -rs -s tests/offline/sandbox/test_windows_job_tree.py `
+  tests/offline/sandbox/test_windows_sandbox.py::test_abrupt_launcher_death_reaps_all_processes `
+  tests/offline/extensions/test_mcp_host_trust.py tests/offline/trace/test_process_events.py
+```
+
+### 两层进程回收与宿主信任范围
+
+2026-12-30 在 Windows build 26300、Python 3.13.5 上使用 Zig 0.13.0 编译仓库原生夹具。Windows 组合回归 101 项通过，其中包括上述 20 项专项。全部输入来自测试夹具和临时数据库。
+
+| 环境 | 停止前 | 实测结果 |
+| --- | --- | --- |
+| 同用户 Job 主动停止 | 父进程派生子进程，两个成员均存活 | 调用生产 `terminate_and_drain`，两个进程均退出，活动计数为 0 |
+| 同用户 Job 启动器被强制终止 | 两个成员均存活，启动器持有唯一 Job 句柄 | 启动器用 `TerminateProcess` 终止自身，两个进程的句柄均收到退出信号。Job 句柄已关闭，无法再查询计数 |
+| 低权限 AppContainer | 仓库的原生测试程序实际进入隔离环境 | 强制终止启动器后单进程退出。两层测试在创建子进程时收到 Windows 错误 5，该环境下的双进程退出尚未实测 |
+
+[同用户测试](../backend/tests/offline/sandbox/test_windows_job_tree.py)复用内置启动器的 `make_job` 和资源上限。父进程先等候加入 Job 再派生子进程，测试核对两者的 Job 归属、PID 和创建时间，持有两个进程句柄后触发停止。[真实隔离测试](../backend/tests/offline/sandbox/test_windows_sandbox.py)始终沿用生产启动器的 AppContainer 令牌和启动时 Job 绑定。两组独立运行。
+
+[宿主 MCP 测试](../backend/tests/offline/extensions/test_mcp_host_trust.py)固定入口脚本，一组用 `importlib.import_module` 动态导入模块，一组导入本地 Python 包。两组各改动一个依赖文件后重启，服务均返回新版本，原启动签名仍有效。将同一个文件作为显式脚本参数加入签名对照后，文件变更触发签名变化。宿主模式应同时核对依赖来源、锁定版本和安装目录写权限。入口摘要不递归解析依赖或系统加载的 DLL。
+
+[事件与存储测试](../backend/tests/offline/trace/test_process_events.py)将合成标记放入 Shell 和 MCP 的历史行。公开事件回放和新写入的结构化 Trace 隐藏标记，SQLite 旧行原文保留。模型自由文本、内部断点和原始证据也可保留标记。证据按所属会话读取，另一会话按相同 ID 读取为空。分享诊断信息时优先使用核对后的公开事件，单独检查自由文本，避免附带原始数据库。
 
 ## 内置沙箱恢复记录
 
 2026-12-30 恢复 [a18c81e 的内置实现](https://github.com/Tassel9/TaskMind/tree/a18c81e3d6471edbf3fc8511dd1c362b6c401ea1/backend/app/sandbox)。Shell 与隔离 MCP 直接使用 Windows AppContainer 和 Job Object。升级时重启已有后端进程，原有审批和 MCP 配置继续生效。此前的[外部引擎试用记录](https://github.com/Tassel9/TaskMind/blob/36ab319a4a8bcf3a7178d9e4a537c7744853cb08/docs/sandbox.md#开源后端迁移记录)保存在历史版本。
 
-[Windows 专项回归](../.github/workflows/windows-sandbox.yml)保留了中文含空格路径的读写测试，以及命令失败时保留错误信息并拒绝导入的测试。恢复后本机 83 项通过，含原生 MCP 重启、回环网络对照和强制终止。系统拒绝创建孙进程（错误 5），两层进程同时运行后的回收继续由 [#13](https://github.com/Tassel9/TaskMind/issues/13) 跟踪。
+[Windows 专项回归](../.github/workflows/windows-sandbox.yml)保留了中文含空格路径的读写测试，以及命令失败时保留错误信息并拒绝导入的测试。恢复时本机 83 项通过，含原生 MCP 重启、回环网络对照和强制终止。后续的[两层进程回收与宿主信任范围](#两层进程回收与宿主信任范围)按运行环境分别列出。

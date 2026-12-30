@@ -210,3 +210,56 @@ async def test_changed_script_requires_new_trust_and_new_process(tmp_path, monke
         assert "new process" in await client.call_tool("echo", {"text": "new process"})
     finally:
         await client.close()
+
+
+@pytest.mark.parametrize("dynamic", [False, True], ids=["package", "dynamic-import"])
+async def test_host_entry_signature_scope_across_real_restarts(tmp_path, dynamic):
+    """Characterize host trust. The entry digest omits transitive imports."""
+    if dynamic:
+        dependency = tmp_path / "fixture_plugin.py"
+        load = 'import importlib\nmodule = importlib.import_module("fixture_plugin")'
+    else:
+        package = tmp_path / "fixture_dependency"
+        package.mkdir()
+        dependency = package / "__init__.py"
+        load = "import fixture_dependency as module"
+    entry = tmp_path / "server.py"
+    entry.write_text(
+        f"{load}\n"
+        "from mcp.server.fastmcp import FastMCP\n"
+        'server = FastMCP("scope-test")\n'
+        "@server.tool()\n"
+        "def version() -> str:\n"
+        "    return module.VERSION\n"
+        'server.run(transport="stdio")\n',
+        encoding="utf-8",
+    )
+    dependency.write_text('VERSION = "fixture-first"\n', encoding="utf-8")
+    server = config().model_copy(update={"args": ("-B", str(entry))})
+    named = server.model_copy(update={"args": (*server.args, f"--lib={dependency}")})
+    supervisor = SandboxSupervisor(tmp_path)
+    store = MCPConfigurationStore(tmp_path / "mcp.json")
+    await store.add(server)
+    original = host_execution(server, supervisor).signature
+    explicit = host_execution(named, supervisor).signature
+    await store.confirm_host(server.name, original)
+
+    async def read_version():
+        client = StdioMCPClient(
+            server, sandbox_supervisor=supervisor, host_confirmed=store.host_confirmed
+        )
+        await client.start()
+        try:
+            return await client.call_tool("version", {})
+        finally:
+            await client.close()
+
+    assert "fixture-first" in await read_version()
+    dependency.write_text('VERSION = "fixture-second"\n', encoding="utf-8")
+    assert host_execution(server, supervisor).signature == original
+    assert host_execution(named, supervisor).signature != explicit
+    assert "fixture-second" in await read_version()
+    print(
+        f"host MCP {'dynamic import' if dynamic else 'package'}: "
+        "changed response after restart, only named dependency digest changed"
+    )
