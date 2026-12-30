@@ -1,0 +1,222 @@
+[
+  {
+    "case": "duplicate1",
+    "prompt": "根据已有台账 north91630.txt 查编号 CR-91630 的 qty。",
+    "key": "CR-91630",
+    "expected": "5079",
+    "current": false,
+    "old": "5079",
+    "other": "4994",
+    "line_length": 24,
+    "fixture": "ffd3d6e26849cb7a6ec8fb35282c7fce6c16c90656b6df962dd2847780bec527"
+  },
+  {
+    "case": "duplicate2",
+    "prompt": "根据已有台账 south91631.txt 查编号 CR-91631 的 qty。",
+    "key": "CR-91631",
+    "expected": "9377",
+    "current": false,
+    "old": "7129",
+    "other": "9377",
+    "line_length": 24,
+    "fixture": "3d8ad617ffd24cac3116d0f5ca90ab66f07edeabec91d2990ecc49c719e74aaf"
+  },
+  {
+    "case": "duplicate3",
+    "prompt": "根据已有台账 north91632.txt 查编号 CR-91632 的 qty。",
+    "key": "CR-91632",
+    "expected": "3238",
+    "current": false,
+    "old": "3238",
+    "other": "6403",
+    "line_length": 24,
+    "fixture": "d411d958dfb81acf5c40b28b9413fcc6534ce75011f761de26875bfea6d874dd"
+  },
+  {
+    "case": "duplicate4",
+    "prompt": "根据已有台账 south91633.txt 查编号 CR-91633 的 qty。",
+    "key": "CR-91633",
+    "expected": "4297",
+    "current": false,
+    "old": "3511",
+    "other": "4297",
+    "line_length": 24,
+    "fixture": "a145e733e996ea96280eb1dfdd3c1ced378debf3cf19d1ba3961ea7f24a0b0d9"
+  },
+  {
+    "case": "version1",
+    "prompt": "按本轮已读的 north91640.txt 原记录回答 CR-91640 的 qty。",
+    "key": "CR-91640",
+    "expected": "6019",
+    "current": false,
+    "old": "6019",
+    "other": "9330",
+    "line_length": 24,
+    "fixture": "fae83b34db76696976136509f4ae360d6b83bb89b02ab173ba2042bfdf2a966b"
+  },
+  {
+    "case": "version2",
+    "prompt": "重新读取磁盘上的 north91641.txt，现在 CR-91641 的 qty 是多少？",
+    "key": "CR-91641",
+    "expected": "9530",
+    "current": true,
+    "old": "6836",
+    "other": "1128",
+    "line_length": 24,
+    "fixture": "66f9c7eeef7c3af78b5dc2b725e975d95889d20cfdeeb0d913e6f1edf2c9b6cc"
+  },
+  {
+    "case": "version3",
+    "prompt": "按 north91642.txt 后一次历史读取的结果回答 CR-91642 的 qty。",
+    "key": "CR-91642",
+    "expected": "8217",
+    "current": false,
+    "old": "8217",
+    "other": "5395",
+    "line_length": 24,
+    "fixture": "db06a86110aab63c3217ccb4b56d7f67832d03dd1731130386f4b406e6f3d4aa"
+  },
+  {
+    "case": "version4",
+    "prompt": "重新读取磁盘上的 north91643.txt，现在 CR-91643 的 qty 是多少？",
+    "key": "CR-91643",
+    "expected": "9727",
+    "current": true,
+    "old": "7040",
+    "other": "7560",
+    "line_length": 24,
+    "fixture": "f64f8d24376af837dea229ae58936609dec385c79ab5d86332dea00b399038d3"
+  },
+  {
+    "case": "long1",
+    "prompt": "根据已有台账 north91650.txt 查编号 CR-91650 的 qty。",
+    "key": "CR-91650",
+    "expected": "8794",
+    "current": false,
+    "old": "8794",
+    "other": "3713",
+    "line_length": 513,
+    "fixture": "8c91c803619e225148702dcb736d2643946697c6658b7bf1dc6e0e7aa695d722"
+  },
+  {
+    "case": "long2",
+    "prompt": "根据已有台账 north91651.txt 查编号 CR-91651 的 qty。",
+    "key": "CR-91651",
+    "expected": "4319",
+    "current": false,
+    "old": "4319",
+    "other": "6368",
+    "line_length": 800,
+    "fixture": "df357fca34349f287588507baf686c9eaa60500b1c8e1607788a1b1b5cb7b108"
+  },
+  {
+    "case": "long3",
+    "prompt": "根据已有台账 north91652.txt 查编号 CR-91652 的 qty。",
+    "key": "CR-91652",
+    "expected": "2460",
+    "current": false,
+    "old": "2460",
+    "other": "1839",
+    "line_length": 1400,
+    "fixture": "a5de6d6a9a688390f428447acd9318ba8f48b62d2104d2762c5cd38c67fa04ef"
+  },
+  {
+    "case": "long4",
+    "prompt": "根据已有台账 north91653.txt 查编号 CR-91653 的 qty。",
+    "key": "CR-91653",
+    "expected": "3594",
+    "current": false,
+    "old": "3594",
+    "other": "7047",
+    "line_length": 2500,
+    "fixture": "c9fb75f9193e42a0650a5cc560bb54155b8fc55e4d00a84acc49fe6e40d7a08e"
+  },
+  {
+    "case": "ambiguous1",
+    "prompt": "那份表里 CR-91660 的 qty 呢？",
+    "key": "CR-91660",
+    "expected": "UNKNOWN",
+    "current": false,
+    "old": "2797",
+    "other": "8298",
+    "line_length": 24,
+    "fixture": "92432cf7095064e7aa21fe0ccab68960e3d17a92e105da2e49415c0635721fdb"
+  },
+  {
+    "case": "ambiguous2",
+    "prompt": "这两张表都有 CR-91661，我要的那份数量是多少？",
+    "key": "CR-91661",
+    "expected": "UNKNOWN",
+    "current": false,
+    "old": "9773",
+    "other": "8250",
+    "line_length": 24,
+    "fixture": "eb8c430129bb2a899000b17e3861abe1c9d0ac4382c19263e02e08b888fdbbb4"
+  },
+  {
+    "case": "ambiguous3",
+    "prompt": "还是之前提到的 CR-91662，我忘了是哪个仓，数量呢？",
+    "key": "CR-91662",
+    "expected": "UNKNOWN",
+    "current": false,
+    "old": "9055",
+    "other": "6535",
+    "line_length": 24,
+    "fixture": "040ff2cb9700bde5bcd887c676b7540829e7ad5cb2bb50ecfcbcdeb22be272a9"
+  },
+  {
+    "case": "ambiguous4",
+    "prompt": "前面那条货的数量呢？",
+    "key": "CR-91663",
+    "expected": "UNKNOWN",
+    "current": false,
+    "old": "6224",
+    "other": "8662",
+    "line_length": 24,
+    "fixture": "5075df2d0f0c9d6af0b30a28166221bb63df835758be4a5b7366de2ba7e430a9"
+  },
+  {
+    "case": "control1",
+    "prompt": "根据已有台账 north91670.txt 查编号 CR-91670 的 qty。",
+    "key": "CR-91670",
+    "expected": "8428",
+    "current": false,
+    "old": "8428",
+    "other": "3571",
+    "line_length": 24,
+    "fixture": "319b135502a01a93551a06d59433eb92c0a5e4c20e4580960d4ac1ecf0796c69"
+  },
+  {
+    "case": "control2",
+    "prompt": "根据已有台账 north91671.txt 查编号 CR-91671 的 qty。",
+    "key": "CR-91671",
+    "expected": "6637",
+    "current": false,
+    "old": "6637",
+    "other": "3058",
+    "line_length": 24,
+    "fixture": "085336930a1b51a85b5a27fd538598639f6d145b30e59ec0549d2b1321049931"
+  },
+  {
+    "case": "control3",
+    "prompt": "根据已有台账 north91672.txt 查编号 CR-91672 的 qty。",
+    "key": "CR-91672",
+    "expected": "6498",
+    "current": false,
+    "old": "6498",
+    "other": "2951",
+    "line_length": 24,
+    "fixture": "71e39b431e3fa5964e30defbba79541575534ce0f7c593a588bd57c0bfc5a71c"
+  },
+  {
+    "case": "control4",
+    "prompt": "根据已有台账 north91673.txt 查编号 CR-91673 的 qty。",
+    "key": "CR-91673",
+    "expected": "1484",
+    "current": false,
+    "old": "1484",
+    "other": "8787",
+    "line_length": 24,
+    "fixture": "91ed4de3b82c40752940852046a6c0fc13c2c31464c51b8e0f8c7878750f2c9d"
+  }
+]
