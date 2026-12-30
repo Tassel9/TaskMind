@@ -1,0 +1,50 @@
+.follow-up, .follow-form, .follow-card, .follow-entry {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.follow-up { margin-top: 12px; }
+.follow-up > .btn { justify-self: start; }
+.follow-card, .follow-form {
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+}
+.follow-form { background: var(--surface-hover); gap: 12px; }
+.follow-entry { border-left: 2px solid var(--accent); padding: 4px 0 4px 12px; gap: 6px; }
+.follow-entry > .follow-actions:first-child { justify-content: space-between; }
+.follow-up p, .follow-up .follow-entry span {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.follow-up [role="alert"] { color: var(--text); border-left: 2px solid currentColor; padding-left: 10px; }
+.follow-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr)); gap: 12px; }
+.follow-fields label, .follow-form > label:not(.follow-check) { display: grid; gap: 4px; min-width: 0; }
+.follow-fields input, .follow-up :is(select, textarea, input[type="text"]) {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  min-width: 0;
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 8px;
+  border-radius: var(--radius-md);
+}
+.follow-check, .follow-actions, .follow-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.follow-tabs { border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+.follow-tabs button {
+  color: var(--text-secondary);
+  font-size: 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 9px 12px;
+  cursor: pointer;
+  background: transparent;
+}
+.follow-tabs button[aria-pressed="true"] { border-color: var(--accent); color: var(--text); font-weight: 600; }

@@ -30,7 +30,9 @@ from app.verification import DeliveryRequirement
 if TYPE_CHECKING:  # 仅类型引用，避免运行时耦合
     from app.approval import SQLiteApprovalStore
 
+from . import occurrences
 from .models import TERMINAL_STATUSES, Run, RunStatus
+from .ownership import DatabaseInUseError, DatabaseOwner, acquire_guard
 from .store import SQLiteRunStore
 
 _STALE_RUN_ERROR = "process restarted; run did not reach a terminal state"
@@ -49,10 +51,18 @@ class RunManager:
         runtime: AgentRuntime,
         approval_store: SQLiteApprovalStore | None = None,
         run_finalizers: Sequence[RunFinalizer] = (),
+        *,
+        database_owner: DatabaseOwner | None = None,
     ) -> None:
         self._run_store = run_store
         self._checkpoint_store = checkpoint_store
         self._runtime = runtime
+        self._database_owner = database_owner
+        self._recovering = False
+        self._starting = 0
+        self._accepting = True
+        self._starts_drained = asyncio.Event()
+        self._starts_drained.set()
         # Run 取消时清理其下无人等待的 PENDING approval（可选注入）。
         self._approval_store = approval_store
         self._run_finalizers = tuple(run_finalizers)
@@ -69,10 +79,49 @@ class RunManager:
     async def initialize(self) -> tuple[Run, ...]:
         """建表并执行启动 reconciliation，返回被修正的陈旧 Run。"""
 
-        await self._run_store.initialize()
-        return await self.reconcile()
+        return await self._recover(initialize=True)
 
     async def reconcile(self) -> tuple[Run, ...]:
+        return await self._recover(initialize=False)
+
+    async def stop_accepting(self) -> None:
+        """关闭入口，等待创建请求登记到活动集合，或等恢复写入结束。"""
+
+        self._accepting = False
+        await self._starts_drained.wait()
+
+    def _guard(self, *, shared: bool) -> DatabaseOwner | None:
+        path = getattr(self._run_store, "database_path", None)
+        if path is None:  # 非文件存储
+            return None
+        return acquire_guard(path, self._database_owner, shared=shared)
+
+    async def _recover(self, *, initialize: bool) -> tuple[Run, ...]:
+        if (
+            not self._accepting
+            or self._recovering
+            or self._starting
+            or self._active_tasks
+        ):
+            return ()
+        try:
+            guard = self._guard(shared=False)
+        except DatabaseInUseError:
+            # 独立使用管理器时，其他执行者仍活跃，不能推断运行已中断。
+            return ()
+        self._recovering = True
+        self._starts_drained.clear()
+        try:
+            if initialize:
+                await self._run_store.initialize()
+            return await self._reconcile_owned()
+        finally:
+            self._recovering = False
+            self._starts_drained.set()
+            if guard is not None:
+                guard.release()
+
+    async def _reconcile_owned(self) -> tuple[Run, ...]:
         """进程重启后的统一 reconciliation（Run 与 Checkpoint 一起处理）。
 
         RUNNING 是进程级事实：进程重启后，当前进程内不可能存在这些 Run 的
@@ -83,8 +132,8 @@ class RunManager:
         1. Checkpoint 层：先把所有遗留 RUNNING Checkpoint 转 INTERRUPTED
            （checkpoint.recover_running 不区分会话，处理全部遗留记录）；
         2. Run 层：
-           - 遗留 PENDING：创建后从未开始执行，进程重启后不可能再启动，
-             也没有 Checkpoint 可恢复 → 直接归入 FAILED 终态；
+           - 遗留 PENDING：已绑定调度认领的交由调度器继续启动原 Run，
+             其余没有执行者的归入 FAILED 终态；
            - 遗留 RUNNING：基于 Checkpoint 事实修正 ——
              * 有 Checkpoint（已转 INTERRUPTED）→ Run 转 INTERRUPTED；
              * Checkpoint 已是 COMPLETED / FAILED → Run 同步为对应终态
@@ -94,28 +143,32 @@ class RunManager:
 
         if self._checkpoint_store is not None:
             await self._checkpoint_store.recover_running()
-        stale_pending = await self._run_store.list_runs(status=RunStatus.PENDING)
+        await self._run_store.requeue_unentered()
         reconciled: list[Run] = []
-        for run in stale_pending:
-            updated = await self._run_store.mark_failed(
-                run.id,
-                error=_STALE_PENDING_ERROR,
-            )
-            reconciled.append(updated)
-        stale = await self._run_store.list_runs(status=RunStatus.RUNNING)
-        for run in stale:
+        async for run in self._run_store.iter_for_recovery():
+            if run.status is RunStatus.PENDING:
+                updated = await self._run_store.mark_failed(
+                    run.id,
+                    error=_STALE_PENDING_ERROR,
+                )
+                reconciled.append(updated)
+                continue
             checkpoint = await self._checkpoint_store.get(run.id)
             if checkpoint is None:
                 updated = await self._run_store.mark_failed(
                     run.id,
                     error=_STALE_RUN_ERROR
-                    + " (no recoverable checkpoint)",
+                    + " (no recoverable checkpoint)"
+                    + (
+                        " automation outcome unknown; not replayed"
+                        if run.source == "automation"
+                        else ""
+                    ),
                 )
             elif checkpoint.status is CheckpointStatus.INTERRUPTED:
                 updated = await self._run_store.mark_interrupted(
                     run.id,
-                    error=_STALE_RUN_ERROR
-                    + " (recoverable checkpoint preserved)",
+                    error=_STALE_RUN_ERROR + " (recoverable checkpoint preserved)",
                 )
             elif checkpoint.status is CheckpointStatus.COMPLETED:
                 updated = await self._run_store.mark_completed(
@@ -167,38 +220,62 @@ class RunManager:
         """
 
         ensure_active()
+        if not self._accepting:
+            raise RuntimeError("RunManager is shutting down")
         if recovery_run_id is None:
             recovery_run_id = recovered_from_run_id
         if recovery_run_id is not None:
             if recovered_from_run_id not in (None, recovery_run_id):
                 raise ValueError("recovery source IDs must match")
             recovered_from_run_id = recovery_run_id
-        run = await self._run_store.create(
-            conversation_id=conversation_id,
-            user_message=user_message,
-            recovered_from_run_id=recovered_from_run_id,
-            source=source,
-            source_id=source_id,
-            scheduled_for=scheduled_for,
-            triggered_at=triggered_at,
-            mode=mode,
-        )
-        await self._run_store.mark_started(run.id)
-        self._scopes[run.id] = RunScope(parent=current_run_scope.get())
-        task = asyncio.create_task(
-            self._execute(
-                run.id,
-                user_message=user_message,
+        if self._recovering:
+            raise DatabaseInUseError("run recovery in progress")
+        guard = self._guard(shared=True)
+        self._starting += 1
+        self._starts_drained.clear()
+        claim_id = occurrences.current_claim.get() if source == "automation" else None
+        ready = asyncio.get_running_loop().create_future() if claim_id else None
+        try:
+            run = await self._run_store.create(
                 conversation_id=conversation_id,
-                history=history,
-                summary_state=summary_state,
-                event_handler=event_handler,
-                recovery_run_id=recovery_run_id,
+                user_message=user_message,
+                recovered_from_run_id=recovered_from_run_id,
+                source=source,
+                source_id=source_id,
+                scheduled_for=scheduled_for,
+                triggered_at=triggered_at,
                 mode=mode,
-                delivery_requirement=delivery_requirement,
             )
-        )
-        self._active_tasks[run.id] = task
+            await self._run_store.mark_started(run.id)
+            self._scopes[run.id] = RunScope(parent=current_run_scope.get())
+            task = asyncio.create_task(
+                self._execute(
+                    run.id,
+                    user_message=user_message,
+                    conversation_id=conversation_id,
+                    history=history,
+                    summary_state=summary_state,
+                    event_handler=event_handler,
+                    recovery_run_id=recovery_run_id,
+                    mode=mode,
+                    delivery_requirement=delivery_requirement,
+                    claim_id=claim_id,
+                    ready=ready,
+                )
+            )
+            self._active_tasks[run.id] = task
+            if guard is not None:
+                task.add_done_callback(lambda _: guard.release())
+        except BaseException:
+            if guard is not None:
+                guard.release()
+            raise
+        finally:
+            self._starting -= 1
+            if not self._starting:
+                self._starts_drained.set()
+        if ready is not None and not await asyncio.shield(ready):
+            raise occurrences.OccurrenceRevoked("automation did not enter runtime")
         return run.id, task
 
     async def wait(self, run_id: str) -> Run:
@@ -257,9 +334,7 @@ class RunManager:
     @property
     def active_run_ids(self) -> tuple[str, ...]:
         return tuple(
-            run_id
-            for run_id, task in self._active_tasks.items()
-            if not task.done()
+            run_id for run_id, task in self._active_tasks.items() if not task.done()
         )
 
     # ------------------------------------------------------------------
@@ -285,10 +360,17 @@ class RunManager:
             # 幂等：run 已进入终态，取消是 no-op。前端暂停/停止按钮可能因
             # run.status 广播延迟而仍可点击，此时应无副作用地返回当前状态。
             return run
+        guard = None if run_id in self._active_tasks else self._guard(shared=False)
+        try:
+            return await self._cancel_owned(run)
+        finally:
+            if guard is not None:
+                guard.release()
+
+    async def _cancel_owned(self, run: Run) -> Run:
+        run_id = run.id
         if run.status not in {RunStatus.PENDING, RunStatus.RUNNING}:
-            raise ValueError(
-                f"cannot cancel run in state {run.status.value}"
-            )
+            raise ValueError(f"cannot cancel run in state {run.status.value}")
         if run.status is RunStatus.PENDING:
             # PENDING 尚未进入执行，沿用既有状态机的 PENDING → FAILED；
             # 会话删除随后会移除该记录，不把“从未启动”伪装成执行中取消。
@@ -362,13 +444,21 @@ class RunManager:
             # 幂等：已终态，返回当前状态。
             return run
         if run.status is not RunStatus.RUNNING:
-            raise ValueError(
-                f"cannot interrupt run in state {run.status.value}"
+            raise ValueError(f"cannot interrupt run in state {run.status.value}")
+        guard = None if run_id in self._active_tasks else self._guard(shared=False)
+        try:
+            await self._run_store.mark_interrupted(
+                run_id,
+                error="interrupted by user",
             )
-        await self._run_store.mark_interrupted(
-            run_id,
-            error="interrupted by user",
-        )
+        except ValueError:
+            latest = await self._run_store.require(run_id)
+            if latest.status in TERMINAL_STATUSES:
+                return latest
+            raise
+        finally:
+            if guard is not None:
+                guard.release()
         task = self._active_tasks.get(run_id)
         if task is not None and not task.done():
             await self._stop_active(run_id, task)
@@ -428,14 +518,11 @@ class RunManager:
         run = await self._run_store.require(run_id)
         if run.status is not RunStatus.INTERRUPTED:
             raise ValueError(
-                f"only interrupted run can be recovered: {run_id} "
-                f"({run.status.value})"
+                f"only interrupted run can be recovered: {run_id} ({run.status.value})"
             )
         checkpoint = await self._checkpoint_store.get_unrecovered(run_id)
         if checkpoint is None:
-            raise ValueError(
-                f"no recoverable checkpoint for run {run_id}"
-            )
+            raise ValueError(f"no recoverable checkpoint for run {run_id}")
         return await self.start(
             checkpoint.user_message.content or run.user_message,
             conversation_id=run.conversation_id,
@@ -464,6 +551,8 @@ class RunManager:
         recovery_run_id: str | None,
         mode: AgentMode,
         delivery_requirement: DeliveryRequirement | None,
+        claim_id: str | None,
+        ready: asyncio.Future[bool] | None,
     ) -> None:
         scope = self._scopes[run_id]
         scope.started = True
@@ -472,6 +561,10 @@ class RunManager:
             result: AgentResult | None = None
             try:
                 ensure_active()
+                if claim_id is not None and ready is not None:
+                    await self._run_store.enter_automation(run_id, claim_id)
+                    ready.set_result(True)
+                    occurrences.current_claim.set(None)
                 async for event in self._runtime.run_stream(
                     user_message,
                     history=history,
@@ -483,7 +576,8 @@ class RunManager:
                     mode=mode,
                     **(
                         {"delivery_requirement": delivery_requirement}
-                        if delivery_requirement is not None else {}
+                        if delivery_requirement is not None
+                        else {}
                     ),
                 ):
                     if event.result is not None:
@@ -501,6 +595,16 @@ class RunManager:
                         run_id,
                         error="cancelled by user",
                     )
+                raise
+            except occurrences.OccurrenceRevoked:
+                if ready is not None and not ready.done():
+                    await self._run_store.requeue_unentered(run_id)
+                    current = await self._run_store.require(run_id)
+                    if current.status is RunStatus.RUNNING:
+                        await self._run_store.mark_failed(
+                            run_id, error="automation revoked before execution"
+                        )
+                    return
                 raise
             except BaseException as exc:  # noqa: BLE001
                 await self._run_store.mark_failed(
@@ -541,6 +645,8 @@ class RunManager:
             finally:
                 self._active_tasks.pop(run_id, None)
                 self._scopes.pop(run_id, None)
+                if ready is not None and not ready.done():
+                    ready.set_result(False)
 
 
 __all__ = ["RunManager"]

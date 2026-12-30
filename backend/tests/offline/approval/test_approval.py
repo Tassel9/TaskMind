@@ -226,12 +226,7 @@ async def test_reconcile_orphans_cancels_orphan_pending(approval_store) -> None:
 
 
 async def test_approve_right_after_record_created_wakes_run(approval_store) -> None:
-    """竞态修复：记录出现后立刻 approve，等待中的 Run 一定被唤醒。
-
-    回归场景：旧顺序 create→broadcast→register 存在 "数据库已 resolved 但
-    Future 未注册 → Run 没被唤醒"。新顺序 create→register→broadcast 保证
-    客户端看到记录时 Future 已注册（create 返回与 register 之间无 await）。
-    """
+    """客户端轮询到已提交的记录后立即批准也能唤醒 Run。"""
 
     gate = DesktopApprovalGate(approval_store)
     submission = ApprovalSubmission(
@@ -242,7 +237,7 @@ async def test_approve_right_after_record_created_wakes_run(approval_store) -> N
     )
     waiting = asyncio.create_task(gate.request_approval(submission))
 
-    # 轮询到记录出现（此时 Future 已注册）。
+    # 记录提交后就可从另一个 SQLite 连接读到。
     for _ in range(500):
         pending = await approval_store.list(
             status=ApprovalRequestStatus.PENDING,

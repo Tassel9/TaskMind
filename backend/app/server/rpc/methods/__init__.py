@@ -11,6 +11,7 @@ from . import (
     connectors,
     conversations,
     extensions,
+    mandates,
     memories,
     model_settings,
     preferences,
@@ -36,6 +37,7 @@ def build_dispatcher() -> RpcDispatcher:
     tasks.register(dispatcher)
     computer.register(dispatcher)
     connectors.register(dispatcher)
+    mandates.register(dispatcher)
     memories.register(dispatcher)
     preferences.register(dispatcher)
     profile.register(dispatcher)

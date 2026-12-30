@@ -191,6 +191,23 @@ ipcMain.handle('taskmind:pick-workspace-file', async (event, root: unknown) => {
   return relative.split(path.sep).join('/')
 })
 
+// 只在系统报告展示后确认。超时或平台不支持时保留投递未知。
+ipcMain.handle('taskmind:show-reminder', (event, title: unknown, body: unknown) => {
+  if (event.sender !== mainWindow?.webContents || !Notification.isSupported()
+      || typeof title !== 'string' || typeof body !== 'string') return false
+  return new Promise<boolean>(resolve => {
+    const notification = new Notification({
+      title: title.slice(0, MAX_NOTIFICATION_TITLE),
+      body: body.slice(0, MAX_NOTIFICATION_BODY),
+    })
+    const timer = setTimeout(() => resolve(false), 5000)
+    notification.once('show', () => { clearTimeout(timer); resolve(true) })
+    notification.once('failed', () => { clearTimeout(timer); resolve(false) })
+    notification.on('click', showMainWindow)
+    notification.show()
+  })
+})
+
 ipcMain.on('taskmind:notify', (_event, payload: unknown) => {
   if (!payload || typeof payload !== 'object' || !Notification.isSupported()) return
   const value = payload as Partial<NotificationPayload>

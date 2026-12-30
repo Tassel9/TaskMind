@@ -9,6 +9,7 @@ import { toast } from '../stores/toasts'
 import { ConfirmDialog } from './ConfirmDialog'
 import ConnectionGrantForm from './ConnectionGrantForm'
 import { Icon } from './Icon'
+import { GrantMandates } from './MandatePanel'
 import { ErrorState, LoadingState } from './PageStates'
 import { Button } from './ui'
 import './ConnectionsSettings.css'
@@ -231,6 +232,8 @@ function GrantRow({ grant, provider, usable }: {
         {check.isError && !revoke.isPending && <p role="alert">本次核对失败。{check.error.message}</p>}
         {revoke.isError && <p role="alert">{revoke.error.message}</p>}
       </div>
+      {grant.background && !expired && <GrantMandates grant={grant} provider={provider}
+        usable={usable && !revoke.isPending} />}
       <ConfirmDialog open={confirm} title="撤销这项授权？" confirmLabel="确认撤销"
         message={<><bdi>{grant.label}</bdi> 将停止核对，其他授权仍然有效。</>}
         onCancel={() => setConfirm(false)}

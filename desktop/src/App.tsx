@@ -11,6 +11,8 @@ import type { Conversation, Run } from './api/types'
 import { useEventsStore } from './stores/events'
 import { toast } from './stores/toasts'
 import { createDesktopNotificationController } from './notifications/desktop'
+import { startMandateDelivery } from './notifications/mandates'
+import { mandateKey } from './api/mandates'
 import ConversationList from './components/ConversationList'
 import Sidebar from './components/Sidebar'
 import { ToastViewport } from './components/ToastViewport'
@@ -65,6 +67,14 @@ export default function App(): React.JSX.Element {
     controller?.start()
     return () => controller?.stop()
   }, [])
+
+  useEffect(() => {
+    if (!connected) return
+    return startMandateDelivery(() => {
+      void queryClient.invalidateQueries({ queryKey: mandateKey })
+      void queryClient.invalidateQueries({ queryKey: ['connections'] })
+    })
+  }, [connected, queryClient])
 
   const pendingApprovalsQuery = useQuery({
     queryKey: ['sidebar-approvals'],

@@ -1,6 +1,6 @@
 # TaskMind 进程执行边界
 
-Windows 下，应用通过 SandboxSupervisor 启动受限 Shell 与本地 stdio MCP。权限审批决定是否允许调用，Windows 进程令牌、访问控制和 Job Object 限制调用能做什么。运行记录中 windows_appcontainer 代表隔离后端，host 代表显式可信的宿主模式。
+Windows 下，TaskMind 通过内置的 [Windows 启动器](../backend/app/sandbox/_win_launch.py)运行受限 Shell 和隔离模式的本地 stdio MCP。安装后端依赖即可使用，无需额外安装沙箱程序。权限审批决定是否允许调用，Windows 进程令牌、访问控制和 Job Object 限制调用能做什么。运行记录中 windows_appcontainer 代表隔离后端，host 代表显式可信的宿主模式。
 
 ## 使用范围
 
@@ -60,7 +60,16 @@ none 不提供工作区输入，read_only 提供只读快照，workspace_write �
 ```powershell
 $env:TASKMIND_TEST_PROBE = Join-Path $env:TEMP "taskmind-sandbox-probe.exe"
 cl.exe /nologo /O1 /MT tests/fixtures/sandbox_probe.c /Fe:$env:TASKMIND_TEST_PROBE /Fo:$env:TEMP\taskmind-probe.obj
-.\.venv\Scripts\python.exe -m pytest tests/offline/sandbox
+.\.venv\Scripts\python.exe -m pytest -q -rs -s tests/offline/sandbox/test_windows_sandbox.py `
+  tests/offline/sandbox/test_windows_sessions.py tests/offline/extensions/test_isolated_mcp.py `
+  tests/offline/extensions/test_mcp_desktop_roundtrip.py tests/offline/extensions/test_extensions_rpc.py `
+  tests/offline/verification/test_sandbox_delivery.py
 ```
 
 测试中以同一程序在宿主成功连接的本机回环端口作为网络对照。若系统拒绝创建孙进程，测试单独验证拒绝结果。只有允许创建时才检查两层进程的回收。
+
+## 内置沙箱恢复记录
+
+2026-12-30 恢复 [a18c81e 的内置实现](https://github.com/Tassel9/TaskMind/tree/a18c81e3d6471edbf3fc8511dd1c362b6c401ea1/backend/app/sandbox)。Shell 与隔离 MCP 直接使用 Windows AppContainer 和 Job Object。升级时重启已有后端进程，原有审批和 MCP 配置继续生效。此前的[外部引擎试用记录](https://github.com/Tassel9/TaskMind/blob/36ab319a4a8bcf3a7178d9e4a537c7744853cb08/docs/sandbox.md#开源后端迁移记录)保存在历史版本。
+
+[Windows 专项回归](../.github/workflows/windows-sandbox.yml)保留了中文含空格路径的读写测试，以及命令失败时保留错误信息并拒绝导入的测试。恢复后本机 83 项通过，含原生 MCP 重启、回环网络对照和强制终止。系统拒绝创建孙进程（错误 5），两层进程同时运行后的回收继续由 [#13](https://github.com/Tassel9/TaskMind/issues/13) 跟踪。

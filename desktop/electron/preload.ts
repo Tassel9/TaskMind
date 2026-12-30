@@ -21,6 +21,8 @@ const desktopApi = {
     ipcRenderer.invoke('taskmind:open-external', url) as Promise<boolean>,
   pickWorkspaceFile: (root: string): Promise<string | null> =>
     ipcRenderer.invoke('taskmind:pick-workspace-file', root) as Promise<string | null>,
+  showReminder: (title: string, body: string): Promise<boolean> =>
+    ipcRenderer.invoke('taskmind:show-reminder', title, body) as Promise<boolean>,
   notify: (notification: DesktopNotification): void => {
     ipcRenderer.send('taskmind:notify', notification)
   },

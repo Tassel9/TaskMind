@@ -1,8 +1,8 @@
 """基于现有 TaskMind SQLite 文件的 Run 生命周期存储。
 
 与 CheckpointStore / TraceStore 共用同一个数据库文件（默认
-``backend/.taskmind/taskmind.db``），只新增一张 ``runs`` 表，不引入新的
-数据库体系。所有写入使用 ``BEGIN IMMEDIATE`` 原子事务，非法状态转换被拒绝。
+``backend/.taskmind/taskmind.db``），维护 ``runs`` 和调度器共享的在途认领。
+写入通过事务串行化，非法状态转换被拒绝。
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from app.conversation import DEFAULT_DATABASE_PATH
 from app.models.types import AgentMode
 from app.verification import VerificationReport
 
+from . import occurrences
 from .models import (
     _ALLOWED_TRANSITIONS,
     TERMINAL_STATUSES,
@@ -76,6 +77,7 @@ class SQLiteRunStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as database:
             await database.executescript(_SCHEMA)
+            await database.executescript(occurrences.SCHEMA)
             await database.execute("BEGIN IMMEDIATE")
             cursor = await database.execute("PRAGMA table_info(runs)")
             columns = {row["name"] for row in await cursor.fetchall()}
@@ -89,6 +91,11 @@ class SQLiteRunStore:
                 "CREATE INDEX IF NOT EXISTS idx_runs_recovery "
                 "ON runs(recovered_from_run_id, status) "
                 "WHERE recovered_from_run_id IS NOT NULL"
+            )
+            # 旧版可能重复触发过同一时点，保留所有历史记录。
+            await database.execute(
+                "CREATE INDEX IF NOT EXISTS idx_runs_automation_slot "
+                "ON runs(source_id, scheduled_for) WHERE source = 'automation'"
             )
             await database.commit()
 
@@ -109,9 +116,27 @@ class SQLiteRunStore:
         run_id = uuid4().hex
         now = _now()
         conversation_id = _optional_identifier(conversation_id)
+        source_id = _optional_identifier(source_id)
+        due = scheduled_for.astimezone(UTC).isoformat() if scheduled_for else None
         recovered_from_run_id = _optional_identifier(recovered_from_run_id)
         async with self._connect() as database:
             await database.execute("BEGIN IMMEDIATE")
+            if source == "automation" and source_id and due:
+                reserved = await occurrences.reserved_run(database, source_id, due)
+                if reserved:
+                    prior = await _require_row(database, reserved)
+                    if (
+                        prior.conversation_id != conversation_id
+                        or prior.user_message != user_message
+                    ):
+                        raise ValueError("automation input changed after reservation")
+                    return prior
+                # 认领与 Run 的关联同 INSERT 一起提交，不依赖启动后的回调。
+                await database.execute(
+                    "UPDATE automation_claims SET run_id = ? "
+                    "WHERE automation_id = ? AND scheduled_for = ?",
+                    (run_id, source_id, due),
+                )
             if recovered_from_run_id is not None:
                 # 与 INSERT 共用写事务，两个独立连接也只能创建一个有效后继。
                 await _check_recovery_source(
@@ -134,12 +159,8 @@ class SQLiteRunStore:
                     now,
                     recovered_from_run_id,
                     source,
-                    _optional_identifier(source_id),
-                    (
-                        scheduled_for.astimezone(UTC).isoformat()
-                        if scheduled_for is not None
-                        else None
-                    ),
+                    source_id,
+                    due,
                     (
                         triggered_at.astimezone(UTC).isoformat()
                         if triggered_at is not None
@@ -212,6 +233,83 @@ class SQLiteRunStore:
             cursor = await database.execute(query, tuple(parameters))
             rows = await cursor.fetchall()
         return tuple(_run_from_row(row) for row in rows)
+
+    async def active_run_ids(self) -> set[str]:
+        """审批清理用完整集合，与界面分页无关。"""
+
+        async with self._connect() as database:
+            rows = await database.execute_fetchall(
+                "SELECT run_id FROM runs WHERE status IN ('pending', 'running')"
+            )
+        return {row["run_id"] for row in rows}
+
+    async def enter_automation(self, run_id: str, claim_id: str) -> None:
+        """在任务已登记、实际调用 Runtime 之前提交执行边界。"""
+
+        async with self._connect() as database:
+            cursor = await database.execute(
+                """
+                UPDATE automation_claims SET entered = 1
+                WHERE run_id = ? AND claim_id = ? AND entered = 0
+                  AND EXISTS (
+                      SELECT 1 FROM automations a
+                      WHERE a.id = automation_claims.automation_id
+                        AND a.next_run_at = automation_claims.scheduled_for
+                        AND a.status = 'active'
+                  )
+                  AND EXISTS (
+                      SELECT 1 FROM runs r WHERE r.run_id = automation_claims.run_id
+                        AND r.status = 'running'
+                  )
+                """,
+                (run_id, claim_id),
+            )
+            if cursor.rowcount != 1:
+                raise occurrences.OccurrenceRevoked("automation no longer active")
+            await database.commit()
+
+    async def requeue_unentered(self, run_id: str | None = None) -> None:
+        """仅回退持有未进入执行标记的在途 Run。旧数据和未知结果不重放。"""
+
+        async with self._connect() as database:
+            await database.execute(
+                """
+                UPDATE runs SET status = 'pending', started_at = NULL, updated_at = ?
+                WHERE status = 'running' AND source = 'automation'
+                  AND (? IS NULL OR run_id = ?)
+                  AND EXISTS (
+                      SELECT 1 FROM automation_claims c WHERE c.run_id = runs.run_id
+                        AND c.entered = 0 AND c.automation_id = runs.source_id
+                        AND c.scheduled_for = runs.scheduled_for
+                  )
+                """,
+                (_now(), run_id, run_id),
+            )
+            await database.commit()
+
+    async def iter_for_recovery(self) -> AsyncIterator[Run]:
+        """按不可变的 run_id 翻页，逐条写回状态后不会跳过下一页。"""
+
+        cursor = ""
+        while True:
+            async with self._connect() as database:
+                rows = await database.execute_fetchall(
+                    """
+                    SELECT * FROM runs
+                    WHERE status IN ('pending', 'running') AND run_id > ?
+                      AND NOT (status = 'pending' AND EXISTS (
+                          SELECT 1 FROM automation_claims AS c
+                          WHERE c.run_id = runs.run_id
+                      ))
+                    ORDER BY run_id LIMIT 64
+                    """,
+                    (cursor,),
+                )
+            if not rows:
+                return
+            for row in rows:
+                yield _run_from_row(row)
+            cursor = rows[-1]["run_id"]
 
     async def delete_for_conversation(self, conversation_id: str) -> int:
         """删除某会话的全部 Run 生命周期记录。"""

@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from .gmail import GmailError, GmailProvider
-from .store import ConnectorError, ConnectorStore, now
+from .store import ConnectorError, ConnectorStore, ReadGuard, now
 from .workspace import normalize_target, observe_file, workspace_identity
 
 
@@ -218,12 +218,14 @@ class ConnectorService:
     async def revoke(self, gid: str) -> None:
         await self.store.revoke(gid)
 
-    async def observe(self, gid: str, *, background: bool) -> dict[str, Any]:
-        grant = await self.store.require_grant(gid, background)
+    async def observe(
+        self, gid: str, *, background: bool, check: ReadGuard | None = None
+    ) -> dict[str, Any]:
+        grant = await self.store.require_grant(gid, background, check=check)
         cid = grant["connection_id"]
 
         async def guard() -> None:
-            await self.store.require_grant(gid, background)
+            await self.store.require_grant(gid, background, check=check)
 
         async with self._locks[cid]:
             await guard()
@@ -249,5 +251,5 @@ class ConnectorService:
                 "source_at": facts.get("source_at") or facts.get("modified_at"),
                 "size_bytes": facts.get("size_bytes"),
             }
-            await self.store.save(gid, cid, observation)
+            await self.store.save(gid, cid, observation, check=check)
             return observation

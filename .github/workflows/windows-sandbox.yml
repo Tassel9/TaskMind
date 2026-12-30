@@ -1,0 +1,57 @@
+name: Windows sandbox
+
+on:
+  push:
+    paths: &sandbox_paths
+      - ".github/workflows/windows-sandbox.yml"
+      - "backend/app/sandbox/**"
+      - "backend/app/mcp/**"
+      - "backend/app/tools/builtin/shell.py"
+      - "backend/requirements*.txt"
+      - "backend/tests/fixtures/sandbox_probe.c"
+      - "backend/tests/offline/sandbox/**"
+      - "backend/tests/offline/extensions/**"
+      - "backend/tests/offline/verification/test_sandbox_delivery.py"
+  pull_request:
+    paths: *sandbox_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: TaskMind AppContainer and stdio MCP
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Compile native probe
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_DIR=%%i"
+          call "%VS_DIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl.exe /nologo /O1 /MT tests\fixtures\sandbox_probe.c /Fe:"%RUNNER_TEMP%\taskmind-sandbox-probe.exe" /Fo:"%RUNNER_TEMP%\taskmind-probe.obj"
+      - name: Exercise restricted shell, stdio MCP, approval and import
+        run: |
+          $env:TASKMIND_TEST_PROBE = (Resolve-Path "$env:RUNNER_TEMP\taskmind-sandbox-probe.exe").Path
+          python -m pytest -q -rs -s tests/offline/sandbox/test_windows_sandbox.py `
+            tests/offline/sandbox/test_windows_sessions.py `
+            tests/offline/extensions/test_isolated_mcp.py `
+            tests/offline/extensions/test_mcp_desktop_roundtrip.py `
+            tests/offline/extensions/test_extensions_rpc.py `
+            tests/offline/verification/test_sandbox_delivery.py

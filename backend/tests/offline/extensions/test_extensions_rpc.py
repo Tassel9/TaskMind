@@ -482,6 +482,62 @@ async def test_preflight_rejects_unsupported_without_save_or_fallback(
     assert not app.mcp_config_store.path.exists()
 
 
+@pytest.mark.parametrize("layout", ["mcpServers", "servers"])
+async def test_import_permission_preview_matches_saved_servers(
+    windows_rpc, tmp_path, layout
+) -> None:
+    rpc, app = windows_rpc
+    app.skill_store = SkillStore(tmp_path / "user", tmp_path / "project")
+    common = {"command": str(tmp_path / "ping.exe"), "args": ["private-arg"]}
+    configs = {
+        "allow-tools": {
+            **common,
+            "sandbox": {"filesystem": "host"},
+            "env": {"TOKEN": "private-env"},
+            "permission": "allowed",
+        },
+        "deny": {**common, "permission": "forbidden"},
+        "ask": {**common, "permission": "human_approval"},
+        "inherit": common,
+    }
+    payload = (
+        configs
+        if layout == "mcpServers"
+        else [{"name": name, **config} for name, config in configs.items()]
+    )
+    params = {"input": json.dumps({layout: payload}), "mcp_permission": "forbidden"}
+    plan = (await rpc("extension.import.preview", params))["plan"]
+    assert "private-" not in json.dumps(plan)
+    assert all(item["preflight"]["supported"] for item in plan["items"])
+    assert all(item["default_permission"] == "forbidden" for item in plan["items"])
+    assert [
+        (
+            item["name"],
+            item["permission"],
+            item["permission_source"],
+            item["permission_differs_from_default"],
+        )
+        for item in plan["items"]
+    ] == [
+        ("allow_tools", "allowed", "json", True),
+        ("deny", "forbidden", "json", False),
+        ("ask", "human_approval", "json", True),
+        ("inherit", "forbidden", "default", False),
+    ]
+    confirmed = {**params, "confirmed": True, "fingerprint": plan["fingerprint"]}
+    with pytest.raises(JsonRpcError, match="重新生成预览"):
+        await rpc("extension.import.apply", {**confirmed, "mcp_permission": "allowed"})
+    assert not app.mcp_config_store.path.exists()
+    result = await rpc("extension.import.apply", confirmed)
+    assert "private-" not in json.dumps(result)
+    saved = (await app.mcp_config_store.load()).servers
+    assert [(s.name, s.permission.value) for s in saved] == [
+        (item["name"], item["permission"]) for item in plan["items"]
+    ]
+    assert saved[0].args == ("private-arg",)
+    assert saved[0].env == {"TOKEN": "private-env"}
+
+
 async def test_import_checks_before_preview_and_rechecks_changed_files(
     windows_rpc,
     tmp_path,

@@ -159,6 +159,80 @@ describe('MCP 配置与确认', () => {
     }))
   })
 
+  it('逐个显示最终权限、来源和默认值差异，改权限后原确认失效', async () => {
+    await openSettings()
+    fireEvent.click(button('统一导入'))
+    const input = JSON.stringify({ mcpServers: {
+      explicit: { command: file, permission: 'allowed', args: ['private-arg'], env: { TOKEN: 'private-env' } },
+      same: { command: file, permission: 'forbidden' },
+      inherited: { command: file },
+    } })
+    change('扩展来源或配置', input)
+    change('MCP 默认权限', 'forbidden')
+    const common = { kind: 'mcp', source: '外部 MCP 配置', preflight: report, default_permission: 'forbidden' }
+    call.mockResolvedValueOnce({ plan: {
+      fingerprint: 'reviewed', actions: [], warnings: [], requires_restart: true,
+      items: [
+        { ...common, name: 'explicit', permission: 'allowed', permission_source: 'json', permission_differs_from_default: true },
+        { ...common, name: 'same', permission: 'forbidden', permission_source: 'json', permission_differs_from_default: false },
+        { ...common, name: 'inherited', permission: 'forbidden', permission_source: 'default', permission_differs_from_default: false },
+      ],
+    } })
+    fireEvent.click(button('生成导入预览'))
+    await screen.findByText('确认写入配置')
+    const row = (name: string) => screen.getByText(name).closest('article')!.textContent!
+    expect(row('explicit')).toContain('工具权限 · 自动允许')
+    expect(row('explicit')).toContain('JSON 指定')
+    expect(row('explicit')).toContain('覆盖默认权限「禁止调用」')
+    expect(row('same')).toContain('工具权限 · 禁止调用')
+    expect(row('same')).toContain('JSON 指定')
+    expect(row('same')).toContain('与默认权限一致')
+    expect(row('same')).not.toContain('覆盖')
+    expect(row('inherited')).toContain('工具权限 · 禁止调用')
+    expect(row('inherited')).toContain('使用默认权限')
+    expect(screen.getAllByText('静态预检通过')).toHaveLength(3)
+    expect(document.querySelector('.extension-import__preview')!.textContent).not.toContain('private-')
+    change('MCP 默认权限', 'human_approval')
+    expect(screen.queryByText('确认写入配置')).toBeNull()
+    expect(screen.queryByText('explicit')).toBeNull()
+    expect(call).not.toHaveBeenCalledWith('extension.import.apply', expect.anything())
+  })
+
+  it('混合导入故障后保留已核对的预览，用户可用原指纹重试', async () => {
+    await openSettings()
+    fireEvent.click(button('统一导入'))
+    const input = JSON.stringify({ mcpServers: {
+      skills: { command: 'npx', args: ['skills', 'add', 'owner/repo'] },
+      ping: { command: file, permission: 'forbidden' },
+    } })
+    change('扩展来源或配置', input)
+    call.mockResolvedValueOnce({ plan: {
+      fingerprint: 'mixed', actions: [], warnings: [], requires_download: true, requires_restart: true,
+      items: [
+        { kind: 'skill', name: 'repo', source: 'owner/repo' },
+        {
+          kind: 'mcp', name: 'ping', permission: 'forbidden', preflight: report,
+          permission_source: 'json', default_permission: 'human_approval', permission_differs_from_default: true,
+        },
+      ],
+    } })
+    fireEvent.click(button('生成导入预览'))
+    await screen.findByText('确认下载并安装')
+    call.mockRejectedValueOnce(new Error('MCP 写入失败'))
+    fireEvent.click(button('确认下载并安装'))
+    await screen.findByText('MCP 写入失败')
+    expect(screen.getByText('ping').closest('article')!.textContent).toContain('覆盖默认权限「需要审批」')
+    call.mockResolvedValueOnce({ skills: [{ name: 'demo' }], mcp_servers: ['ping'], restart_required: true })
+    fireEvent.click(button('确认下载并安装'))
+    await waitFor(() => expect(screen.queryByText('确认下载并安装')).toBeNull())
+    const request = {
+      input, skill_scope: 'project', mcp_permission: 'human_approval', fingerprint: 'mixed', confirmed: true,
+    }
+    expect(call.mock.calls.filter(([method]) => method === 'extension.import.apply')).toEqual([
+      ['extension.import.apply', request], ['extension.import.apply', request],
+    ])
+  })
+
   it('统一导入展示不兼容项并停在预览，不能直接写入', async () => {
     await openSettings()
     fireEvent.click(button('统一导入'))

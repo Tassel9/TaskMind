@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
+
+ReadGuard = Callable[[aiosqlite.Connection], Awaitable[None]]
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS connector_connections (
@@ -206,7 +208,9 @@ class ConnectorStore:
                 raise ConnectorError("连接已失效，请重新选择。")
             return gid
 
-    async def require_grant(self, gid: str, background: bool) -> aiosqlite.Row:
+    async def require_grant(
+        self, gid: str, background: bool, *, check: ReadGuard | None = None
+    ) -> aiosqlite.Row:
         async with aiosqlite.connect(self.database) as db:
             db.row_factory = aiosqlite.Row
             rows = await db.execute_fetchall(
@@ -218,15 +222,26 @@ class ConnectorStore:
             )
             if not rows or (background and not rows[0]["background"]):
                 raise ConnectorError("授权已到期、已撤销或不允许后台读取。")
+            if check:
+                await check(db)
             return rows[0]
 
     async def revoke(self, gid: str) -> None:
         async with self.transaction() as db:
             await db.execute("DELETE FROM connector_grants WHERE id=?", (gid,))
 
-    async def save(self, gid: str, cid: str, observation: dict[str, Any]) -> None:
+    async def save(
+        self,
+        gid: str,
+        cid: str,
+        observation: dict[str, Any],
+        *,
+        check: ReadGuard | None = None,
+    ) -> None:
         # 事务内复核，撤权、到期和断开都优先于旧回包。
         async with self.transaction() as db:
+            if check:
+                await check(db)
             cursor = await db.execute(
                 "UPDATE connector_grants SET latest=? "
                 "WHERE id=? AND connection_id=? AND expires_at>? AND EXISTS "

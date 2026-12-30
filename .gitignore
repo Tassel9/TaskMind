@@ -37,6 +37,8 @@ docs/*
 !docs/assets/**
 !docs/images/
 !docs/images/**
+!docs/evaluation-results.md
+!docs/workspace-guide.md
 !docs/sandbox.md
 !docs/personal-agent.md
 !docs/daily-preferences.md

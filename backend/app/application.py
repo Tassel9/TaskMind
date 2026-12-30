@@ -75,6 +75,7 @@ from app.evidence import (
     SQLiteEvidenceStore,
     register_evidence_tools,
 )
+from app.mandate import MandateService
 from app.mcp import (
     DEFAULT_MCP_CONFIG_PATH,
     MCPClientManager,
@@ -106,6 +107,7 @@ from app.models.config import ModelSettings
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import ModelProvider
 from app.run import RunManager, RunStatus, SQLiteRunStore
+from app.run.ownership import DatabaseOwner
 from app.sandbox import SandboxSupervisor
 from app.skill_learning import (
     SkillCandidateStore,
@@ -263,6 +265,10 @@ class Application:
         self.preference_store: PreferenceStore | None = None
         self.preferences: PreferenceService | None = None
         self.connectors = ConnectorService(self.database, self.workspace_root)
+        self.mandates = MandateService(self.connectors)
+        self._database_owner: DatabaseOwner
+        self._shutdown_task: asyncio.Task[None] | None = None
+        self._lifecycle_lock = asyncio.Lock()
         self.mcp_config = Path(mcp_config).expanduser().resolve()
         self.mcp_config_store = MCPConfigurationStore(
             self.mcp_config, trust_db=self.database.parent / "mcp-host-trust.sqlite3"
@@ -396,9 +402,19 @@ class Application:
     async def start(self) -> None:
         """初始化全部 store，装配工具 / Runtime / Service / Scheduler。"""
 
-        if self._started:
-            return
+        async with self._lifecycle_lock:
+            if self._started:
+                return
+            # 接管要早于任何可能改写检查点、运行或审批的启动动作。
+            self._database_owner = DatabaseOwner(self.database)
+            self._database_owner.acquire()
+            try:
+                await self._start_owned()
+            except BaseException:
+                self._database_owner.release()
+                raise
 
+    async def _start_owned(self) -> None:
         database = self.database
         conversation_store = SQLiteConversationStore(database)
         await conversation_store.initialize()
@@ -419,6 +435,7 @@ class Application:
                 logger.warning("Local personal profile unavailable")
                 self.profile_store = None
         await self.connectors.initialize()
+        await self.mandates.initialize()
         evidence_store = SQLiteEvidenceStore(database)
         await evidence_store.initialize()
         summary_store = SQLiteConversationSummaryStore(database)
@@ -712,21 +729,13 @@ class Application:
             runtime,
             approval_store=approval_store,
             run_finalizers=tuple(run_finalizers),
+            database_owner=self._database_owner,
         )
         # 启动 reconciliation（Run + Checkpoint 统一处理）。
         reconciled_runs = await run_manager.initialize()
         # 孤儿审批：Host 启动后，没有对应活跃 Run（非终态）的 PENDING approval
         # 统一置为 CANCELLED（无人等待，也不应再显示为 pending）。
-        active_run_ids = {
-            run.id
-            for run in (
-                await run_store.list_runs(status=RunStatus.PENDING)
-            )
-            + (
-                await run_store.list_runs(status=RunStatus.RUNNING)
-            )
-        }
-        await approval_store.reconcile_orphans(active_run_ids)
+        await approval_store.reconcile_orphans(await run_store.active_run_ids())
 
         conversation_operations = ConversationOperationCoordinator()
         conversation_service = ConversationService(
@@ -742,13 +751,17 @@ class Application:
         automation_scheduler = AutomationScheduler(
             automation_store,
             conversation_service,
+            database_owner=self._database_owner,
         )
         register_automation_tools(tool_registry, automation_scheduler)
         if subagents is not None:
             await subagents.start()
         try:
+            await self.mandates.start()
             await automation_scheduler.start()
         except BaseException:
+            await automation_scheduler.shutdown()
+            await self.mandates.stop()
             if subagents is not None:
                 await subagents.close()
             raise
@@ -858,16 +871,55 @@ class Application:
     async def close(self) -> None:
         """优雅关闭 Post-Run / Scheduler / MCP / Computer / 模型适配器（幂等）。"""
 
-        if not self._started:
-            return
+        # 调用者断开或被取消时，已经开始的关停步骤仍由宿主负责完成。
+        if self._shutdown_task is None or self._shutdown_task.done():
+            self._shutdown_task = asyncio.create_task(self._shutdown())
+        await asyncio.shield(self._shutdown_task)
+
+    async def _shutdown(self) -> None:
+        async with self._lifecycle_lock:
+            if not self._started:
+                return
+            manager = self.run_manager
+            assert manager is not None and self.automation_scheduler is not None
+            # 拒绝新运行，等已经通过入口、尚在落库的运行登记到活动集合。
+            await manager.stop_accepting()
+            stopped = await asyncio.gather(
+                self.automation_scheduler.shutdown(),
+                self.mandates.stop(),
+                return_exceptions=True,
+            )
+
+            async def drain(run_id: str) -> None:
+                await manager.interrupt(run_id)
+                await manager.wait(run_id)
+
+            drained = await asyncio.gather(
+                *(drain(rid) for rid in manager.active_run_ids),
+                return_exceptions=True,
+            )
+            # 入口未能关闭或仍有人在写库时保留执行权，下一次 close 可重试。
+            for result in stopped:
+                if isinstance(result, BaseException):
+                    raise result
+            if manager.active_run_ids:
+                raise RuntimeError("仍有运行未结束，请重试关闭")
+            try:
+                await self._close_owned()
+            finally:
+                self._started = False
+                self._database_owner.release()
+            for result in drained:
+                if isinstance(result, BaseException):
+                    raise result
+
+    async def _close_owned(self) -> None:
         # 先 drain post-run 后台任务（可能仍在用模型 registry / memory store），
         # 避免 event loop 关闭时遗留 pending task；有界等待，超时后 cancel。
         await self.post_run_processor.close()
         if self.preferences is not None:
             await self.preferences.close()
         self.connectors.close()
-        if self.automation_scheduler is not None:
-            await self.automation_scheduler.shutdown()
         if self.subagent_supervisor is not None:
             await self.subagent_supervisor.close()
             self.subagent_supervisor = None
@@ -888,4 +940,3 @@ class Application:
             await self.memory_embedding_adapter.close()
             self.memory_embedding_adapter = None
         await self.registry.close()
-        self._started = False

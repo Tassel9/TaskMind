@@ -28,6 +28,26 @@
   font: 11px/1.5 var(--font-mono);
 }
 
+.extension-import__options p,
+.mcp-permission {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.mcp-permission {
+  display: grid;
+  margin-top: 8px;
+}
+
+.mcp-permission[data-override="true"] {
+  padding: 6px 9px;
+  border-left: 3px solid var(--warning);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
 .extension-form__preview.mcp-preview {
   align-content: start;
   grid-template-rows: auto auto;

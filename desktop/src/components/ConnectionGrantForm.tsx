@@ -201,7 +201,7 @@ export default function ConnectionGrantForm({ connection, onSaved, onCancel, onF
           onChange={event => setBackground(event.target.checked)} />
         允许后续跟进在后台核对这个{mail ? '会话' : '文件'}
       </label>
-      <p>保存授权不会自动创建跟进。可在列表中手动核对。</p>
+      <p>保存授权不会自动创建跟进。允许后台核对后，可在列表中单独设置提醒。</p>
       {error && <p role="alert">{error}</p>}
       <div className="connections__actions">
         <Button type="submit" variant="primary" disabled={saving || loading || !(mail ? selected : path) || !until}>
