@@ -17,6 +17,7 @@ from typing import Any
 
 from app.run_scope import ensure_active
 
+from .arapuca import BINARY_SHA256, checked_binary
 from .backends import SandboxBackend
 from .errors import SandboxPolicyError
 from .models import SandboxLaunchSpec, SandboxNetworkMode, SandboxPolicy
@@ -220,7 +221,10 @@ class WindowsSandboxBackend(SandboxBackend):
         directory = policy.working_directory.relative_to(self.root)
         if any(p.lower() in _BLOCKED for p in directory.parts):
             raise SandboxPolicyError("protected cwd")
-        # A prepared specification is inert until activate() creates the profile.
+        # The backend can also be compiled off-platform in policy tests.
+        # A real Windows preflight must never silently downgrade to host.
+        if sys.platform == "win32":
+            checked_binary()
         return SandboxLaunchSpec(
             command=getattr(sys, "_base_executable", sys.executable),
             args=(
@@ -233,7 +237,10 @@ class WindowsSandboxBackend(SandboxBackend):
                 *args,
             ),
             cwd=str(self.root),
-            env={"SystemRoot": os.environ["SystemRoot"]},
+            env={
+                "SystemRoot": os.environ["SystemRoot"],
+                "TASKMIND_ENGINE_SHA256": BINARY_SHA256,
+            },
             backend=BACKEND,
             sandboxed=True,
         )
@@ -249,7 +256,7 @@ def activate(
     if launch.backend != BACKEND:
         yield launch
         return
-    from ._win_sessions import provision, session
+    from ._win_sessions import session
 
     if len(inputs) > _MAX_FILES or (inputs and launch.args[3] == "none"):
         raise SandboxPolicyError("unsupported number of sandbox inputs")
@@ -281,5 +288,7 @@ def activate(
             shutil.copyfile(binary, staged)
             args[5] = str(staged)
         verify_snapshot(Path(args[5]), work, inputs)
-        args[3] = provision(home, writable=args[3] == "workspace_write")
+        # Keep the engine outside all mounts. The standalone monitor verifies
+        # this private copy again immediately before launching it.
+        shutil.copyfile(checked_binary(), home / "arapuca.exe")
         yield launch.model_copy(update={"cwd": str(home), "args": tuple(args)})

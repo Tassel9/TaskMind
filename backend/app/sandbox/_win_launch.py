@@ -1,10 +1,11 @@
-"""Windows-only, standalone trusted launcher. Invoked with python -I -S.
+"""Trusted receipt monitor for Arapuca CLI. Runs with python -I -S.
 
-The OS applies the low privilege AppContainer token, the handle allow-list
-and job membership at CreateProcess time. There is no unsandboxed retry.
+Arapuca owns AppContainer isolation, stdio, ACLs and the sandbox job.
+This process binds its lifetime and exit receipt to the TaskMind session.
 """
 
 import ctypes as c
+import hashlib
 import json
 import os
 import stat
@@ -169,10 +170,10 @@ def active_processes(job):
     return info.active
 
 
-def terminate_and_drain(job, timeout=2.0):
-    checked(api(k, "TerminateJobObject", w.BOOL, P, DWORD)(job, 1))
+def wait_for_children(job, timeout=2.0):
     deadline = time.monotonic() + timeout
-    while (active := active_processes(job)) != 0:
+    # The monitor itself remains in this job until its process exits.
+    while (active := active_processes(job)) != 1:
         if time.monotonic() >= deadline:
             raise TimeoutError(f"job shutdown timed out: {active} active processes")
         time.sleep(0.01)
@@ -203,40 +204,12 @@ class Limits(c.Structure):
     ]
 
 
-class Security(c.Structure):
-    _fields_ = [("sid", P), ("capabilities", P), ("count", DWORD), ("reserved", DWORD)]
-
-
-class Startup(c.Structure):
-    _fields_ = [
-        ("cb", DWORD),
-        ("reserved", P),
-        ("desktop", P),
-        ("title", P),
-        ("position_size_and_fill", DWORD * 7),
-        ("flags", DWORD),
-        ("show", w.WORD),
-        ("reserved_len", w.WORD),
-        ("reserved_bytes", P),
-        ("stdin", P),
-        ("stdout", P),
-        ("stderr", P),
-        ("attributes", P),
-    ]
-
-
-class Process(c.Structure):
-    _fields_ = [("process", P), ("thread", P), ("pid", DWORD), ("tid", DWORD)]
-
-
 def make_job():
     job = checked(api(k, "CreateJobObjectW", P, P, P)(None, None))
     limits = Limits()
-    # KILL_ON_JOB_CLOSE, JOB_MEMORY, ACTIVE_PROCESS, JOB_TIME
-    limits.basic.flags = 0x2000 | 0x200 | 0x08 | 0x04
+    # KILL_ON_JOB_CLOSE + JOB_TIME. The upstream job caps memory and PIDs.
+    limits.basic.flags = 0x2000 | 0x04
     limits.basic.job_time = 120 * 10_000_000
-    limits.basic.processes = 8
-    limits.job_memory = 512 * 1024 * 1024
     checked(
         api(k, "SetInformationJobObject", w.BOOL, P, DWORD, P, DWORD)(
             job, 9, c.byref(limits), c.sizeof(limits)
@@ -245,25 +218,11 @@ def make_job():
     return P(job)
 
 
-def profile_sid(name, *, create=False):
+def legacy_profile_sid(name):
+    """Only for reaping pre-migration sessions; never starts a process."""
     sid = P()
-    if create:
-        hr = api(
-            u,
-            "CreateAppContainerProfile",
-            w.LONG,
-            w.LPCWSTR,
-            w.LPCWSTR,
-            w.LPCWSTR,
-            P,
-            DWORD,
-            P,
-        )(name, name, name, None, 0, c.byref(sid))
-    else:
-        derive = api(
-            u, "DeriveAppContainerSidFromAppContainerName", w.LONG, w.LPCWSTR, P
-        )
-        hr = derive(name, c.byref(sid))
+    derive = api(u, "DeriveAppContainerSidFromAppContainerName", w.LONG, w.LPCWSTR, P)
+    hr = derive(name, c.byref(sid))
     if hr:
         raise OSError(f"Cannot obtain sandbox identity: {hr:#x}")
     text = w.LPWSTR()
@@ -275,27 +234,54 @@ def profile_sid(name, *, create=False):
         api(a, "FreeSid", P, P)(sid)
 
 
-def delete_profile(name):
+def delete_profile(name, *, missing_ok=False):
     hr = api(u, "DeleteAppContainerProfile", w.LONG, w.LPCWSTR)(name)
+    if missing_ok and (hr & 0xFFFFFFFF) in (0x80070002, 0x80070490):
+        return
     if hr:
         raise OSError(f"Cannot delete sandbox identity: {hr:#x}")
 
 
-def grant(path, sid, access):
-    # Only the private staging directories created for this launch are changed.
-    acl = os.path.join(os.environ["SystemRoot"], "System32", "icacls.exe")
-    for option, policy in (
-        ("/grant:r", f"*{sid}:(OI)(CI)({access})"),
-        ("/setintegritylevel", "(OI)(CI)L"),
-    ):
-        subprocess.run(
-            [acl, str(path), option, policy, "/Q"],
-            check=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
+def _engine_argv(home: Path) -> list[str]:
+    engine = home / "arapuca.exe"
+    with engine.open("rb") as stream:
+        if (
+            hashlib.file_digest(stream, "sha256").hexdigest()
+            != os.environ["TASKMIND_ENGINE_SHA256"]
+        ):
+            raise ValueError("Arapuca binary digest mismatch")
+    mode, directory, executable, *args = sys.argv[1:]
+    work = home / "work"
+    if mode not in {"none", "read_only", "workspace_write"}:
+        raise ValueError("invalid sandbox filesystem mode")
+    mount = str(work) + (":rw" if mode == "workspace_write" else ":ro")
+    flags = [
+        str(engine),
+        "run",
+        "--task-id",
+        home.name,
+        "--lpac",
+        "--deny-network",
+        "--memory",
+        "512",
+        "--pids",
+        "8",
+        "--cwd",
+        str(work / directory),
+        "-v",
+        mount,
+    ]
+    if (home / "bin").is_dir():
+        flags.extend(["-v", str(home / "bin") + ":ro"])
+    if Path(executable).name.lower() == "cmd.exe":
+        # Arapuca quotes argv for the C runtime. cmd /s /c consumes raw text
+        # instead, so let cmd expand quotes after the outer argv is decoded.
+        command = args[-1]
+        if '"' in command:
+            flags.extend(["--env", 'TASKMIND_DQ="'])
+            command = command.replace('"', "%TASKMIND_DQ%")
+        args = ["/d", "/s", "/c", command]
+    return [*flags, "--", executable, *args]
 
 
 def main():
@@ -303,8 +289,8 @@ def main():
     with lease(home):
         owner = read_state(home / "owner.json")
         if (
-            sys.argv[1] != "TaskMind." + home.name
-            or owner["profile"] != sys.argv[1]
+            owner.get("session") != home.name
+            or owner.get("engine") != os.environ["TASKMIND_ENGINE_SHA256"]
             or (home / "launcher.json").exists()
         ):
             raise ValueError("invalid or reused sandbox session")
@@ -315,126 +301,67 @@ def main():
                 "session": home.name,
                 "launcher": process_id(P(-1)),
                 "status": "starting",
+                "engine": owner["engine"],
             }
             write_state(home / "launcher.json", record)
-            launch(home, host, stop, record)
+            return launch(home, host, stop, record)
 
 
 def launch(home, host, stop, record):
-    sid = P()
-    hr = api(u, "DeriveAppContainerSidFromAppContainerName", w.LONG, w.LPCWSTR, P)(
-        sys.argv[1], c.byref(sid)
-    )
-    if hr:
-        raise OSError(f"Cannot open sandbox identity: {hr:#x}")
+    # This outer job is only a lifetime/CPU guard. Joining before Popen
+    # makes the complete process tree die even if the monitor is killed.
+    # Never pass the job handle to Arapuca or to its target.
     job = make_job()
-    security = Security(sid=sid)
-    low_privilege = DWORD(1)
-    handles = (P * 3)()
-    current = P(-1)
-    duplicate = api(k, "DuplicateHandle", w.BOOL, P, P, P, P, DWORD, w.BOOL, DWORD)
-    for i, code in enumerate((-10, -11, -12)):
-        original = api(k, "GetStdHandle", P, DWORD)(code)
-        handle = P()
-        checked(duplicate(current, original, current, c.byref(handle), 0, True, 2))
-        handles[i] = handle.value
-
-    attributes = [
-        (0x20009, security),  # SECURITY_CAPABILITIES (no network)
-        (0x2000F, low_privilege),  # ALL_APPLICATION_PACKAGES_POLICY opt out
-        (0x20002, handles),  # HANDLE_LIST
-        (0x2000D, job),  # JOB_LIST
-    ]
-    init = api(k, "InitializeProcThreadAttributeList", w.BOOL, P, DWORD, DWORD, P)
-    size = SIZE()
-    init(None, len(attributes), 0, c.byref(size))
-    buf = c.create_string_buffer(size.value)
-    checked(init(buf, len(attributes), 0, c.byref(size)))
-    update = api(k, "UpdateProcThreadAttribute", w.BOOL, P, DWORD, SIZE, P, SIZE, P, P)
-    for attr, value in attributes:
-        checked(update(buf, 0, attr, c.byref(value), c.sizeof(value), None, None))
-    startup = Startup(cb=c.sizeof(Startup), flags=0x100, attributes=c.addressof(buf))
-    startup.stdin, startup.stdout, startup.stderr = handles
-    info = Process()
-    cwd = home / "work" / sys.argv[2]
-    executable, *args = sys.argv[3:]
-    command = subprocess.list2cmdline([executable, *args])
-    if Path(executable).name.lower() == "cmd.exe":
-        command = subprocess.list2cmdline([executable]) + ' /d /s /c "' + args[-1] + '"'
-    system = os.environ["SystemRoot"]
+    checked(api(k, "AssignProcessToJobObject", w.BOOL, P, P)(job, P(-1)))
     env = {
-        "USERPROFILE": str(home / "tmp"),
-        "APPDATA": str(home / "tmp"),
-        "LOCALAPPDATA": str(home / "tmp"),
-        "SystemRoot": system,
-        "WINDIR": system,
-        "PATH": str(Path(system) / "System32"),
+        "SystemRoot": os.environ["SystemRoot"],
         "TEMP": str(home / "tmp"),
         "TMP": str(home / "tmp"),
     }
-    block = c.create_unicode_buffer(
-        "\0".join(f"{x}={y}" for x, y in sorted(env.items())) + "\0"
-    )
-    create = api(
-        k,
-        "CreateProcessW",
-        w.BOOL,
-        w.LPCWSTR,
-        P,
-        P,
-        P,
-        w.BOOL,
-        DWORD,
-        P,
-        w.LPCWSTR,
-        P,
-        P,
-    )
     if exited(host) or exited(stop):
-        record.update(status="cancelled", active=active_processes(job), exit_code=1)
+        record.update(status="cancelled", active=0, exit_code=1)
         write_state(home / "launcher.json", record)
-        raise OSError("sandbox cancelled before child creation")
-    if not create(
-        executable,
-        c.create_unicode_buffer(command),
-        None,
-        None,
-        True,
-        0x08080400,
-        block,
-        str(cwd),
-        c.byref(startup),
-        c.byref(info),
-    ):
-        error = c.WinError(c.get_last_error())
-        record.update(status="launch_failed", active=active_processes(job), exit_code=1)
-        write_state(home / "launcher.json", record)
-        raise error
+        return 1
     try:
-        record.update(child=process_id(info.process), status="running")
+        proc = subprocess.Popen(
+            _engine_argv(home),
+            cwd=home,
+            env=env,
+            stdin=sys.stdin,
+            stdout=sys.stdout,
+            stderr=sys.stderr,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            close_fds=True,
+        )
+    except (OSError, ValueError):
+        record.update(status="launch_failed", active=0, exit_code=1)
+        write_state(home / "launcher.json", record)
+        raise
+    try:
+        record.update(child=process_id(int(proc._handle)), status="running")
         write_state(home / "launcher.json", record)
         wait = api(k, "WaitForMultipleObjects", DWORD, DWORD, P, w.BOOL, DWORD)
-        outcome = wait(3, (P * 3)(host, stop, info.process), False, 0xFFFFFFFF)
+        outcome = wait(3, (P * 3)(host, stop, int(proc._handle)), False, 0xFFFFFFFF)
         checked(outcome in (0, 1, 2))
-        result = DWORD(1)
-        if outcome == 2:
-            get_exit = api(k, "GetExitCodeProcess", w.BOOL, P, P)
-            checked(get_exit(info.process, c.byref(result)))
     finally:
-        try:
-            terminate_and_drain(job)
-        except OSError as exc:
-            record.update(status="unverified", error=type(exc).__name__)
-            write_state(home / "launcher.json", record)
-            raise
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=2)
+    try:
+        wait_for_children(job)
+    except OSError as exc:
+        record.update(status="unverified", error=type(exc).__name__)
+        write_state(home / "launcher.json", record)
+        raise
+    code = proc.returncode if outcome == 2 else 1
     record.update(
         status=("host_exited", "cancelled", "exited")[outcome],
         active=0,
-        exit_code=result.value,
+        exit_code=code,
     )
     write_state(home / "launcher.json", record)
-    api(k, "ExitProcess", None, DWORD)(result.value)
+    return code
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

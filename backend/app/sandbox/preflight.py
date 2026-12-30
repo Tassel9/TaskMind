@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
-from .errors import SandboxPolicyError
+from .errors import SandboxPolicyError, SandboxUnavailableError
 from .models import SandboxFilesystemMode as Filesystem
 from .models import SandboxLaunchSpec
 from .models import SandboxNetworkMode as Network
@@ -158,6 +158,9 @@ def _compile(
                 cwd=config.cwd,
                 config=sandbox,
             )
+        except SandboxUnavailableError as exc:
+            reasons.append(str(exc))
+            suggestions.append("请先安装或修复隔离执行器，再重新预检")
         except (RuntimeError, OSError, ValueError, KeyError) as exc:
             reasons.append(str(exc))
             suggestions.append(

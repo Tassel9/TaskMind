@@ -121,7 +121,7 @@ def test_job_timeout_is_bounded(monkeypatch):
         assert native.active_processes(job) == 0
         monkeypatch.setattr(native, "active_processes", lambda _: 2)
         with pytest.raises(TimeoutError, match="2 active processes"):
-            native.terminate_and_drain(job, timeout=0)
+            native.wait_for_children(job, timeout=0)
     finally:
         native.k.CloseHandle(job)
 
