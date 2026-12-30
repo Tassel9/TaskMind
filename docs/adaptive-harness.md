@@ -32,7 +32,7 @@ $env:CONTEXT_FLASH_COST_ENABLED = 'true'
 
 ### 为工具回执分配预算
 
-设置 `$env:CONTEXT_BUDGET_MODE = 'watermark'` 后启动后端即可试用固定高低水位。使用 `dynamic` 可按当前请求余量分配，使用 `ema` 可结合已结算的输入与后缀增长校准。默认值为 `base`。各模式共用现有的权限校验、归档、窗口上限和运行账本。详见[实现、开关与配对评测](context-budget.md)。
+桌面端默认使用固定高低水位，CLI 默认使用 `base`。可在「设置 → 高级 → 上下文」调整桌面策略，启动环境中的 `CONTEXT_BUDGET_MODE` 优先。使用 `dynamic` 可按当前请求余量分配，使用 `ema` 可结合已结算的输入与后缀增长校准。各模式共用现有的权限校验、归档、窗口上限和运行账本。详见[实现、开关与配对评测](context-budget.md)。
 
 ### 向宿主绑定只读任务
 

@@ -22,6 +22,63 @@ HEADERS = {"origin": "null", "X-TaskMind-Desktop": "p" * 64}
 HARD = "甲和乙每个分别20元和30元，两件有优惠，预算最多45元。选哪个？只回一个原名。"
 
 
+def test_literal_choices_across_chats_and_single_withdrawal(desktop):
+    call, change, send = desktop
+    change("enable")
+    frame = dict(audience="self", object="画册", purpose="", conditions=[])
+    query = (
+        "我自用的画册，封面图案有条纹和圆点，其他条件相同。"
+        "请按这个顺序分两行列出来供我选，每行只写选项名。"
+    )
+    shown = []
+    for turn, choice in enumerate(["就选圆点吧。", "第一个。", "我选圆点。"]):
+        request = query.replace("条纹和圆点", "圆点和条纹") if turn == 1 else query
+        reply = "圆点\n条纹" if turn == 1 else "条纹\n圆点"
+        # Local transcription consumes no model response.
+        first = call(
+            "conversation.send",
+            conversation_id=call("conversation.create")["conversation"]["id"],
+            input_id=uuid4().hex,
+            content=request,
+        )
+        assert first["content"] == reply and first["preference_result_id"]
+        shown.append(first["conversation_id"])
+        send(choice, "好的。", frame, reply=first)
+        (item,) = call("preference.list")["items"]
+        assert item["choices"] == turn + 1
+    assert item["state"] == "active" and item["value"] == "圆点"
+    assert "choice_set" not in item
+    delegated = (
+        "我自用的画册，封面图案有圆点和条纹，其他条件相同。请帮我选一种，只回选项名。"
+    )
+    assert len(send(delegated, "条纹")[1]) == 1
+    state = change("auto_on")
+    _, calls = send(delegated, "圆点", USE)
+    assert len(calls) == 2 and not calls[-1].tools
+    assert any(m.name == "taskmind_preference" for m in calls[-1].messages)
+    changed = delegated.replace("条纹", "方格")
+    _, calls = send(changed, "方格", USE, dict(audience="self", mode="skip", checks=[]))
+    assert len(calls) == 3
+    assert not any(m.name == "taskmind_preference" for m in calls[-1].messages)
+    assert len(send(delegated, "条纹", skip_preference_once=True)[1]) == 1
+    send("这次我自己用的画册要条纹。", "条纹")
+    send("给我朋友选个画册封面，条纹和圆点都能用。", "条纹")
+    assert call("preference.list") == state
+    params = {"item_id": item["id"], "expected_revision": state["revision"]}
+    records = call("preference.evidence", **params)
+    assert [row["selected"] for row in records["events"]] == [2, 1, 2]
+    assert "choice_set" not in str(records)
+    result = call("preference.change", action="withdraw", evidence_position=2, **params)
+    assert result["items"][0]["state"] == "observing"
+    assert result["items"][0]["support"] == 2
+    assert len(send(delegated, "条纹")[1]) == 1
+    assert call("conversation.get", conversation_id=shown[1])["messages"]
+    call("conversation.delete", conversation_id=shown[1])
+    assert call("preference.list")["items"][0]["support"] == 2
+    call("conversation.delete", conversation_id=shown[0])
+    assert call("preference.list")["items"][0]["support"] == 1
+
+
 @pytest.fixture
 def desktop(make_app, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.chdir(tmp_path)

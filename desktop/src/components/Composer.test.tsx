@@ -10,7 +10,7 @@ describe('Composer', () => {
     const html = renderToStaticMarkup(
       <Composer home disabled={false} mode="normal" onModeChange={() => {}} onSend={async () => {}} />,
     )
-    expect(html).toContain('描述目标、要处理的文件和交付要求')
+    expect(html).toContain('直接说说你想做什么')
     expect(html).toContain('普通')
     expect(html).toContain('规划')
     expect(html).toContain('aria-label="发送"')

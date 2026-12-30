@@ -83,6 +83,7 @@ class _AgentTool(BaseTool):
             not context.run_id
             or not context.tool_call.id
             or context.mode == AgentMode.PLAN
+            or self._supervisor.closed is True
         ):
             raise ToolNotApplied("Subagent tools require an active normal run")
         _validate(self.definition, arguments)
@@ -247,11 +248,26 @@ class AgentInboxTool(_AgentTool):
         )
 
 
+_TOOL_TYPES = (
+    OpenAgentSessionTool,
+    DelegateAgentTool,
+    SpawnAgentTool,
+    WaitAgentTool,
+    StopAgentTool,
+    SendAgentMessageTool,
+    AgentInboxTool,
+)
+
+
 def register_agent_tools(registry: ToolRegistry, supervisor: Supervisor) -> None:
-    registry.register(OpenAgentSessionTool(supervisor))
-    registry.register(DelegateAgentTool(supervisor))
-    registry.register(SpawnAgentTool(supervisor))
-    registry.register(WaitAgentTool(supervisor))
-    registry.register(StopAgentTool(supervisor))
-    registry.register(SendAgentMessageTool(supervisor))
-    registry.register(AgentInboxTool(supervisor))
+    if any(cls.definition.name in registry.names() for cls in _TOOL_TYPES):
+        raise ValueError("Subagent tool name already in use")
+    for cls in _TOOL_TYPES:
+        registry.register(cls(supervisor))
+
+
+def unregister_agent_tools(registry: ToolRegistry) -> None:
+    for cls in _TOOL_TYPES:
+        name = cls.definition.name
+        if name in registry.names() and isinstance(registry.get(name), cls):
+            registry.unregister(name)

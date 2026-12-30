@@ -1,0 +1,27 @@
+.context-budget-settings p {
+  margin: 6px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.context-budget-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 22px 0 10px;
+  font-size: 12px;
+}
+.context-budget-controls label { flex: 0 0 140px; }
+.context-budget-controls select {
+  flex: 1 1 230px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font: inherit;
+}
+.context-budget-settings [role=alert] { color: var(--danger); font-weight: 600; }

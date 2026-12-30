@@ -5,6 +5,15 @@ on:
     paths: &personal_paths
       - ".github/workflows/windows-personal-agent.yml"
       - "backend/app/mandate/**"
+      - "backend/app/agent/collaboration.py"
+      - "backend/app/delegation/**"
+      - "backend/app/context/**"
+      - "backend/app/server/rpc/methods/subagents.py"
+      - "backend/app/server/rpc/methods/context_budget.py"
+      - "backend/tests/offline/server/test_subagent_desktop.py"
+      - "backend/tests/offline/server/test_desktop_context_budget.py"
+      - "backend/tests/offline/context/test_field_preview.py"
+      - "backend/tests/offline/memory/test_preference_evidence.py"
       - "backend/app/memory/preferences/**"
       - "backend/app/memory/profile.py"
       - "backend/app/server/rpc/methods/mandates.py"
@@ -51,6 +60,10 @@ jobs:
           tests/offline/server/test_delivery_mandates.py
           tests/offline/server/test_preference_integration.py
           tests/offline/memory/test_v5_store.py
+          tests/offline/memory/test_preference_evidence.py
+          tests/offline/server/test_subagent_desktop.py
+          tests/offline/server/test_desktop_context_budget.py
+          tests/offline/context/test_field_preview.py
           tests/offline/task/test_delivery_review.py
       - name: Check symlink handling on a Windows runner
         run: >-

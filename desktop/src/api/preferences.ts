@@ -24,9 +24,30 @@ export interface PreferenceSnapshot {
   items: PreferenceItem[]
 }
 
+export interface PreferenceEvidence {
+  position: number
+  kind: 'choose' | 'correct'
+  at: number
+  value: string
+  supporting: boolean
+  selected?: number
+  option_count?: number
+}
+
+export interface PreferenceHistory {
+  item_id: string
+  revision: number
+  events: PreferenceEvidence[]
+}
+
 export type PreferenceChange =
   | { action: 'enable' | 'disable' | 'auto_on' | 'auto_off' }
   | { action: 'forget' | 'stop' | 'resume' | 'pause_auto' | 'allow_auto'; item_id: string }
+  | { action: 'withdraw'; item_id: string; evidence_position: number }
+
+export function preferenceEvidence(item: string, revision: number): Promise<PreferenceHistory> {
+  return rpcClient.call(RpcMethods.preferenceEvidence, { item_id: item, expected_revision: revision })
+}
 
 export function listPreferences(): Promise<PreferenceSnapshot> {
   return rpcClient.call(RpcMethods.preferenceList, {})

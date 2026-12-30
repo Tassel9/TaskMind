@@ -62,6 +62,7 @@ from app.context import (
     ModelContextSummarizer,
     SQLiteConversationSummaryStore,
 )
+from app.context.desktop import DesktopContextBudget
 from app.conversation import (
     DEFAULT_DATABASE_PATH,
     SQLiteConversationStore,
@@ -70,6 +71,7 @@ from app.conversation.coordinator import ConversationOperationCoordinator
 from app.conversation.lifecycle import ConversationLifecycleService
 from app.conversation.service import ConversationService
 from app.conversation.tools import register_history_tools
+from app.delegation.control import Collaboration
 from app.evidence import (
     EvidenceRecorder,
     SQLiteEvidenceStore,
@@ -369,7 +371,7 @@ class Application:
         self.computer_lease: ComputerLeaseManager | None = None
         self.computer_session: ComputerSessionManager | None = None
         self.tool_registry: ToolRegistry | None = None
-        self.subagent_supervisor: Supervisor | None = None
+        self.subagents: Collaboration | None = None
         self.task_store: FileTaskStore | None = None
         self.memory_manager: MemoryManager | None = None
         self.memory_embedding_adapter: OpenAICompatibleEmbeddingAdapter | None = None
@@ -398,6 +400,10 @@ class Application:
     # ------------------------------------------------------------------
     # 生命周期
     # ------------------------------------------------------------------
+
+    @property
+    def subagent_supervisor(self) -> Supervisor | None:
+        return self.subagents.current if self.subagents else None
 
     async def start(self) -> None:
         """初始化全部 store，装配工具 / Runtime / Service / Scheduler。"""
@@ -610,6 +616,12 @@ class Application:
         )
 
         context_settings = ContextSettings()
+        self.context_budget = (
+            await asyncio.to_thread(
+                DesktopContextBudget, self.database, context_settings
+            )
+            if self.desktop_approval else None
+        )
         summary_config = self._context_summary_config or ContextSummaryModelConfig()
         context_summarizer = (
             ModelContextSummarizer(
@@ -646,18 +658,14 @@ class Application:
 
         scope = sha256(str(self.workspace_root).encode()).hexdigest()
         subagent_db = database.with_name(f"{database.name}.{scope}.subagents.sqlite3")
-        subagents = None
-        if os.getenv("TASKMIND_SUBAGENTS") == "1":
-            from app.agents_tools import register_agent_tools
-            from app.delegation import Supervisor
-
-            subagents = Supervisor(
-                subagent_db,
-                self.registry,
-                provider=self.provider,
-                model=self.model,
-            )
-            register_agent_tools(tool_registry, subagents)
+        subagents = Collaboration(
+            subagent_db,
+            self.registry,
+            tool_registry,
+            desktop=self.desktop_approval,
+            provider=self.provider,
+            model=self.model,
+        )
 
         runtime = AgentRuntime(
             self.registry,
@@ -672,6 +680,7 @@ class Application:
             policy_engine=policy_engine,
             rule_store=rule_store,
             context_manager=ContextManager(
+                desktop_budget=self.context_budget,
                 context_settings=context_settings,
                 conversation_reducer=(
                     ConversationReducer(
@@ -717,17 +726,19 @@ class Application:
                 run_finalizers.append(end_session)
         if computer_lease is not None:
             run_finalizers.append(computer_lease.release)
-        if subagents is not None:
 
-            async def cancel_children(run_id: str) -> None:
-                run = await run_store.get(run_id)
-                if run is not None and run.status in (
-                    RunStatus.CANCELLED,
-                    RunStatus.INTERRUPTED,
-                ):
-                    await subagents.cancel_parent(run_id)
+        async def cancel_children(run_id: str) -> None:
+            worker = subagents.current
+            if worker is None:
+                return
+            run = await run_store.get(run_id)
+            if run is not None and run.status in (
+                RunStatus.CANCELLED,
+                RunStatus.INTERRUPTED,
+            ):
+                await worker.cancel_parent(run_id)
 
-            run_finalizers.append(cancel_children)
+        run_finalizers.append(cancel_children)
         run_manager = RunManager(
             run_store,
             checkpoint_store,
@@ -760,28 +771,15 @@ class Application:
             database_owner=self._database_owner,
         )
         register_automation_tools(tool_registry, automation_scheduler)
-        if subagents is not None:
-            await subagents.start()
+        await subagents.start()
         try:
             await self.mandates.start()
             await automation_scheduler.start()
         except BaseException:
             await automation_scheduler.shutdown()
             await self.mandates.stop()
-            if subagents is not None:
-                await subagents.close()
+            await subagents.close()
             raise
-
-        async def purge_subagents(owner: str) -> None:
-            if subagents is not None:
-                await subagents.purge(owner)
-            elif subagent_db.is_file():
-                # 删除历史子会话时无需开启功能或恢复后台任务。
-                from app.delegation.store import Store
-
-                store = Store(subagent_db)
-                await asyncio.to_thread(store.initialize)
-                await asyncio.to_thread(store.purge, owner)
 
         conversation_lifecycle = ConversationLifecycleService(
             conversation_store,
@@ -797,7 +795,7 @@ class Application:
             rule_store,
             automation_scheduler,
             self.post_run_processor,
-            purge_subagents=purge_subagents,
+            purge_subagents=subagents.purge,
             purge_preferences=(
                 self.preference_store.delete_conversation
                 if self.preference_store else None
@@ -825,7 +823,7 @@ class Application:
         self.artifact_store = artifact_store
         self.artifact_service = artifact_service
         self.tool_registry = tool_registry
-        self.subagent_supervisor = subagents
+        self.subagents = subagents
         self.task_store = task_store
         self.memory_manager = memory_manager
         self.skill_store = skill_store
@@ -926,9 +924,9 @@ class Application:
         if self.preferences is not None:
             await self.preferences.close()
         self.connectors.close()
-        if self.subagent_supervisor is not None:
-            await self.subagent_supervisor.close()
-            self.subagent_supervisor = None
+        if self.subagents is not None:
+            await self.subagents.close()
+            self.subagents = None
         if self.mcp_manager is not None and self.tool_registry is not None:
             await self.mcp_manager.close(self.tool_registry)
         if self.computer_lease is not None:

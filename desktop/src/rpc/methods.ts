@@ -34,6 +34,7 @@ export const RpcMethods = {
   profileList: 'profile.list',
   profileRead: 'profile.read',
   profileUpdate: 'profile.update',
+  preferenceEvidence: 'preference.evidence',
   preferenceList: 'preference.list',
   preferenceChange: 'preference.change',
   taskList: 'task.list',

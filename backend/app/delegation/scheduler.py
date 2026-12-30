@@ -23,6 +23,7 @@ class Scheduler:
         await asyncio.to_thread(self.store.initialize)
         self.closed = False
         self._active = {}
+        self._foreground = {}
         self._wake = asyncio.Event()
         self._loop_task = asyncio.create_task(
             self._poll(), context=contextvars.Context()
@@ -69,10 +70,21 @@ class Scheduler:
             await asyncio.sleep(min(0.05, remaining))
 
     async def _halt(self, jobs):
-        workers = [self._active[j] for j in jobs if j in self._active]
+        workers = [
+            group[j]
+            for j in jobs
+            for group in (self._active, self._foreground)
+            if j in group
+        ]
         for worker in workers:
             worker.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
+
+    async def cancel_job(self, owner, job, connected):
+        await self._halt(
+            await asyncio.to_thread(self.store.cancel_job, owner, job, connected)
+        )
+        self._wake.set()
 
     async def cancel(self, owner, session_id):
         jobs = await asyncio.to_thread(self.store.stop, owner, session_id)

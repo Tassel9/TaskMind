@@ -105,7 +105,7 @@ describe('普通对话的输入关联', () => {
         return { enabled: true, auto_apply: true, items: [], revision: 8 }
       }
     })
-    await screen.findByText('运行结束 · 未启用核验')
+    await screen.findByRole('button', { name: '执行详情' })
   }
 
   it('回复外说明依据和任务数，点击暂停携带这次的版本且不重发消息', async () => {
@@ -169,7 +169,7 @@ describe('普通对话的输入关联', () => {
       if (method === 'conversation.send') throw new RpcError(RpcErrorCode.NotConnected, '连接已断开')
     })
     await screen.findByText(reply.content)
-    await screen.findByText('运行结束 · 未启用核验')
+    await screen.findByRole('button', { name: '执行详情' })
     change('消息输入框', '选第一个')
     fireEvent.click(button('发送'))
     await screen.findByText('连接已断开')
@@ -197,7 +197,7 @@ describe('普通对话的输入关联', () => {
       if (method === 'run.list') return { runs: [{ ...savedRun, verification: null }] }
       if (method === 'conversation.get') return data
     })
-    await screen.findByText('运行结束 · 未启用核验')
+    await screen.findByRole('button', { name: '执行详情' })
     change('消息输入框', '继续')
     fireEvent.click(button('发送'))
     await waitFor(() => expect(sent()).toHaveLength(1))
@@ -369,7 +369,7 @@ describe('工作区首发与执行状态', () => {
     await openChat(false, undefined, null, method => {
       if (method === 'conversation.send') throw new Error('发送时断线')
     })
-    fireEvent.click(button('汇总表格'))
+    change('消息输入框', request)
     fireEvent.click(button('发送'))
     fireEvent.click(button('返回编辑'))
     expect(call.mock.calls.some(([name]) => name === 'conversation.create')).toBe(false)

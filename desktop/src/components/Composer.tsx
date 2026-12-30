@@ -54,6 +54,11 @@ export default function Composer({
   const submitting = useRef(false)
   const busy = disabled || sending
   const canSend = draft.trim() !== '' && !busy && !running
+  const fileTask = /保存为|输出到|写入|(?:新建|生成|导出|发布|交付|核对|核验).{0,14}(?:工作区|文件|报告|表格|文档)|(?:新建|生成|保存|创建|发布|导出|交付|核对|核验|create|save|write|publish).{0,260}\.[a-z][a-z0-9]{0,11}\b/i.test(draft)
+  const actions = canSend && mode === 'normal' ? [
+    ...(commands ?? []),
+    { id: 'check-delivery', label: '设置文件交付要求', onSelect: () => { openReview(true) } },
+  ] : commands ?? []
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -135,7 +140,7 @@ export default function Composer({
               void submit()
             }
           }}
-          placeholder={home ? '描述目标、要处理的文件和交付要求…' : '继续补充任务要求…'}
+          placeholder={home ? '直接说说你想做什么…' : '继续对话…'}
           autoFocus
           rows={1}
           disabled={busy}
@@ -152,10 +157,9 @@ export default function Composer({
             <ChevronDown size={13} aria-hidden="true" />
           </label>
           {mode === 'plan' && <small>先调查并生成计划，等你确认后执行</small>}
-          {mode === 'normal' && !running ? (
+          {mode === 'normal' && canSend && fileTask ? (
             <button
               type="button" className="composer__delivery"
-              disabled={!canSend}
               onClick={() => openReview(true)}
               title="填写消息后可设置文件、发布和内容要求"
             >
@@ -197,8 +201,8 @@ export default function Composer({
         />
       ) : null}
       <CommandPalette
-        open={Boolean(commands?.length) && commandOpen}
-        commands={commands ?? []}
+        open={Boolean(actions.length) && commandOpen}
+        commands={actions}
         onClose={() => setCommandOpen(false)}
       />
     </div>

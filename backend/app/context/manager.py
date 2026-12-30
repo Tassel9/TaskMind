@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from app.harness.preview_v2 import RecordPreview
+from app.harness.strategies import current_query
 from app.models.types import Message, ModelUsage, ToolDefinition
 
 from .blocks import ConversationBlock, ToolRoundBlock, partition_messages
@@ -17,7 +18,9 @@ from .capabilities import (
 )
 from .config import ContextSettings
 from .cost import FlashCostWindow
+from .desktop import DesktopContextBudget
 from .elastic import Allocation, BudgetMode, BudgetSignal, SharedComponents, allocate
+from .field_preview import field_preview
 from .reducers import ConversationReducer, ToolReducer, build_summary_candidate
 from .summary import ConversationSummaryState
 from .tokens import TokenEstimator, default_token_estimator, request_estimator
@@ -103,6 +106,7 @@ class ContextManager:
         registry: ModelCapabilityRegistry | None = None,
         budget_policy: ContextBudgetPolicy | None = None,
         context_settings: ContextSettings | None = None,
+        desktop_budget: DesktopContextBudget | None = None,
         keep_recent_tool_rounds: int | None = None,
         tool_reducer: ToolReducer | None = None,
         conversation_reducer: ConversationReducer | None = None,
@@ -132,12 +136,19 @@ class ContextManager:
         )
         self._conversation_reducer = conversation_reducer
         self.flash_cost_enabled = settings.context_flash_cost_enabled
-        self.budget_mode = settings.context_budget_mode
+        self._budget_mode = settings.context_budget_mode
+        self.desktop_budget = desktop_budget
         self.budget_trace = settings.context_budget_trace
         self._budget_high_ratio = settings.context_budget_high_ratio
         self._max_unsummarized_conversation_blocks = (
             settings.context_max_unsummarized_conversation_blocks
         )
+
+    @property
+    def budget_mode(self) -> BudgetMode:
+        if self.desktop_budget is not None:
+            return self.desktop_budget.mode
+        return self._budget_mode
 
     @property
     def estimator(self) -> TokenEstimator:
@@ -236,12 +247,13 @@ class ContextManager:
             counts.messages,
         )
         allocation = None
-        if self.budget_mode is not BudgetMode.BASE:
+        mode = self.budget_mode
+        if mode is not BudgetMode.BASE or self.desktop_budget is not None:
             components = (
-                shared_components if self.budget_mode is BudgetMode.SHARED else None
+                shared_components if mode is BudgetMode.SHARED else None
             )
             allocation = allocate(
-                mode=self.budget_mode,
+                mode=mode,
                 budget=budget,
                 total=original_estimated,
                 tool_tokens=tool_result_tokens_before,
@@ -282,6 +294,41 @@ class ContextManager:
             removed_tool_rounds = tool_reduction.removed_tool_rounds
             batch_applied = tool_reduction.batch_applied
             tool_result_tokens_after = tool_reduction.tool_result_tokens_after
+
+            # A complete set of explicitly named fields can fit where an old
+            # round would otherwise be lost. Never raise either budget or
+            # compete with the existing single-record preview.
+            if (
+                self.desktop_budget is not None
+                and allocation is not None
+                and allocation.reason == "headroom"
+                and removed_tool_rounds
+                and record_preview is None
+                and budget_signal is not None
+                and any(tool.name == "read_file" for tool in tools)
+            ):
+                preview = field_preview(
+                    original_messages,
+                    query=current_query(),
+                    keep=resolved_keep_recent_tool_rounds,
+                    max_chars=self._tool_reducer.max_tool_result_chars,
+                    estimate=counts.request,
+                    limit=min(prepared_input_tokens, budget.trigger_tokens - 1),
+                )
+                if preview:
+                    projected, shortened = preview
+                    tool_total = _estimate_tool_result_tokens(
+                        projected, counts.messages
+                    )
+                    if tool_total <= min(
+                        budget.tool_result_budget_tokens, tool_result_tokens_after
+                    ):
+                        request_messages = projected
+                        prepared_input_tokens = counts.request(projected)
+                        tool_result_tokens_after = tool_total
+                        removed_tool_rounds = 0
+                        compacted_tool_results = shortened
+                        allocation = replace(allocation, reason="field_preview")
 
         covered_message_count = (
             valid_summary_state.covered_message_count

@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID
 from weakref import WeakValueDictionary
 
+from app.agent.collaboration import team_request
 from app.agent.profile_context import (
     mixed_profile_task,
     profile_request,
@@ -223,10 +224,16 @@ async def conversation_send(
             connected=lambda: _session(ctx) == session,
         )
         scope = preference_request(turn)
+    worker = (
+        getattr(application, "subagent_supervisor", None)
+        if mode is AgentMode.NORMAL and not delivery and _session(ctx)
+        and not mixed_profile_task(content)
+        else None
+    )
     try:
         gate = _one_delivery(turn) if v5 and turn else nullcontext()
         async with gate:
-            with scope:
+            with scope, team_request(conversation_id, content, worker):
                 dispatch = await application.conversation_service.dispatch(
                     conversation_id=conversation_id,
                     content=content,

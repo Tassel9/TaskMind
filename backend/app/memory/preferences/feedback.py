@@ -13,7 +13,7 @@ from functools import partial
 
 from app.models.registry import ModelAdapterRegistry
 
-from . import policy, signals
+from . import literal_choices, policy, signals
 from .diagnostics import note
 
 # Delimit an edit of the previous result before an independent new request.
@@ -235,12 +235,18 @@ async def analyze(
     *,
     detailed: bool = False,
 ) -> signals.Proposal:
-    """Keep the original classifier and validators, including option ordering."""
-    if any(
-        signals.private_or_unsafe(s) for s in (text, previous, visible)
-    ) or signals.exception(text):
+    """Resolve exact offers locally and classify other feedback with the model."""
+    if (
+        any(signals.private_or_unsafe(s) for s in (text, previous, visible))
+        or signals.exception(text)
+        or (signals.exception(previous) and not signals.has_intent(text))
+    ):
         note("attribution", "excluded_turn")
         return signals.Proposal()
+    literal = literal_choices.parse(previous, visible, text, catalog)
+    if literal is not None:
+        note("attribution", "verified_literal_choice")
+        return literal
     fragment = _fragment(text) if previous and visible else text
     replace = _replacement(previous, visible, fragment)
     attribute = (

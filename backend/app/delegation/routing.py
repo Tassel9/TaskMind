@@ -18,10 +18,10 @@ CREATE TABLE IF NOT EXISTS routes(
 
 
 class Routing:
-    @staticmethod
-    def check_owner(db, owner, parent):
+    def check_owner(self, db, owner, parent):
         if (
-            db.execute("SELECT 1 FROM tombstones WHERE owner=?", (owner,)).fetchone()
+            not self.accepting
+            or db.execute("SELECT 1 FROM tombstones WHERE owner=?", (owner,)).fetchone()
             or db.execute(
                 "SELECT 1 FROM stopped_parents WHERE parent=?", (parent,)
             ).fetchone()

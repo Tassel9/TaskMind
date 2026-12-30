@@ -51,10 +51,16 @@ class Supervisor(Scheduler):
             ToolRegistry(),
             provider=self.provider,
             model=self.model,
-            system_prompt=PROMPT,
+            system_prompt=PROMPT + work.get("instruction", ""),
             max_steps=1,
             max_output_tokens=1024,
-            run_budget_config=RunBudgetConfig(_env_file=None, hard_model_calls=1),
+            run_budget_config=RunBudgetConfig(
+                _env_file=None,
+                enabled=True,
+                warning_model_calls=None,
+                finalization_model_calls=None,
+                hard_model_calls=1,
+            ),
         )
         result = await worker.run(
             work["task"],
@@ -62,9 +68,8 @@ class Supervisor(Scheduler):
             conversation_id=entry["session_id"],
             run_id=entry["run_id"],
         )
-        if not result.ok or result.tool_calls or not (result.content or "").strip():
-            raise RuntimeError(f"Invalid child response: {result.stop_reason.value}")
-        return result.content, result.usage.model_dump(mode="json")
+        valid = result.ok and not result.tool_calls and (result.content or "").strip()
+        return result.content if valid else None, result.usage.model_dump(mode="json")
 
     async def open_session(self, owner, run_id, *, request_id=None):
         if self.closed:
@@ -102,6 +107,8 @@ class Supervisor(Scheduler):
                 async with asyncio.timeout(90):
                     answer, part = await self._infer(entry, work)
                 usage = add_model_usage(usage, ModelUsage.model_validate(part))
+                if not answer:
+                    raise RuntimeError("Invalid child response")
             except Exception as exc:
                 return await asyncio.to_thread(
                     self.store.finish,
@@ -134,6 +141,7 @@ class Supervisor(Scheduler):
         session_id=None,
         request_id=None,
         deliver_to=None,
+        instruction="",
     ):
         if self.closed:
             raise RuntimeError("Supervisor closed")
@@ -179,7 +187,23 @@ class Supervisor(Scheduler):
                     raise
                 if work is not None:
                     attempt = entry["run_id"]
-                    return await self._perform(entry, work)
+                    if instruction:
+                        work["instruction"] = instruction
+                    # Desktop cancellation interrupts the child inference without
+                    # cancelling its parent run. Keep the parent's budget context.
+                    worker = asyncio.create_task(self._perform(entry, work))
+                    self._foreground[job] = worker
+                    try:
+                        return await worker
+                    except (asyncio.CancelledError, RuntimeError):
+                        if asyncio.current_task().cancelling():
+                            raise
+                        result = await asyncio.to_thread(self.store.fetch, owner, job)
+                        if result["status"] != "cancelled":
+                            raise
+                        return result
+                    finally:
+                        self._foreground.pop(job, None)
                 if entry["status"] not in {"queued", "running"}:
                     return entry
                 await asyncio.sleep(0.05)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.agent.collaboration import resume_team
 from app.run import RunStatus
 
 from ..dispatcher import RpcContext, RpcDispatcher
@@ -17,6 +18,7 @@ from ..protocol import (
     JsonRpcError,
     RpcErrorCode,
 )
+from .profile import _session
 
 
 async def run_list(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
@@ -100,7 +102,30 @@ async def run_recover(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]
     # recover 的完整执行链（load history/summary → recover → wait → 写回
     # Conversation → Summary）统一由 ConversationService 收口，与 CLI 同路径。
     try:
-        dispatch = await application.conversation_service.recover(run_id)
+        jobs = []
+        control = getattr(application, "subagents", None)
+        session = _session(ctx)
+        if control and run.conversation_id and session:
+            # Follow the original parent on repeated interruptions. Never start
+            # new delegates during recovery or inject notes from another chat.
+            source = run
+            seen = {run.id}
+            while (
+                source.recovered_from_run_id
+                and source.recovered_from_run_id not in seen
+            ):
+                prev = await application.run_manager.get_run(
+                    source.recovered_from_run_id
+                )
+                if not prev or prev.conversation_id != run.conversation_id:
+                    break
+                source = prev
+                seen.add(source.id)
+            jobs = (await control.snapshot(run.conversation_id, source.id))["jobs"]
+            if _session(ctx) != session:
+                raise JsonRpcError(INVALID_STATE, "桌面会话已断开。")
+        with resume_team(run.conversation_id, jobs):
+            dispatch = await application.conversation_service.recover(run_id)
     except (KeyError, ValueError) as exc:
         raise JsonRpcError(INVALID_STATE, str(exc)) from exc
     return {

@@ -43,6 +43,7 @@ from app.verification.session import current_delivery
 from .budget import RunBudgetStatus
 from .budget_feedback import BudgetFeedback
 from .budget_scope import BudgetScope
+from .collaboration import DRAFT_INSTRUCTION, current_team, final_draft_only
 from .computer_guard import ComputerStagnationGuard
 from .context_session import RuntimeContextSession
 from .decision_context import current as current_neutral
@@ -341,6 +342,20 @@ class AgentLoop:
             model=self._model,
         )
 
+        # One dispatch, one parent ledger. Child runtimes inherit that ledger
+        # but cannot recurse. Their notes exist only in the model's request.
+        team = (
+            current_team(conversation_id)
+            if mode is AgentMode.NORMAL and budget_scope.parent is None
+            and not (profile or delivery)
+            else None
+        )
+        reports = None
+        if team and bool(team.prior) == bool(recovery_checkpoint):
+            reports = await team.prepare(run_id, user_input, budget_scope)
+            usage = add_usage(usage, reports.usage)
+            hold_drafts = hold_drafts or bool(reports.notice)
+
         async def stop_with_error(
             error: AgentRuntimeError,
             stop_reason: AgentStopReason,
@@ -443,7 +458,7 @@ class AgentLoop:
                         **run_budget_event_fields(budget_decision, budget_config),
                     )
             if (
-                step == 1 and closed and neutral and neutral.direct
+                step == 1 and closed and neutral and neutral.direct and not reports
                 and neutral.plan.literal and not budget_forces_final
                 and not (preference and preference.managed)
                 and not await self._has_unwritten_task_progress(conversation_id)
@@ -481,7 +496,7 @@ class AgentLoop:
                 and not budget_closing_delivery_used
                 and not forced_without_budget
             )
-            force_final_answer = forced_without_budget or (
+            force_final_answer = bool(reports) or forced_without_budget or (
                 budget_forces_final and not closing_can_deliver
             )
             # 原始历史保持不变；模型请求视图会移除旧版持久提示词中的固定日期。
@@ -522,7 +537,7 @@ class AgentLoop:
                     n for n in names
                     if not n.startswith(("memory_", "core_memory_", "history_"))
                 )
-            if profile or (
+            if profile or reports or (
                 preference and (
                     preference.inferred or preference.mandate and preference.selected
                 )
@@ -571,6 +586,8 @@ class AgentLoop:
                 # 易变事实通过按需工具获取；Run 级缓存与 Skill 状态由
                 # RuntimeContextSession 管理，Task 仍在每个 Step 重新读取。
                 trailing_system_messages: list[Message] = []
+                if reports:
+                    trailing_system_messages.append(reports.message)
                 if profile:
                     trailing_system_messages.append(profile.instruction(user_input))
                 elif preference and (pref_hint := await preference.hint()):
@@ -641,6 +658,20 @@ class AgentLoop:
                         Message(
                             role=MessageRole.SYSTEM,
                             content=_RUN_BUDGET_CLOSING_MESSAGE,
+                        ),
+                    )
+                elif reports or (
+                    mode is AgentMode.NORMAL and budget_scope.parent is None
+                    and not (profile or delivery or force_final_answer)
+                    and final_draft_only(user_input)
+                ):
+                    request_messages = (
+                        *request_messages,
+                        Message(
+                            role=MessageRole.SYSTEM,
+                            content=(
+                                reports.instruction if reports else DRAFT_INSTRUCTION
+                            ),
                         ),
                     )
                 elif force_final_answer:
@@ -1361,6 +1392,15 @@ class AgentLoop:
                             )
                         continue
                     final_message = reviewed.message
+                    messages[-1] = final_message
+                if reports and reports.notice:
+                    final_message = final_message.model_copy(
+                        update={
+                            "content": (
+                                reports.notice + "\n\n" + (final_message.content or "")
+                            )
+                        }
+                    )
                     messages[-1] = final_message
                 if mode is AgentMode.PLAN:
                     # Plan Mode 完成条件：不仅要 task_create/task_update 成功，

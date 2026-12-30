@@ -13,6 +13,7 @@ import { chatShouldShowApproval } from '../approval/computerApproval'
 import ApprovalCard from '../components/ApprovalCard'
 import ChatEmptyState from '../components/ChatEmptyState'
 import RunStatusBar from '../components/RunStatusBar'
+import { CollaborationProgress } from '../components/Collaboration'
 import Composer, { type ComposerCommand } from '../components/Composer'
 import CurrentTaskPanel from '../components/CurrentTaskPanel'
 import DeliveryEvidence from '../components/DeliveryEvidence'
@@ -221,10 +222,15 @@ function ConversationPane({
   const showLive = running || (!!pending && !hasReply)
   const inspector = !!activeId && inspecting
   const turn = activeId || showLive ? (
-    <LiveAgentTurn key={activeId ?? 'starting'} runId={activeId} step={step} events={events}
-      runStatus={status} verification={report} tasks={tasks} awaitingReceipt={!!pending}
-      historyOnly={hasReply && !showLive}
-      onRecover={() => act('recover')} />
+    <>
+      {activeId && id && window.taskmind && (
+        <CollaborationProgress key={'team-' + activeId} id={id} runId={activeId} running={running} />
+      )}
+      <LiveAgentTurn key={activeId ?? 'starting'} runId={activeId} step={step} events={events}
+        runStatus={status} verification={report} tasks={tasks} awaitingReceipt={!!pending}
+        historyOnly={hasReply && !showLive}
+        onRecover={() => act('recover')} />
+    </>
   ) : <CurrentTaskPanel tasks={tasks} />
   const inlineTurn = hasReply && !showLive && status === 'completed'
   // 只关联本窗口画出的最终正文。宿主仍会验证连接、会话与版本，流式事件和旧缓存都不能单独作凭据。
@@ -289,10 +295,7 @@ function ConversationPane({
               </div>
             </div>
           )}
-          <ChatEmptyState home={home} busy={sending} onSelectPrompt={text => {
-            setDraft(text)
-            root.current?.querySelector('textarea')?.focus()
-          }}>
+          <ChatEmptyState home={home}>
             {problem && <div role="alert" className="chat-problem">{problem}</div>}
             {draft.skipPreferenceOnce && <div className="preference-skip" role="status">
               本次不学习也不使用日常偏好

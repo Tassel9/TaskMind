@@ -27,6 +27,7 @@ from . import (
     execution,
     feedback,
     lineage,
+    literal_choices,
     policy,
     redisplay,
     signals,
@@ -380,7 +381,18 @@ class PreferenceTurn:
         if store.v5:
             from . import controls
 
-            self.work = await lineage.Work.begin(store, chats, cid, text, anchor)
+            self.work = await lineage.Work.begin(
+                store,
+                chats,
+                cid,
+                text,
+                anchor,
+                source=(previous, visible) if anchor and self.mandate else None,
+            )
+            if self.work.origin == "source_mismatch":
+                self.feedback_guard = True
+                self.record = False
+                return
             if self.mandate:
                 self.source_request = text
             self.work.remember_requirements(text)
@@ -761,6 +773,15 @@ class PreferenceTurn:
                     else work.evidence()
                 )
                 if (
+                    isinstance(p, literal_choices.VerifiedChoice)
+                    and self.mandate
+                    and not restored
+                    and (scope, attr) == (p.scope, p.field)
+                ):
+                    extra["evidence"]["choice_set"] = literal_choices.option_digest(
+                        p.options
+                    )
+                if (
                     target
                     and p.kind in ("choose", "correct", "declare")
                     and (p.scope, p.field) != (scope, attr)
@@ -880,7 +901,20 @@ class PreferenceTurn:
                 try:
                     if p2:
                         prediction = await situations.predict(
-                            self.service, text, inferred
+                            self.service,
+                            text,
+                            inferred,
+                            exact=bool(
+                                snapshot["auto_apply"]
+                                and self.mandate
+                                and self.mandate.may_apply
+                                and routing
+                                and routing.reason == "delegated"
+                                and not incidental
+                                and not self.selected
+                                and self.service.p3
+                                and self.service.execution == "e2"
+                            ),
                         )
                         if prediction.mode == "error":
                             self.status = "error"

@@ -13,6 +13,7 @@ from app.checkpoint import (
     SQLiteCheckpointStore,
 )
 from app.context import ContextManager, ConversationSummaryState
+from app.context.desktop import pin_budget
 from app.harness.policy import Policy, configured_policy
 from app.harness.strategies import Strategy, activate, configured
 from app.memory import (
@@ -293,7 +294,10 @@ class AgentRuntime:
                 )
                 strategy = self._strategy if eligible else Strategy.BASELINE
                 query = user_input if eligible else ""
-                with activate(strategy, query=query) as attempt:
+                with (
+                    pin_budget(self._context_manager),
+                    activate(strategy, query=query) as attempt,
+                ):
                     async with scope.activate(
                         recovering=recovery_checkpoint is not None
                     ):

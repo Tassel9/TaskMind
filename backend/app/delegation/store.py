@@ -10,6 +10,8 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+from .desktop import SCHEMA as DESKTOP_SCHEMA
+from .desktop import DesktopJobs
 from .lifetime import LIFETIME_SCHEMA, Lifecycle
 from .mail import MAIL_SCHEMA, Mail
 from .routing import ROUTE_SCHEMA, Routing
@@ -65,17 +67,20 @@ def public(row, db):
     return state
 
 
-class Store(Mail, Lifecycle, Routing):
+class Store(Mail, Lifecycle, Routing, DesktopJobs):
     present = staticmethod(public)
 
     def __init__(self, path: Path):
         self.path = Path(path)
+        self.accepting = True
 
     def initialize(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path, timeout=10)) as db:
             db.execute("PRAGMA journal_mode=WAL")
-            db.executescript(SCHEMA + MAIL_SCHEMA + LIFETIME_SCHEMA + ROUTE_SCHEMA)
+            db.executescript(
+                SCHEMA + MAIL_SCHEMA + LIFETIME_SCHEMA + ROUTE_SCHEMA + DESKTOP_SCHEMA
+            )
 
     @contextmanager
     def tx(self, *, write=True):

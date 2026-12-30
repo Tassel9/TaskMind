@@ -328,7 +328,17 @@ def _copy_only(instructions: str, size: int) -> bool:
     instructions = re.sub(
         r"(?:格式|排版|版式)(?:交给你|你定|你决定|由你定)", "", instructions
     )
-    rest = _RETAIN.sub("", instructions)
+    # A standalone equality statement supplies no extra presentation work.
+    # Keep qualifiers such as “若其他条件相同” and any attached conditions.
+    rest = re.sub(
+        r"(?:^|(?<=[，,。；;\n]))\s*(?:其余|其他)条件(?:都|均)?相同\s*(?=[，,。；;\n]|$)",
+        "",
+        instructions,
+    )
+    rest = re.sub(r"按这个顺序", "按原顺序", rest)
+    rest = re.sub(r"每行只写(?=(?:选项名|原名|名称))", "每行写一个", rest)
+    rest = rest.replace("分两行", "两行")
+    rest = _RETAIN.sub("", rest)
     if (
         _CANCEL.search(instructions)
         and (first := _CHOICE.search(instructions))

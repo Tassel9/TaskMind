@@ -28,12 +28,14 @@
   border-top: 1px solid var(--border);
 }
 .preference-list li {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
+}
+.preference-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 14px;
-  padding: 18px 0;
-  border-bottom: 1px solid var(--border);
 }
 .preference-summary {
   display: grid;
@@ -50,6 +52,30 @@
   flex-wrap: wrap;
 }
 .preference-summary > div,
-.preference-summary small { font-size: 13px; color: var(--text-secondary); }
+.preference-row small { font-size: 13px; color: var(--text-secondary); }
+.preference-row .preference-actions { flex: 1 0 100%; }
+.preference-actions small { margin-right: auto; }
 .preference-summary strong { font-size: 15px; font-weight: 600; }
 .preference-actions [role=alert] { font-size: 13px; color: var(--danger); }
+.preference-history {
+  margin-top: 12px;
+  font-size: 13px;
+  min-width: 0;
+}
+.preference-history p,
+.preference-history small {
+  color: var(--text-secondary);
+  margin: 0;
+}
+.preference-history > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+}
+.preference-history span {
+  flex: 1 1 250px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

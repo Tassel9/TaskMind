@@ -170,6 +170,8 @@ class Work:
         cid: str,
         text: str,
         anchor: dict | None,
+        *,
+        source: tuple[str, str] | None = None,
     ) -> Work:
         link = _parent.get()
         explicit = bool(link and link[0] == cid)
@@ -195,6 +197,12 @@ class Work:
             note("lineage", "unverified_parent")
             return cls(independent=False, origin="unverified_parent", handled=True)
         data = store.open_lineage(protected)
+        if source and anchor:
+            from .redisplay import digest
+
+            if data.get("binding") != digest(cid, *source):
+                note("lineage", "source_mismatch")
+                return cls(independent=False, origin="source_mismatch", handled=True)
         if (
             data.get("result") != result
             or not data.get("eligible")

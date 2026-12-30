@@ -1,3 +1,4 @@
+import { CollaborationProgress } from '../components/Collaboration'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
@@ -128,6 +129,9 @@ export default function RunDetailPage({
         : runQuery.isError ? <ErrorState message={runQuery.error.message} onRetry={() => void runQuery.refetch()} />
           : run ? (
             <div className="run-detail">
+              {conversationId && window.taskmind && (
+                <CollaborationProgress key={runId} id={conversationId} runId={runId} running={run.status === 'running'} />
+              )}
               <section className="run-summary">
                 <div className="section-heading">
                   <h2>{run.user_message || '未命名执行'}</h2>

@@ -62,7 +62,7 @@ export default function LiveAgentTurn({
     working: action || '正在执行',
     waiting_approval: '等待审批',
     verifying: '正在核实操作结果',
-    completed: report ? null : awaitingReceipt ? '运行结束 · 正在同步回执' : '运行结束 · 未启用核验',
+    completed: report || historyOnly ? null : awaitingReceipt ? '运行结束 · 正在同步回执' : '运行结束 · 未启用核验',
     failed: error?.title ?? '执行失败',
     interrupted: '执行已中断',
     cancelled: '执行已取消',

@@ -9,6 +9,7 @@ from . import (
     automations,
     computer,
     connectors,
+    context_budget,
     conversations,
     dependencies,
     extensions,
@@ -18,6 +19,7 @@ from . import (
     preferences,
     profile,
     runs,
+    subagents,
     system,
     tasks,
     trace,
@@ -29,6 +31,7 @@ def build_dispatcher() -> RpcDispatcher:
 
     dispatcher = RpcDispatcher()
     system.register(dispatcher)
+    subagents.register(dispatcher)
     conversations.register(dispatcher)
     runs.register(dispatcher)
     trace.register(dispatcher)
@@ -39,6 +42,7 @@ def build_dispatcher() -> RpcDispatcher:
     dependencies.register(dispatcher)
     computer.register(dispatcher)
     connectors.register(dispatcher)
+    context_budget.register(dispatcher)
     mandates.register(dispatcher)
     memories.register(dispatcher)
     preferences.register(dispatcher)

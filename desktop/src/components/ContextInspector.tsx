@@ -7,6 +7,7 @@ import {
   buildContextSteps,
   type ContextStepVM,
 } from '../agent/runAnalysis'
+import { budgetDetails } from '../agent/contextBudget'
 import { formatTokens } from '../agent/turnPresentation'
 import { EmptyState } from './ui'
 
@@ -73,6 +74,7 @@ export default function ContextInspector({
   const steps = useMemo(() => buildContextSteps(events), [events])
   const [selectedStep, setSelectedStep] = useState<number | null>(null)
   const selected = steps.find((step) => step.step === selectedStep) ?? steps.at(-1)
+  const budget = selected && budgetDetails(events, selected.step)
 
   if (!selected) {
     return <EmptyState title="暂无上下文数据" hint="模型请求开始后会记录上下文构成。" />
@@ -134,6 +136,21 @@ export default function ContextInspector({
         </div>
         <p className="context-note">记忆、任务与系统消息合并计入消息与注入内容。</p>
       </section>
+
+      {budget && (
+        <section className="context-section">
+          <div className="context-section__heading">
+            <h3>工具结果预算</h3>
+            <span className="context-stage">{budget.label}</span>
+          </div>
+          <dl className="context-summary-details">
+            <div><dt>基础额度</dt><dd className="mono">{budget.base.toLocaleString('zh-CN')}</dd></div>
+            <div><dt>本步额度</dt><dd className="mono">{budget.effective.toLocaleString('zh-CN')}</dd></div>
+            <div><dt>分配结果</dt><dd>{budget.effect}</dd></div>
+            <div><dt>裁剪量（估算）</dt><dd className="mono">{budget.reduced.toLocaleString('zh-CN')} Token</dd></div>
+          </dl>
+        </section>
+      )}
 
       <CompactionList step={selected} />
 

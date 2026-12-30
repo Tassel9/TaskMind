@@ -136,6 +136,7 @@ def _evidence(data: dict | None) -> dict:
         "attempt",
         "object_id",
         "choice",
+        "choice_set",
     }:
         raise PreferenceError(_INVALID)
     clean = {}
@@ -144,6 +145,14 @@ def _evidence(data: dict | None) -> dict:
             if not data.get("parent") or data.get("origin") != "independent":
                 raise PreferenceError(_INVALID)
             clean[key] = _choice(value)
+        elif key == "choice_set":
+            if (
+                not data.get("choice")
+                or type(value) is not str
+                or not re.fullmatch(r"[0-9a-f]{64}", value)
+            ):
+                raise PreferenceError(_INVALID)
+            clean[key] = value
         elif key == "attempt":
             if type(value) is not int or not 0 <= value < 2**31:
                 raise PreferenceError(_INVALID)
@@ -270,6 +279,25 @@ def _view(item: dict, *, enabled: bool = True, contextual: bool = True) -> dict:
     if contextual:
         if any(situations):
             result["situations"] = situations
+        # Require agreement across the entire surviving decision window.
+        # Older, mixed, corrected or conditional histories never qualify.
+        digest = last.get("evidence", {}).get("choice_set")
+        if (
+            digest
+            and enabled
+            and state == "active"
+            and len(recent) >= 3
+            and result["choices"] == len(recent)
+            and all(e.get("evidence", {}).get("choice_set") == digest for e in recent)
+            and all(
+                s
+                == dict(
+                    audience="self", object=item["scope"], purpose="", conditions=[]
+                )
+                for s in situations
+            )
+        ):
+            result["choice_set"] = digest
         if item.get("exclusions"):
             # Independent sources can confirm the same exclusion. Do not
             # disclose their identities or counts to the applicability checker.
@@ -384,6 +412,8 @@ def _review_exposed_rules(doc: dict, before: dict[str, dict]) -> None:
 
 def _scope_changed(before: dict, after: dict) -> bool:
     """A withdrawn source must not relax the conditions of the surviving rule."""
+    if after.get("choice_set") and before.get("choice_set") != after["choice_set"]:
+        return True
     if before.get("exclusions") != after.get("exclusions"):
         if {tuple(t) for t in before.get("exclusions", ())} - {
             tuple(t) for t in after.get("exclusions", ())
@@ -402,7 +432,12 @@ def _scope_changed(before: dict, after: dict) -> bool:
 
 
 def _prune(
-    doc: dict, now: float, conversation: str | None = None, *, v5: bool = False
+    doc: dict,
+    now: float,
+    conversation: str | None = None,
+    *,
+    v5: bool = False,
+    withdrawn: dict | None = None,
 ) -> bool:
     changed = False
     rules = {}
@@ -411,7 +446,8 @@ def _prune(
         kept = [
             e
             for e in events
-            if e["conversation"] != conversation
+            if e is not withdrawn
+            and e["conversation"] != conversation
             and (e["kind"] == "declare" or e["at"] > now - _WINDOW)
         ]
         exclusions = item.get("exclusions", [])
@@ -604,6 +640,48 @@ class PreferenceStore:
     async def snapshot(self) -> dict:
         return await asyncio.to_thread(self._transaction)
 
+    async def evidence(
+        self,
+        item_id: str,
+        expected_revision: int,
+        *,
+        still_connected: Callable[[], bool] | None = None,
+    ) -> dict:
+        """Desktop-only projection. Never expose the task or conversation IDs.
+
+        Positions run backwards from the newest event in this exact revision.
+        They are useless after a concurrent change, expiry or source deletion.
+        """
+        rows = []
+
+        def inspect(doc: dict, now: float, fences: _Fences | None) -> bool:
+            _expect(doc["revision"], expected_revision)
+            item = doc["items"].get(item_id)
+            if not self.v5 or not item or item.get("disabled"):
+                raise PreferenceConflict(_STALE)
+            current = _view(item)["value"]
+            for position, event in enumerate(reversed(item["events"]), 1):
+                if event["kind"] not in ("choose", "correct"):
+                    continue
+                choice = event.get("evidence", {}).get("choice")
+                row = {
+                    "position": position,
+                    "kind": event["kind"],
+                    "at": event["at"],
+                    "value": event["value"],
+                    "supporting": position <= 4 and event["value"] == current,
+                }
+                if choice:
+                    row.update(
+                        selected=choice["selected"],
+                        option_count=len(choice["spans"]),
+                    )
+                rows.append(row)
+            return False
+
+        await asyncio.to_thread(self._transaction, inspect, still_connected)
+        return {"item_id": item_id, "revision": expected_revision, "events": rows}
+
     async def has_input(self, input_id: str) -> bool:
         """Check the committed partition-wide fence after an interrupted reply."""
         identity = _check(input_id, 256)
@@ -623,10 +701,29 @@ class PreferenceStore:
         expected_revision: int,
         item_id: str | None = None,
         *,
+        evidence_position: int | None = None,
         still_connected: Callable[[], bool] | None = None,
     ) -> dict:
         def change(doc: dict, now: float, fences: _Fences | None) -> bool:
             _expect(doc["revision"], expected_revision)
+            if action == "withdraw":
+                item = doc["items"].get(item_id)
+                if (
+                    not self.v5
+                    or not item
+                    or item.get("disabled")
+                    or type(evidence_position) is not int
+                    or not 1 <= evidence_position <= len(item["events"])
+                ):
+                    raise PreferenceConflict(_STALE)
+                event = item["events"][-evidence_position]
+                if event["kind"] not in ("choose", "correct"):
+                    raise PreferenceConflict(_STALE)
+                # Keep replay markers and enforce the same anti-promotion
+                # and scope protections as deletion of a source conversation.
+                return _prune(doc, now, v5=True, withdrawn=event)
+            if evidence_position is not None:
+                raise PreferenceError(_INVALID)
             rules = (
                 _active_rules(doc) if fences and action in ("forget", "stop") else {}
             )
