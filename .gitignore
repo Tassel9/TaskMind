@@ -38,6 +38,8 @@ docs/*
 !docs/images/
 !docs/images/**
 !docs/sandbox.md
+!docs/personal-agent.md
+!docs/daily-preferences.md
 !docs/run-budget.md
 !docs/adaptive-harness.md
 !docs/context-budget.md
