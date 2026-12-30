@@ -23,6 +23,7 @@ V1 调度模型：每个 ACTIVE Automation 注册一个"下次触发"的一次�
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -35,6 +36,8 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app.conversation import ConversationSource, TriggerContext
 from app.conversation.service import ConversationService
+from app.run import occurrences
+from app.run.ownership import DatabaseInUseError, DatabaseOwner, acquire_guard
 
 from .models import Automation, AutomationStatus, Schedule, ScheduleKind
 from .store import SQLiteAutomationStore
@@ -53,13 +56,20 @@ class AutomationScheduler:
         conversation_service: ConversationService,
         *,
         timezone: str = "UTC",
+        database_owner: DatabaseOwner | None = None,
     ) -> None:
         self._store = store
+        self._database_owner = database_owner
         self._conversation_service = conversation_service
         self._timezone = ZoneInfo(timezone)
         self._scheduler = AsyncIOScheduler(timezone=self._timezone)
         self._job_ids: dict[str, str] = {}
         self._running: set[str] = set()
+        self._inflight: set[asyncio.Task[Any]] = set()
+        self._stopping = False
+        # 独立调度器可并发投递。只有没有在途投递时才能接管遗留认领。
+        path = self._store.database_path
+        self._dispatch_lock = path.with_name(path.name + ".dispatch")
 
     # ------------------------------------------------------------------
     # 生命周期
@@ -68,21 +78,53 @@ class AutomationScheduler:
     async def start(self) -> None:
         """建表并恢复所有 ACTIVE Automation（应用 misfire 规则）后启动调度器。"""
 
+        access = acquire_guard(
+            self._store.database_path, self._database_owner, shared=True
+        )
+        try:
+            await self._start()
+        finally:
+            if access is not None:
+                access.release()
+
+    async def _start(self) -> None:
+        self._stopping = False
         await self._store.initialize()
-        active = await self._store.list_active()
-        for automation in active:
-            await self._restore(automation)
+        guard = DatabaseOwner(self._dispatch_lock)
+        try:
+            guard.acquire()
+        except DatabaseInUseError:
+            # 另一个调度器正在恢复或执行，不能重置其认领和过期时点。
+            for automation in await self._store.list_active():
+                if automation.next_run_at is not None:
+                    self._schedule(automation, automation.next_run_at)
+        else:
+            try:
+                retry = await self._store.reopen_claims()
+                for automation in await self._store.list_active():
+                    if (automation.id, automation.next_run_at) in retry:
+                        self._schedule(automation, datetime.now(UTC))
+                    else:
+                        await self._restore(automation)
+            finally:
+                guard.release()
         self._scheduler.start()
 
     async def shutdown(self) -> None:
-        """优雅关闭：不阻塞、不遗留后台 asyncio task。"""
+        """停掉入口，等待在途回调退出后再让宿主释放执行权。"""
 
+        self._stopping = True
         try:
             self._scheduler.shutdown(wait=False)
         except Exception:  # noqa: BLE001
             logger.debug("automation scheduler already shut down", exc_info=True)
         self._running.clear()
         self._job_ids.clear()
+        callbacks = self._inflight.difference({asyncio.current_task()})
+        if callbacks:
+            for callback in callbacks:
+                callback.cancel()
+            await asyncio.gather(*callbacks, return_exceptions=True)
 
     # ------------------------------------------------------------------
     # 领域操作（供 Agent 工具 / CLI 使用）
@@ -170,11 +212,7 @@ class AutomationScheduler:
             )
         now = datetime.now(UTC)
         if automation.schedule.kind is ScheduleKind.ONCE:
-            # 一次性任务创建后未执行被 pause → resume 后若已过期，立即补跑一次；
-            # 一次性触发即 COMPLETED，因此 PAUSED 的一次性不会出现 last_run_id。
-            next_run = automation.next_run_at or now
-            if next_run < now:
-                next_run = now
+            next_run = automation.next_run_at or automation.schedule.run_at or now
         else:
             next_run = self._next_future(automation, now)
         updated = await self._store.update_status(
@@ -182,8 +220,8 @@ class AutomationScheduler:
             AutomationStatus.ACTIVE,
             next_run_at=next_run,
         )
-        self._schedule(updated, next_run)
-        return updated
+        await self._restore(updated)
+        return await self._store.require(automation_id)
 
     # ------------------------------------------------------------------
     # 内部：恢复 / 调度
@@ -194,23 +232,16 @@ class AutomationScheduler:
 
         now = datetime.now(UTC)
         if automation.schedule.kind is ScheduleKind.ONCE:
-            expired = automation.next_run_at is None or automation.next_run_at <= now
-            if not expired:
-                self._schedule(automation, automation.next_run_at)
-                return
-            if automation.last_run_id is None:
-                # 程序关闭期间错过的一次性任务：只补执行一次。
-                refreshed = await self._store.set_next_run_at(
-                    automation.id,
-                    now,
-                )
-                self._schedule(refreshed, now)
-            else:
+            if automation.last_run_id is not None:
                 # 已执行过 → 直接完成，不重复触发。
-                await self._store.update_status(
-                    automation.id,
-                    AutomationStatus.COMPLETED,
+                await self._store.complete_once(automation.id)
+                return
+            # 唤醒时间可以改变，认领键必须保留原约定时点。
+            if automation.next_run_at is None:
+                automation = await self._store.set_next_run_at(
+                    automation.id, automation.schedule.run_at or now
                 )
+            self._schedule(automation, max(automation.next_run_at, now))
             return
 
         # IntervalTrigger 默认从构造时刻重新计时。未到期时沿用持久化的时间。
@@ -232,23 +263,16 @@ class AutomationScheduler:
     def _schedule(self, automation: Automation, run_at: datetime) -> None:
         """注册（或重排）下一个一次性触发 job。"""
 
-        if automation.status is not AutomationStatus.ACTIVE:
+        if self._stopping or automation.status is not AutomationStatus.ACTIVE:
             return
-        automation_key = automation.id
-        if automation_key in self._job_ids:
-            try:
-                self._scheduler.reschedule_job(
-                    self._job_ids[automation_key],
-                    trigger=DateTrigger(run_at),
-                )
-                return
-            except Exception:  # noqa: BLE001
-                self._job_ids.pop(automation_key, None)
         job = self._scheduler.add_job(
-            self._job_func(automation.id),
+            self._job_func(automation.id, automation.next_run_at),
             trigger=DateTrigger(run_at),
             id=_JOB_PREFIX + automation.id,
             replace_existing=True,
+            misfire_grace_time=None,
+            # 暂停后立即恢复时，旧回调可能正在退出。真正投递仍由认领串行化。
+            max_instances=2,
         )
         self._job_ids[automation.id] = job.id
 
@@ -261,10 +285,12 @@ class AutomationScheduler:
         except Exception:  # noqa: BLE001
             pass
 
-    def _job_func(self, automation_id: str) -> Any:
+    def _job_func(
+        self, automation_id: str, scheduled_for: datetime | None = None
+    ) -> Any:
         async def _run() -> None:
             try:
-                await self._trigger(automation_id)
+                await self._trigger(automation_id, scheduled_for)
             except Exception:  # noqa: BLE001
                 # 单个 Automation 失败不能让整个 Scheduler 崩溃。
                 logger.exception(
@@ -278,29 +304,70 @@ class AutomationScheduler:
     # 触发
     # ------------------------------------------------------------------
 
-    async def _trigger(self, automation_id: str) -> None:
+    async def _trigger(
+        self, automation_id: str, scheduled_for: datetime | None = None
+    ) -> None:
         """到点触发：向 Conversation 投递一条输入并更新 Automation 生命周期。
 
         max_instances = 1：若该 Automation 上一次 Run 仍在执行，跳过本次触发
         （coalesce —— 直接把 next_run_at 推进到下一个未来触发点，不新建 Run）。
         """
 
-        if automation_id in self._running:
+        if self._stopping or automation_id in self._running:
             return
+        access = acquire_guard(
+            self._store.database_path, self._database_owner, shared=True
+        )
         self._running.add(automation_id)
+        callback = asyncio.current_task()
+        if callback is not None:
+            self._inflight.add(callback)
+        guard = DatabaseOwner(self._dispatch_lock)
         try:
+            while True:
+                try:
+                    guard.acquire(shared=True)
+                    break
+                except DatabaseInUseError:
+                    await asyncio.sleep(0.01)
             automation = await self._store.get(automation_id)
-            if automation is None or automation.status is not AutomationStatus.ACTIVE:
+            if (
+                automation is None
+                or automation.status is not AutomationStatus.ACTIVE
+                or automation.next_run_at is None
+                or (
+                    scheduled_for is not None
+                    and scheduled_for != automation.next_run_at
+                )
+            ):
                 return
-            await self._dispatch(automation)
+            claim_id = await self._store.claim(automation_id, automation.next_run_at)
+            if not claim_id:
+                return
+            token = occurrences.current_claim.set(claim_id)
+            try:
+                await self._dispatch(automation)
+            except occurrences.OccurrenceRevoked:
+                # 若同一计划已恢复，旧任务正在退出时新 job 可能已被消费。
+                latest = await self._store.get(automation_id)
+                if latest is not None and latest.next_run_at is not None:
+                    self._schedule(latest, max(latest.next_run_at, datetime.now(UTC)))
+            finally:
+                occurrences.current_claim.reset(token)
         finally:
+            guard.release()
+            if access is not None:
+                access.release()
             self._running.discard(automation_id)
+            if callback is not None:
+                self._inflight.discard(callback)
 
     async def _dispatch(self, automation: Automation) -> None:
         automation_id = automation.id
         job_id = self._job_ids.get(automation_id)
         now = datetime.now(UTC)
         once = automation.schedule.kind is ScheduleKind.ONCE
+        revoked = False
         try:
             if automation.last_run_id is not None and (
                 await self._conversation_service.is_run_running(automation.last_run_id)
@@ -325,19 +392,22 @@ class AutomationScheduler:
                 # 一次性任务：Run 已创建并记录 last_run_id，本次触发即进入
                 # COMPLETED（保留 last_run_id 供查看 Run 结果；崩溃后也不会
                 # 再被当作"从未执行"补跑）。
-                await self._store.update_status(
-                    automation_id,
-                    AutomationStatus.COMPLETED,
-                )
+                await self._store.complete_once(automation_id)
                 self._remove_job(automation_id)
+        except occurrences.OccurrenceRevoked:
+            revoked = True
+            raise
         finally:
             # DateTrigger 在回调前已被消费。成功、跳过和投递异常都要续排；
             # Run 信息由 on_run_started 写入，失败时保留此前的记录。
-            if not once and automation_id in self._running:
+            if not once and not revoked and automation_id in self._running:
                 next_run = self._next_future(automation, datetime.now(UTC))
                 updated = await self._store.set_next_run_at(automation_id, next_run)
                 # 等待 SQLite 时，暂停、取消或关闭可能已经移除了本次注册。
-                if self._job_ids.get(automation_id) == job_id:
+                if (
+                    self._job_ids.get(automation_id) == job_id
+                    and updated.next_run_at == next_run
+                ):
                     self._schedule(updated, next_run)
 
     def _record_run_started(

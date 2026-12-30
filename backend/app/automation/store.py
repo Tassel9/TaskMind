@@ -1,7 +1,7 @@
 """Automation 的 SQLite 持久化存储。
 
 与 Conversation / Checkpoint / Trace / Run 共用同一个 ``taskmind.db``，
-只新增一张 ``automations`` 表，不引入新的数据库体系。写入使用事务。
+使用 ``automations`` 和在途时点 ``automation_claims``，写入使用事务。
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from uuid import uuid4
 import aiosqlite
 
 from app.conversation import DEFAULT_DATABASE_PATH
+from app.run import occurrences
 
 from .models import Automation, AutomationStatus, Schedule
 
@@ -74,7 +75,71 @@ class SQLiteAutomationStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as database:
             await database.executescript(_SCHEMA)
+            await database.executescript(occurrences.SCHEMA)
             await database.commit()
+
+    async def claim(self, automation_id: str, scheduled_for: datetime) -> str | None:
+        """只认领当前约定时点。并发者和迟到的旧回调都不能推进下一次。"""
+
+        token = uuid4().hex
+        async with self._connect() as database:
+            await database.execute("BEGIN IMMEDIATE")
+            cursor = await database.execute(
+                """
+                INSERT INTO automation_claims(automation_id, scheduled_for, claim_id)
+                SELECT id, next_run_at, ? FROM automations
+                WHERE id = ? AND next_run_at = ? AND status = 'active'
+                ON CONFLICT (automation_id, scheduled_for)
+                DO UPDATE SET claim_id = excluded.claim_id WHERE claim_id IS NULL
+                """,
+                (token, automation_id, scheduled_for.astimezone(UTC).isoformat()),
+            )
+            await database.commit()
+            return token if cursor.rowcount == 1 else None
+
+    async def reopen_claims(self) -> set[tuple[str, datetime]]:
+        """独占恢复时接续未执行的时点，已启动的 Run 只补回写。"""
+
+        async with self._connect() as database:
+            await database.execute("BEGIN IMMEDIATE")
+            if await database.execute_fetchall(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'"
+            ):
+                # 也识别升级前在创建与回写之间中断、没有认领行的旧 Run。
+                rows = await database.execute_fetchall(
+                    """
+                    SELECT a.id, r.run_id, COALESCE(r.triggered_at, r.created_at) AS at
+                    FROM automations a JOIN runs r
+                      ON r.source = 'automation' AND r.source_id = a.id
+                     AND r.scheduled_for = a.next_run_at
+                    WHERE a.status IN ('active', 'paused') AND r.status != 'pending'
+                    ORDER BY r.created_at, r.run_id
+                    """
+                )
+                await database.executemany(
+                    """
+                    UPDATE automations SET last_run_id = ?, last_run_at = ?,
+                        next_run_at = NULL, updated_at = ?
+                    WHERE id = ? AND next_run_at IS NOT NULL
+                    """,
+                    ((r["run_id"], r["at"], _now(), r["id"]) for r in rows),
+                )
+            await database.execute(
+                """
+                DELETE FROM automation_claims WHERE NOT EXISTS (
+                    SELECT 1 FROM automations a
+                    WHERE a.id = automation_claims.automation_id
+                      AND a.next_run_at = automation_claims.scheduled_for
+                      AND a.status IN ('active', 'paused')
+                )
+                """
+            )
+            await database.execute("UPDATE automation_claims SET claim_id = NULL")
+            slots = await database.execute_fetchall(
+                "SELECT automation_id, scheduled_for FROM automation_claims"
+            )
+            await database.commit()
+        return {(r[0], _parse_datetime(r[1])) for r in slots}
 
     async def create(
         self,
@@ -213,6 +278,12 @@ class SQLiteAutomationStore:
 
         normalized = _required_identifier(conversation_id, "conversation_id")
         async with self._connect() as database:
+            await database.execute("BEGIN IMMEDIATE")
+            await database.execute(
+                "DELETE FROM automation_claims WHERE automation_id IN "
+                "(SELECT id FROM automations WHERE conversation_id = ?)",
+                (normalized,),
+            )
             cursor = await database.execute(
                 "DELETE FROM automations WHERE conversation_id = ?",
                 (normalized,),
@@ -238,6 +309,13 @@ class SQLiteAutomationStore:
                     f"invalid automation transition: {current.status.value} -> "
                     f"{status.value}"
                 )
+            if status is AutomationStatus.PAUSED:
+                # 即使马上恢复到同一时点，旧 dispatch 也不能用新认领创建 Run。
+                await database.execute(
+                    "UPDATE automation_claims SET claim_id = NULL "
+                    "WHERE automation_id = ? AND entered = 0",
+                    (automation_id,),
+                )
             await database.execute(
                 """
                 UPDATE automations
@@ -256,8 +334,23 @@ class SQLiteAutomationStore:
                     automation_id,
                 ),
             )
+            await _forget_consumed(database, automation_id)
             await database.commit()
         return await self.require(automation_id)
+
+    async def complete_once(self, automation_id: str) -> None:
+        """消费已启动的一次性计划，不覆盖运行期间的用户暂停或取消。"""
+
+        async with self._connect() as database:
+            await database.execute(
+                """
+                UPDATE automations
+                SET status = 'completed', next_run_at = NULL, updated_at = ?
+                WHERE id = ? AND status = 'active' AND last_run_id IS NOT NULL
+                """,
+                (_now(), automation_id),
+            )
+            await database.commit()
 
     async def set_next_run_at(
         self,
@@ -267,11 +360,18 @@ class SQLiteAutomationStore:
         """仅推进仍处于 ACTIVE 的计划，保留已记录的 Run 信息。"""
 
         async with self._connect() as database:
+            await database.execute("BEGIN IMMEDIATE")
             await database.execute(
                 """
                 UPDATE automations
                 SET next_run_at = ?, updated_at = ?
                 WHERE id = ? AND status = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM automation_claims c
+                      WHERE c.automation_id = automations.id
+                        AND c.scheduled_for = automations.next_run_at
+                        AND c.run_id IS NOT NULL
+                  )
                 """,
                 (
                     next_run_at.astimezone(UTC).isoformat(),
@@ -280,6 +380,7 @@ class SQLiteAutomationStore:
                     AutomationStatus.ACTIVE.value,
                 ),
             )
+            await _forget_consumed(database, automation_id)
             await database.commit()
         return await self.require(automation_id)
 
@@ -315,6 +416,7 @@ class SQLiteAutomationStore:
                     automation_id,
                 ),
             )
+            await _forget_consumed(database, automation_id)
             await database.commit()
         return await self.require(automation_id)
 
@@ -336,6 +438,20 @@ class SQLiteAutomationStore:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+async def _forget_consumed(database: aiosqlite.Connection, automation_id: str) -> None:
+    await database.execute(
+        """
+        DELETE FROM automation_claims WHERE automation_id = ?
+          AND NOT EXISTS (
+              SELECT 1 FROM automations a WHERE a.id = automation_claims.automation_id
+                AND a.next_run_at = automation_claims.scheduled_for
+                AND a.status IN ('active', 'paused')
+          )
+        """,
+        (automation_id,),
+    )
 
 
 def _required_identifier(value: str, field: str) -> str:

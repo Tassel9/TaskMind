@@ -291,35 +291,27 @@ class SQLiteApprovalStore:
 
         async with self._connect() as database:
             await database.execute("BEGIN IMMEDIATE")
-            if active_run_ids:
-                placeholders = ",".join("?" for _ in active_run_ids)
-                cursor = await database.execute(
-                    f"""
-                    UPDATE approvals
-                    SET status = ?, resolved_at = ?
-                    WHERE status = ?
-                      AND (run_id IS NULL OR run_id NOT IN ({placeholders}))
-                    """,
-                    (
-                        ApprovalRequestStatus.CANCELLED.value,
-                        _now(),
-                        ApprovalRequestStatus.PENDING.value,
-                        *active_run_ids,
-                    ),
+            # 不受 SQLite 单条语句参数个数或界面查询上限影响。
+            await database.execute(
+                "CREATE TEMP TABLE active_ids (id TEXT PRIMARY KEY)"
+            )
+            await database.executemany(
+                "INSERT INTO active_ids VALUES (?)", ((key,) for key in active_run_ids)
+            )
+            cursor = await database.execute(
+                """
+                UPDATE approvals
+                SET status = ?, resolved_at = ?
+                WHERE status = ? AND NOT EXISTS (
+                    SELECT 1 FROM active_ids WHERE id = approvals.run_id
                 )
-            else:
-                cursor = await database.execute(
-                    """
-                    UPDATE approvals
-                    SET status = ?, resolved_at = ?
-                    WHERE status = ?
-                    """,
-                    (
-                        ApprovalRequestStatus.CANCELLED.value,
-                        _now(),
-                        ApprovalRequestStatus.PENDING.value,
-                    ),
-                )
+                """,
+                (
+                    ApprovalRequestStatus.CANCELLED.value,
+                    _now(),
+                    ApprovalRequestStatus.PENDING.value,
+                ),
+            )
             await database.commit()
         return cursor.rowcount
 

@@ -46,7 +46,7 @@ function automationStatusLabel(status: string): string {
   if (status === 'active') return '已启用'
   if (status === 'paused') return '已暂停'
   if (status === 'cancelled') return '已取消'
-  if (status === 'completed') return '已完成'
+  if (status === 'completed') return '已触发'
   return status
 }
 
