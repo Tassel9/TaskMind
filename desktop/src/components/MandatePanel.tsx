@@ -169,7 +169,7 @@ export function MandateHistory({ focus, onOpenConversation, onInspect }: Followu
         return <section key={goal.id} className="follow-card" tabIndex={-1}
           ref={highlighted ? focused : null} aria-current={highlighted || undefined}>
           <GoalSummary goal={goal} />
-          <p><bdi>{grants.get(goal.grant_id)?.grant.label ?? '原授权已失效'}</bdi></p>
+          <p><bdi>{grants.get(goal.grant_id)?.grant.label ?? (accounts.isSuccess ? '原授权已失效' : '暂未取得授权信息')}</bdi></p>
           <details className="follow-details" open={highlighted || undefined}>
             <summary>{goal.checks.length} 个核对时点 · {goal.history.length} 次判断</summary>
             {goal.checks.map(m => <div key={m.id} aria-current={m.id === current?.id || undefined}>

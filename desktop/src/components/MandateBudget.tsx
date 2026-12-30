@@ -10,7 +10,7 @@ export function BudgetFields({ value, onChange, count = 1 }: {
 }): React.JSX.Element {
   const current = value ?? defaults
   return <details className="follow-details">
-    <summary>优先级与累计上限 · {priorities[current.priority]}优先级 · 最多提醒 {current.notifications} 次</summary>
+    <summary>优先级与累计上限 · {priorities[current.priority]}优先级 · 本次安排最多提醒 {Math.min(count, current.notifications)} 次</summary>
     <div className="follow-fields">
       <label>优先级<select value={current.priority}
         onChange={e => onChange({ ...current, priority: Number(e.target.value) })}>

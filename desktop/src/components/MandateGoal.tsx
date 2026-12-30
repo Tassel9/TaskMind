@@ -58,7 +58,7 @@ export function GoalEditor({ grant, provider, close }: {
       <label>每次补查时长（分钟）<input type="number" required min={1} max={43200}
         value={minutes} onChange={e => setMinutes(Number(e.target.value))} /></label>
     </div>
-    <p>按本机时间逐次确认。授权截止 {format(end)}，名称只保存在本机。</p>
+    <p>按本机时间逐次确认。授权截止 {format(end)}。名称保存在本机，请省去路径和邮箱。</p>
     <div className="follow-checks">
       {times.map((t, i) => <div className="follow-fields" key={i}>
         <label>第 {i + 1} 次核对<input required type="datetime-local" value={t}
