@@ -9,6 +9,7 @@ import {
 } from 'electron'
 import path from 'node:path'
 import { attachDesktopSession } from './desktopSession'
+import { showReminder } from './reminder'
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? 'http://127.0.0.1:5173'
 const NOTIFICATION_KINDS = new Set(['approval', 'run', 'artifact'])
@@ -34,6 +35,7 @@ function showMainWindow(): void {
     createWindow()
     return
   }
+  if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
 }
@@ -192,19 +194,19 @@ ipcMain.handle('taskmind:pick-workspace-file', async (event, root: unknown) => {
 })
 
 // 只在系统报告展示后确认。超时或平台不支持时保留投递未知。
-ipcMain.handle('taskmind:show-reminder', (event, title: unknown, body: unknown) => {
-  if (event.sender !== mainWindow?.webContents || !Notification.isSupported()
-      || typeof title !== 'string' || typeof body !== 'string') return false
-  return new Promise<boolean>(resolve => {
-    const notification = new Notification({
-      title: title.slice(0, MAX_NOTIFICATION_TITLE),
-      body: body.slice(0, MAX_NOTIFICATION_BODY),
-    })
-    const timer = setTimeout(() => resolve(false), 5000)
-    notification.once('show', () => { clearTimeout(timer); resolve(true) })
-    notification.once('failed', () => { clearTimeout(timer); resolve(false) })
-    notification.on('click', showMainWindow)
-    notification.show()
+ipcMain.handle('taskmind:show-reminder', (event, link: unknown) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return false
+  return showReminder(link, target => {
+    showMainWindow()
+    const contents = mainWindow?.webContents
+    if (!contents || contents.isDestroyed()) return
+    const send = () => {
+      if (!contents.isDestroyed() && contents === mainWindow?.webContents) {
+        contents.send('taskmind:reminder-click', target)
+      }
+    }
+    if (contents.isLoadingMainFrame() || !contents.getURL()) contents.once('did-finish-load', send)
+    else send()
   })
 })
 

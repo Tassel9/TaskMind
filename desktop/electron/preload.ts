@@ -1,4 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { ReminderLink } from './reminder'
+
+// Clicking a notification can recreate the main window before React is mounted.
+let openReminder: ((link: ReminderLink) => void) | null = null
+let pending: ReminderLink | null = null
+ipcRenderer.on('taskmind:reminder-click', (_event, target: ReminderLink) => {
+  if (openReminder) openReminder(target)
+  else pending = target
+})
 
 export type DesktopNotificationKind = 'approval' | 'run' | 'artifact'
 
@@ -21,8 +30,17 @@ const desktopApi = {
     ipcRenderer.invoke('taskmind:open-external', url) as Promise<boolean>,
   pickWorkspaceFile: (root: string): Promise<string | null> =>
     ipcRenderer.invoke('taskmind:pick-workspace-file', root) as Promise<string | null>,
-  showReminder: (title: string, body: string): Promise<boolean> =>
-    ipcRenderer.invoke('taskmind:show-reminder', title, body) as Promise<boolean>,
+  showReminder: (link: ReminderLink): Promise<boolean> =>
+    ipcRenderer.invoke('taskmind:show-reminder', link) as Promise<boolean>,
+  onReminderClick: (open: (link: ReminderLink) => void) => {
+    openReminder = open
+    if (pending) {
+      const link = pending
+      pending = null
+      open(link)
+    }
+    return () => { if (openReminder === open) openReminder = null }
+  },
   notify: (notification: DesktopNotification): void => {
     ipcRenderer.send('taskmind:notify', notification)
   },

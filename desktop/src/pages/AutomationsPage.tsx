@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
+import type { TaskRef } from '../api/dependencies'
 import {
   cancelAutomation,
   listAutomations,
@@ -10,7 +11,7 @@ import {
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { EmptyState, ErrorState, LoadingState } from '../components/PageStates'
 import { Icon } from '../components/Icon'
-import { MandateHistory } from '../components/MandatePanel'
+import { MandateHistory, type FollowupProps } from '../components/MandatePanel'
 import TaskDependencies from '../components/TaskDependencies'
 import { PageShell } from '../components/PageShell'
 import { toast } from '../stores/toasts'
@@ -52,10 +53,14 @@ function automationStatusLabel(status: string): string {
   return status
 }
 
-export default function AutomationsPage(): React.JSX.Element {
+export default function AutomationsPage({ focus, onOpenConversation }: FollowupProps): React.JSX.Element {
   const queryClient = useQueryClient()
   const [cancelTarget, setCancelTarget] = useState<string | null>(null)
-  const [view, setView] = useState<'plans' | 'follow' | 'dependencies'>('plans')
+  const [view, setView] = useState<'plans' | 'follow' | 'dependencies'>(focus ? 'follow' : 'plans')
+  const [target, setTarget] = useState<TaskRef>()
+  useEffect(() => {
+    if (focus) setView('follow')
+  }, [focus])
 
   const automationsQuery = useQuery({
     queryKey: ['automations'],
@@ -94,9 +99,14 @@ export default function AutomationsPage(): React.JSX.Element {
       <div className="follow-tabs" role="group" aria-label="自动化视图">
         <button aria-pressed={view === 'plans'} onClick={() => setView('plans')}>定时计划</button>
         <button aria-pressed={view === 'follow'} onClick={() => setView('follow')}>条件跟进</button>
-        <button aria-pressed={view === 'dependencies'} onClick={() => setView('dependencies')}>交付依赖</button>
+        <button aria-pressed={view === 'dependencies'} onClick={() => {
+          setTarget(undefined)
+          setView('dependencies')
+        }}>交付依赖</button>
       </div>
-      {view === 'follow' ? <MandateHistory /> : view === 'dependencies' ? <TaskDependencies /> : automationsQuery.isPending ? (
+      {view === 'follow' ? <MandateHistory focus={focus} onOpenConversation={onOpenConversation}
+        onInspect={task => { setTarget(task); setView('dependencies') }} />
+        : view === 'dependencies' ? <TaskDependencies initial={target} /> : automationsQuery.isPending ? (
         <LoadingState label="正在加载自动化…" />
       ) : automationsQuery.isError ? (
         <ErrorState

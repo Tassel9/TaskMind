@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import sqlite3
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,12 +15,17 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
+from app.artifact.service import ArtifactDigestMismatch, snapshot_file
+from app.connectors.workspace import workspace_identity
+from app.sandbox.windows import checked_file
 from app.tools.base import ToolNotApplied
 from app.verification import DeliveryRequirement, FrozenDelivery, workspace_id
 from app.verification.csv_sum import MAX_REPORT, read_source
 from app.verification.session import DeliverySession, _inspect, current_delivery
 
+from . import review as checks
 from .models import ResultGrant, Task, TaskStatus
+from .review import matches_result as _matches
 
 if TYPE_CHECKING:
     from app.artifact import ArtifactService, FileSnapshot
@@ -37,21 +43,34 @@ class TaskRef(BaseModel):
     expected_revision: StrictInt = Field(ge=1)
 
 
-def _matches(ref: ResultGrant, task: Task | None) -> bool:
-    return bool(
-        not ref.revoked
-        and task
-        and task.delivery
-        and task.status is TaskStatus.COMPLETED
-        and not task.review_required
-        and task.verified_run_id == ref.run_id
-        and task.verified_version == ref.version
-        and task.verified_artifact_id == ref.artifact_id
-        and task.delivery.input_version == ref.input_version
-    )
+Guard = Callable[[], Awaitable[None]]
 
 
-def _reopen(task: Task, **updates: object) -> Task:
+class _StaleReview(Exception):
+    """用户修改了任务或授权，禁止根据观察结果发起下一次读取。"""
+
+
+class _WorkspaceUnavailable(Exception):
+    """工作区暂时不可达。不得把这一事实推断为已撤权或交付版本有变。"""
+
+
+async def _local_read() -> None:
+    """由当前会话的交付授权发起，调用者已持有任务锁。"""
+
+
+def _output_version(root: Path, path: str) -> str | None:
+    """同一读取内核对授权路径及文件身份，避免两次检查间等待其他操作。"""
+    try:
+        source = checked_file(root, path)
+        if source.resolve(strict=True) != source:
+            return None
+        snapshot = snapshot_file(root, path, max_content_bytes=0)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return snapshot.version if Path(snapshot.path) == Path(path) else None
+
+
+def _reopen(task: Task, *, ticket: str | None = None, **updates: object) -> Task:
     """只撤销交付验收，保留步骤、历史运行与已发布副本。"""
 
     data = task.model_dump()
@@ -66,7 +85,8 @@ def _reopen(task: Task, **updates: object) -> Task:
     if task.status is TaskStatus.COMPLETED:
         data.update(status=TaskStatus.ACTIVE, completed_at=None)
     if task.delivery:
-        data["delivery"] = task.delivery.model_copy(update={"binding": uuid4().hex})
+        key = checks.binding(ticket, task.id) if ticket else uuid4().hex
+        data["delivery"] = task.delivery.model_copy(update={"binding": key})
     data.update(updates)
     return Task.model_validate(data)
 
@@ -139,11 +159,19 @@ class TaskDependencies:
         return task
 
     async def _invalidate(
-        self, task_id: str, graph: dict[str, Task], *, descendants_only: bool = False
+        self,
+        task_id: str,
+        graph: dict[str, Task],
+        *,
+        descendants_only: bool = False,
+        ticket: str | None = None,
+        guard: Guard = _local_read,
     ) -> None:
         """从一条已变化的记录向下游走，只处理引用不再相符的分支。"""
         reverse: dict[str, list[tuple[str, ResultGrant]]] = {}
         for task in graph.values():
+            if ticket and task.status in (TaskStatus.CANCELLED, TaskStatus.FAILED):
+                continue
             for ref in task.dependencies:
                 if not ref.revoked:
                     reverse.setdefault(ref.producer_id, []).append((task.id, ref))
@@ -161,7 +189,8 @@ class TaskDependencies:
                 and task.status not in (TaskStatus.CANCELLED, TaskStatus.FAILED)
                 and not (key == task_id and descendants_only)
             ):
-                await self._save(_reopen(task), graph)
+                await guard()
+                await self._save(_reopen(task, ticket=ticket), graph)
             for target, edge in reverse.get(key, ()):
                 if not _matches(edge, graph.get(key)):
                     work.append(target)
@@ -196,42 +225,57 @@ class TaskDependencies:
         source = await asyncio.to_thread(read_source, self.root, rule)
         return source.version if source else None
 
-    async def _intact(self, task: Task) -> bool:
-        """验证结果身份及输入指纹，复用通过验收的合计，不再执行求和。"""
+    async def _intact(self, task: Task, guard: Guard = _local_read) -> bool | None:
+        """True 为原版本，False 为确定失效，None 为暂时无法验证。"""
         frozen = task.delivery
         if not frozen or frozen.workspace_id != workspace_id(self.root):
-            return False
+            return None
         req = frozen.requirement
-        if req.csv_sum and (
-            not frozen.input_version
-            or await self._input(frozen) != frozen.input_version
-        ):
-            return False
+        if req.csv_sum:
+            await guard()
+            current_input = await self._input(frozen)
+            if not current_input or not frozen.input_version:
+                return None
+            if current_input != frozen.input_version:
+                return False
         if not task.verified_version:
             return task.status is not TaskStatus.COMPLETED
         if task.verified_artifact_id:
             assert self.artifacts
+            await guard()
             try:
                 record = await self.artifacts.store.get(task.verified_artifact_id)
-                if (
-                    not record
-                    or record.conversation_id != task.owner_conversation_id
-                    or record.source_path != req.path
-                    or record.source_version != task.verified_version
-                ):
-                    return False
-                await self.artifacts.readback(record, max_content_bytes=0)
-            except (ValueError, OSError, RuntimeError):
+            except (ValueError, OSError, RuntimeError, sqlite3.Error):
+                return None
+            if (
+                not record
+                or record.conversation_id != task.owner_conversation_id
+                or record.source_path != req.path
+                or record.source_version != task.verified_version
+            ):
                 return False
+            await guard()
+            try:
+                await self.artifacts.readback(record, max_content_bytes=0)
+            except ArtifactDigestMismatch:
+                return False
+            except (ValueError, OSError, RuntimeError):
+                return None
         elif req.publish:
             return False
         if req.publish and not req.match_final:
             return True
-        _, current = await _inspect(self.root, req.path)
-        return bool(current and current.version == task.verified_version)
+        await guard()
+        current = await asyncio.to_thread(_output_version, self.root, req.path)
+        return current == task.verified_version if current else None
 
     async def _review(
-        self, task: Task, graph: dict[str, Task], *, skip_self: bool = False
+        self,
+        task: Task,
+        graph: dict[str, Task],
+        *,
+        skip_self: bool = False,
+        interactive: bool = False,
     ) -> bool:
         pending = [task]
         visited = set()
@@ -248,7 +292,12 @@ class TaskDependencies:
                 assert producer
                 pending.append(producer)
             if not (skip_self and node.id == task.id):
-                if node.review_required or not await self._intact(node):
+                intact = False if node.review_required else await self._intact(node)
+                if intact is None:
+                    if interactive:
+                        raise ValueError("暂时无法核实交付版本，请稍后重试。")
+                    return False
+                if not intact:
                     await self._invalidate(node.id, graph)
                     return False
         return True
@@ -259,8 +308,146 @@ class TaskDependencies:
             task = self._owned(target, graph)
             if not task.delivery:
                 raise ValueError("请先为任务指定交付文件")
-            await self._review(task, graph)
+            await self._review(task, graph, interactive=True)
             return graph[task.id], await self._input(task.delivery)
+
+    async def preview_review(self, target: TaskRef) -> dict:
+        """桌面先展示确切授权范围。此时不打开业务文件，也不修改任务。"""
+        async with self.store._write_lock:
+            graph = await self._graph()
+            self._owned(target, graph)
+            identity = await asyncio.to_thread(workspace_identity, self.root)
+            return checks.preview(
+                target.model_dump(), graph, identity, workspace_id(self.root)
+            )
+
+    async def _authorized_review(
+        self, scope: dict, graph: dict[str, Task], observation: dict | None = None
+    ) -> bool | None:
+        """先验授权版本。身份不符为 False，无法读取目录身份为 None。"""
+        try:
+            if observation and observation.get("status") == "unsatisfied":
+                if not checks.authorized(scope, graph, observation):
+                    return False
+            else:
+                if observation and observation.get("status") == "revoked":
+                    return False
+                target = TaskRef.model_validate(scope["target"])
+                self._owned(target, graph)
+                if scope != checks.preview(
+                    target.model_dump(),
+                    graph,
+                    scope["workspace_id"],
+                    workspace_id(self.root),
+                ):
+                    return False
+        except (KeyError, ValueError, OSError, TypeError, IndexError):
+            return False
+        try:
+            identity = await asyncio.to_thread(workspace_identity, self.root)
+        except (ValueError, OSError):
+            return None
+        return identity == scope["workspace_id"]
+
+    @asynccontextmanager
+    async def review_fence(
+        self, scope: dict, observation: dict | None = None
+    ) -> AsyncIterator[bool]:
+        """在任务锁内复核版本，再允许宿主短事务提交。不得反向取得任务锁。"""
+        async with self.store._write_lock:
+            valid = await self._authorized_review(
+                scope, await self._graph(), observation
+            )
+            # 工作区离线时，只允许登记或提示「未知」，不开放读取和修改。
+            yield valid is True or (
+                valid is None
+                and observation is not None
+                and observation.get("status") == "unknown"
+            )
+
+    async def validate_review(
+        self, scope: dict, observation: dict | None = None
+    ) -> bool:
+        async with self.review_fence(scope, observation) as valid:
+            return valid
+
+    async def current_review_target(
+        self, scope: dict, observation: dict | None = None
+    ) -> TaskRef | None:
+        async with self.store._write_lock:
+            graph = await self._graph()
+            if not await self._authorized_review(scope, graph, observation):
+                return None
+            target = TaskRef.model_validate(scope["target"])
+            return target.model_copy(
+                update={"expected_revision": graph[target.task_id].revision}
+            )
+
+    async def observe_review(self, scope: dict, guard: Guard) -> dict:
+        """读已批准的目标和上游。只返回事实，不改任务，不读取下游稿件。"""
+        async with self.store._write_lock:
+            graph = await self._graph()
+            valid = await self._authorized_review(scope, graph)
+            if valid is False:
+                return checks.observation("revoked", graph, [])
+            if valid is None:
+                await guard()
+                return checks.observation("unknown", graph, [])
+
+        async def active() -> None:
+            # 只复查有文件读取权限的引用。新下游只影响写入范围，提交前复核整张图。
+            async with self.store._write_lock:
+                for item in scope["items"]:
+                    key = item["task_id"]
+                    if await self.store.get(key) != graph[key]:
+                        raise _StaleReview
+                try:
+                    identity = await asyncio.to_thread(workspace_identity, self.root)
+                except (ValueError, OSError):
+                    await guard()
+                    raise _WorkspaceUnavailable from None
+                if identity != scope["workspace_id"]:
+                    raise _StaleReview
+                await guard()
+
+        changed = []
+        unknown = False
+        try:
+            for node in scope["items"]:
+                task = graph[node["task_id"]]
+                result = await self._intact(task, active)
+                if result is False:
+                    changed.append(task.id)
+                elif result is None:
+                    unknown = True
+            async with self.store._write_lock:
+                valid = await self._authorized_review(scope, await self._graph())
+                if valid is False:
+                    raise _StaleReview
+                await guard()
+                if valid is None:
+                    raise _WorkspaceUnavailable
+        except _StaleReview:
+            return checks.observation("revoked", graph, [])
+        except _WorkspaceUnavailable:
+            return checks.observation("unknown", graph, [])
+        if changed:
+            return checks.observation("unsatisfied", graph, changed)
+        return checks.observation("unknown" if unknown else "satisfied", graph, [])
+
+    async def apply_review(self, scope: dict, observation: dict, guard: Guard) -> bool:
+        """在宿主记录本次观察后提交。若中断，可用同一观察继续已获准的更新。"""
+        async with self.store._write_lock:
+            graph = await self._graph()
+            if not await self._authorized_review(scope, graph, observation):
+                return False
+            await guard()
+            if observation["status"] == "unsatisfied":
+                for key in observation["changed"]:
+                    await self._invalidate(
+                        key, graph, ticket=observation["ticket"], guard=guard
+                    )
+            return True
 
     async def grant(self, producer: TaskRef, consumer: TaskRef) -> Task:
         async with self.store._write_lock:

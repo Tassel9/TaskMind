@@ -12,7 +12,7 @@ interface Response {
   observed_input_version?: string | null
 }
 
-function ref(task: Task) {
+export function taskRef(task: Task) {
   return {
     task_id: task.id,
     conversation_id: task.owner_conversation_id,
@@ -20,13 +20,15 @@ function ref(task: Task) {
   }
 }
 
+export type TaskRef = ReturnType<typeof taskRef>
+
 export function changeDependency(task: Task, action: DependencyAction): Promise<Response> {
-  const target = ref(task)
+  const target = taskRef(task)
   const confirmed = true
   switch (action.op) {
     case 'grant':
       return rpcClient.call('task.dependencies.grant', {
-        confirmed, consumer: target, producer: ref(action.source),
+        confirmed, consumer: target, producer: taskRef(action.source),
       })
     case 'revoke':
       return rpcClient.call('task.dependencies.revoke', {

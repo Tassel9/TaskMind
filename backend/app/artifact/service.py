@@ -45,6 +45,10 @@ class ArtifactTooLargeError(ValueError):
     """publish 的文件超过单文件上限。"""
 
 
+class ArtifactDigestMismatch(ValueError):
+    """托管副本已成功读回，但摘要或长度与发布凭证不一致。"""
+
+
 @dataclass(frozen=True, slots=True)
 class FileSnapshot:
     path: str
@@ -341,7 +345,7 @@ class ArtifactService:
             snapshot.size_bytes != artifact.size_bytes
             or snapshot.sha256 != artifact.sha256
         ):
-            raise ValueError("managed artifact digest or size mismatch")
+            raise ArtifactDigestMismatch("managed artifact digest or size mismatch")
         return replace(snapshot, version=artifact.source_version)
 
     async def file_path(self, artifact_id: str) -> Path | None:

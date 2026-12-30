@@ -9,7 +9,8 @@ interface TaskMindDesktopApi {
   }
   openExternal: (url: string) => Promise<boolean>
   pickWorkspaceFile?: (root: string) => Promise<string | null>
-  showReminder?: (title: string, body: string) => Promise<boolean>
+  showReminder?: (link: import('./api/mandates').ReminderLink) => Promise<boolean>
+  onReminderClick?: (open: (link: import('./api/mandates').ReminderLink) => void) => () => void
   notify: (notification: {
     title: string
     body: string

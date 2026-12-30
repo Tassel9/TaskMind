@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { listConnections, type Grant, type ProviderId } from '../api/connections'
+import type { TaskRef } from '../api/dependencies'
 import {
-  createMandate, listMandates, mandateKey, updateMandate,
-  type Mandate, type Review, type Schedule,
+  listMandates, mandateKey, openMandate, updateMandate,
+  type Mandate, type ReminderLink,
 } from '../api/mandates'
+import { DeliveryFollowup, ScheduleEditor } from './ScheduleEditor'
 import { toast } from '../stores/toasts'
 import { Button } from './ui'
 import './FollowUp.css'
@@ -16,114 +18,41 @@ const endLabels: Record<string, string> = {
   satisfied: '已核实，静默结束', stopped: '已停止', handled: '你已确认处理',
   missed: '已错过补查窗口', dispatched: '已交给桌面', revoked: '授权已撤销或连接已失效',
   expired: '授权已过期', rescheduled: '已改约',
+  disabled: '交付复核已停用',
 }
 const stateLabels = { scheduled: '等待到期', checking: '正在核对', pending: '等待桌面领取', finished: '已结束' }
 
-function localTime(ms: number): string {
-  if (!Number.isFinite(ms)) return ''
-  return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-}
 
-function ScheduleEditor({ grant, provider, original, close }: {
-  grant: Grant
-  provider: ProviderId
-  original?: Mandate
-  close: () => void
-}): React.JSX.Element {
-  const cache = useQueryClient()
-  const previous = original?.timing
-  const first = Date.now() + 60 * 60000
-  const [relative, setRelative] = useState(!!previous)
-  const [due, setDue] = useState(localTime(original ? Date.parse(original.due_at) : first))
-  const [meeting, setMeeting] = useState(localTime(previous ? Date.parse(previous.review_at) : first + 120 * 60000))
-  const [cutoff, setCutoff] = useState(previous?.request_cutoff ? localTime(Date.parse(previous.request_cutoff)) : '')
-  const [review, setReview] = useState(previous?.review_minutes ?? 60)
-  const [draft, setDraft] = useState(previous?.draft_minutes ?? 30)
-  const [processing, setProcessing] = useState(previous?.request_minutes ?? 10)
-  const [lead, setLead] = useState(previous?.notice_minutes ?? 15)
-  const [windowMinutes, setWindowMinutes] = useState(60)
-  const source = Date.parse(meeting) - (review + draft) * 60000
-  const decision = cutoff ? Math.min(source, Date.parse(cutoff) - processing * 60000) : source
-  const when = relative ? decision - lead * 60000 : Date.parse(due)
-  const until = Math.min(Date.parse(grant.expires_at), when + windowMinutes * 60000,
-    relative ? decision : Infinity)
-  const keyTime = relative ? meeting : due
-  const valid = when > Date.now() && until > when && localTime(Date.parse(keyTime)) === keyTime
-    && (!relative || !cutoff || localTime(Date.parse(cutoff)) === cutoff)
-  const save = useMutation({
-    ...local,
-    mutationFn: (schedule: Schedule) => original
-      ? updateMandate(original, 'reschedule', schedule) : createMandate(grant.id, schedule),
-    onSuccess: () => { toast.success(original ? '跟进时间已更新。' : '已设置一次条件提醒。'); close() },
-    onSettled: () => cache.invalidateQueries({ queryKey: mandateKey }),
-  })
-  const field = (label: string, value: number, set: (n: number) => void, min = 0) => (
-    <label>{label}（分钟）
-      <input required type="number" min={min} max={43200} value={value}
-        onChange={e => set(Number(e.target.value))} />
-    </label>
-  )
-  return (
-    <form className="follow-form" onSubmit={e => {
-      e.preventDefault()
-      if (!valid || save.isPending) return
-      const schedule: Schedule = {
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        until: new Date(until).toISOString(),
-      }
-      if (relative) {
-        const details: Review = {
-          role: 'owner', review_at: new Date(meeting).toISOString(),
-          review_minutes: review, draft_minutes: draft, notice_minutes: lead,
-          request_cutoff: cutoff ? new Date(cutoff).toISOString() : null,
-          request_minutes: cutoff ? processing : 0,
-        }
-        schedule.review = details
-      } else schedule.due_at = new Date(when).toISOString()
-      save.mutate(schedule)
-    }}>
-      <strong>{provider === 'gmail' ? '到时还没查到对应回复' : '到时还没查到非空文件'}，提醒我一次</strong>
-      <p>已核实就静默结束。无法核实时单独提示。仅在本机核对，提醒需要桌面端在线。</p>
-      {provider === 'workspace' && (
-        <label className="follow-check"><input type="checkbox" checked={relative}
-          onChange={e => setRelative(e.target.checked)} />我负责交付，按评审时间倒推</label>
-      )}
-      <div className="follow-fields">
-        {relative ? <>
-          <label>评审开始<input required type="datetime-local" value={meeting} onChange={e => setMeeting(e.target.value)} /></label>
-          {field('审核', review, setReview)}
-          {field('成稿', draft, setDraft)}
-          <label>加急申请截止（可选）<input type="datetime-local" value={cutoff} onChange={e => setCutoff(e.target.value)} /></label>
-          {cutoff && field('加急办理', processing, setProcessing)}
-          {field('决策前提前提醒', lead, setLead, 1)}
-        </> : <label>核对时间<input type="datetime-local" required value={due} onChange={e => setDue(e.target.value)} /></label>}
-        {field('最长补查时间', windowMinutes, setWindowMinutes, 1)}
-      </div>
-      {relative && Number.isFinite(decision) &&
-        <p>材料最晚 {format(source)} 就绪，最晚决策时间为 {format(decision)}。</p>}
-      {valid ? <p>按本机时间 {format(when)} 核对，最迟补查到 {format(until)}。</p>
-        : <p role="alert">请指定授权期内的未来时间，并留出补查时间。</p>}
-      {save.isError && <p role="alert">{save.error.message}</p>}
-      <div className="follow-actions">
-        <Button variant="primary" type="submit" disabled={!valid || save.isPending}>
-          {original ? '确认改约' : '确认跟进'}
-        </Button>
-        <Button type="button" disabled={save.isPending} onClick={close}>取消</Button>
-      </div>
-    </form>
-  )
-}
-
-function Row({ row, grant, usable }: {
+function Row({ row, grant, usable, onOpenConversation, onInspect }: {
   row: Mandate; grant?: Grant; usable: boolean
-}): React.JSX.Element {
+} & FollowupProps): React.JSX.Element {
   const client = useQueryClient()
-  const [editing, setEditing] = useState(false)
+  const [editor, setEditor] = useState<'reschedule' | 'new' | null>(null)
+  const close = () => setEditor(null)
+  const active = row.state !== 'finished'
+  const delivery = row.provider === 'delivery'
+  const canHandle = active || (row.stop_reason === 'dispatched' && !row.handled_at)
+  const canOpen = delivery && usable && !!row.target && (active || row.stop_reason === 'dispatched' || row.stop_reason === 'satisfied')
   const finish = useMutation({
-    ...local, mutationFn: (action: 'stop' | 'handled') => updateMandate(row, action),
+    ...local, mutationFn: (action: 'stop' | 'handled' | 'revoke') => updateMandate(row, action),
+    onSettled: () => client.invalidateQueries({ queryKey: mandateKey }),
+  })
+  const open = useMutation({
+    ...local,
+    mutationFn: (_mode: 'task' | 'chat') => openMandate({ mandate_id: row.id, version: row.version }),
+    onSuccess: ({ target }, mode) => {
+      if (!target) toast.info('当前无法打开关联任务，请在交付依赖中重新确认。')
+      else if (mode === 'task') onInspect?.(target)
+      else onOpenConversation?.(target.conversation_id)
+    },
     onSettled: () => client.invalidateQueries({ queryKey: mandateKey }),
   })
   const text = endLabels[row.stop_reason ?? ''] ?? stateLabels[row.state]
+  const receipt = row.channel === 'system' ? '系统报告已展示提醒' :
+    row.channel === 'foreground' ? '应用内已显示提醒' : '桌面已确认接收提醒'
+  const fact = delivery && row.status ? {
+    satisfied: '版本有效', unsatisfied: '交付需要复核', unknown: '暂时无法核实',
+  }[row.status] : null
   return (
     <article className="follow-entry">
       <div className="follow-actions">
@@ -132,18 +61,44 @@ function Row({ row, grant, usable }: {
       </div>
       {row.timing && <p>评审 {format(row.timing.review_at)} · 材料截止 {format(row.timing.source_due)}
         {' · '}最晚决策 {format(row.timing.decision_at)}</p>}
-      {row.state !== 'finished' && <p>补查至 {format(row.until)} · 约定第 {row.version} 版</p>}
-      {row.observed_at && <p>{format(row.observed_at)} 核对 · {row.reason}</p>}
-      {row.delivery === 'acknowledged' && <p>桌面已确认接收提醒</p>}
+      <p>补查至 {format(row.until)} · 约定第 {row.version} 版</p>
+      {row.observed_at && <p>{format(row.observed_at)} 核对 · {fact && <strong>{fact} · </strong>}{row.reason}</p>}
+      {!!row.affected?.length ? <div>
+        <strong>涉及输入与交付</strong>
+        {row.affected.map(item => <p key={item.task_id}>
+          {row.changed_task_ids?.includes(item.task_id) ? '版本有变' : '关联待复核'} ·{' '}
+          {item.input_path && <><bdi>{item.input_path}</bdi> → </>}<bdi>{item.path}</bdi>
+        </p>)}
+      </div> : !!row.affected_task_ids?.length &&
+        <p>受影响的任务 · {row.affected_task_ids.map(id => id.slice(0, 10)).join('、')}</p>}
+      {row.delivery === 'acknowledged' && <p>{receipt}{row.acknowledged_at && ' · 回执 ' + format(row.acknowledged_at)}</p>}
       {row.delivery === 'unknown' && <p>未收到桌面回执，送达未知，已暂停重发。</p>}
-      {row.state !== 'finished' && (editing && grant && usable
-        ? <ScheduleEditor grant={grant} provider={row.provider} original={row} close={() => setEditing(false)} />
-        : <div className="follow-actions">
-            <Button size="sm" disabled={finish.isPending} onClick={() => finish.mutate('handled')}>已处理</Button>
-            {usable && grant && <Button size="sm" disabled={finish.isPending} onClick={() => setEditing(true)}>改约</Button>}
-            <Button size="sm" variant="ghost" disabled={finish.isPending} onClick={() => finish.mutate('stop')}>停止跟进</Button>
-          </div>)}
+      {row.opened_at && <p>已打开跟进 · {format(row.opened_at)}</p>}
+      {row.handled_at && <p>你已确认处理 · {format(row.handled_at)}</p>}
+      <div className="follow-actions">
+        {canOpen && onInspect && <Button size="sm" variant="primary"
+          disabled={open.isPending} onClick={() => open.mutate('task')}>查看交付任务</Button>}
+        {canOpen && onOpenConversation && <Button size="sm"
+          disabled={open.isPending} onClick={() => open.mutate('chat')}>打开原任务会话</Button>}
+        {canHandle && <Button size="sm" disabled={finish.isPending} onClick={() => finish.mutate('handled')}>已处理</Button>}
+        {usable && editor !== (active ? 'reschedule' : 'new') && (delivery ? !!row.target : !!grant) &&
+          <Button size="sm" disabled={finish.isPending} onClick={() => setEditor(active ? 'reschedule' : 'new')}>
+            {active ? '改约' : '再约一次'}
+          </Button>}
+        {active && <>
+          <Button size="sm" variant="ghost" disabled={finish.isPending} onClick={() => finish.mutate('stop')}>停止跟进</Button>
+          {delivery && <Button size="sm" variant="ghost" disabled={finish.isPending}
+            onClick={() => finish.mutate('revoke')}>撤销复核授权</Button>}
+        </>}
+      </div>
+      {usable && editor === 'reschedule' && active && (row.provider === 'delivery'
+        ? <ScheduleEditor provider="delivery" original={row} close={close} />
+        : grant && <ScheduleEditor grant={grant} provider={row.provider} original={row} close={close} />)}
+      {usable && editor === 'new' && !active && (row.provider === 'delivery'
+        ? row.target && <DeliveryFollowup target={row.target} close={close} />
+        : grant && <ScheduleEditor grant={grant} provider={row.provider} close={close} />)}
       {finish.isError && <p role="alert">{finish.error.message}</p>}
+      {open.isError && <p role="alert">{open.error.message}</p>}
     </article>
   )
 }
@@ -153,7 +108,7 @@ export function GrantMandates({ grant, provider, usable }: {
 }): React.JSX.Element {
   const [creating, setCreating] = useState(false)
   const list = useQuery({ ...local, queryKey: mandateKey, queryFn: listMandates, refetchInterval: 8000 })
-  const rows = list.data?.filter(m => m.grant_id === grant.id && m.state !== 'finished') ?? []
+  const rows = list.data?.mandates.filter(m => m.grant_id === grant.id && m.provider === provider && m.state !== 'finished') ?? []
   return (
     <div className="follow-up">
       {rows.map(row => <Row key={row.id + row.version} row={row} grant={grant} usable={usable} />)}
@@ -166,26 +121,46 @@ export function GrantMandates({ grant, provider, usable }: {
   )
 }
 
-export function MandateHistory(): React.JSX.Element {
+export interface FollowupProps {
+  focus?: ReminderLink
+  onOpenConversation?: (id: string) => void
+  onInspect?: (target: TaskRef) => void
+}
+
+export function MandateHistory({ focus, onOpenConversation, onInspect }: FollowupProps): React.JSX.Element {
   const list = useQuery({ ...local, queryKey: mandateKey, queryFn: listMandates, refetchInterval: 5000 })
+  const focused = useRef<HTMLElement>(null)
   const accounts = useQuery({ ...local, queryKey: ['connections'], queryFn: listConnections })
   const grants = new Map(accounts.data?.connections.flatMap(c => c.grants.map(g =>
     [g.id, { grant: g, usable: c.status === 'connected' && Date.parse(g.expires_at) > Date.now() }] as const)))
-  const rows = [...(list.data ?? [])].sort((a, b) => {
+  const rows = [...(list.data?.mandates ?? [])].sort((a, b) => {
     const done = Number(a.state === 'finished') - Number(b.state === 'finished')
     return done || (a.state === 'finished' ? -1 : 1) * (Date.parse(a.due_at) - Date.parse(b.due_at))
   })
+  const current = rows.find(row => row.id === focus?.mandate_id && row.version === focus.version)
+  const hasFocus = !!current
+  useEffect(() => {
+    if (!hasFocus || !focused.current) return
+    focused.current.focus({ preventScroll: true })
+    focused.current.scrollIntoView?.({ block: 'center' })
+  }, [focus, hasFocus])
   return (
     <div className="follow-up">
-      <p>在「设置 → 连接」指定文件或邮件，允许后台核对后单独设置条件提醒。</p>
+      <p>在「设置 → 连接」设置文件或邮件提醒。{list.data?.delivery_enabled && '在「交付依赖」为已核验的任务设置到点复核。'}</p>
+      {focus && list.isSuccess && !current && <p role="status">原约定已变更或不再可用，请查看最新记录。</p>}
       {list.isError && <p role="alert">{list.error.message}</p>}
       {list.isPending && <p>正在读取跟进记录…</p>}
       {list.isSuccess && !rows.length && <p>还没有跟进记录。</p>}
       {rows.map(row => {
         const item = grants.get(row.grant_id)
-        return <section className="follow-card" key={row.id + row.version}>
-          <strong><bdi>{item?.grant.label ?? (row.provider === 'gmail' ? 'Gmail 会话' : '工作区文件')}</bdi></strong>
-          <Row row={row} grant={item?.grant} usable={!!item?.usable} />
+        const delivery = row.provider === 'delivery'
+        const label = delivery ? '交付复核' + (row.path ? ' · ' + row.path : '')
+          : item?.grant.label ?? (row.provider === 'gmail' ? 'Gmail 会话' : '工作区文件')
+        return <section className="follow-card" key={row.id + row.version} tabIndex={-1}
+          ref={current === row ? focused : null} aria-current={current === row || undefined}>
+          <strong><bdi>{label}</bdi></strong>
+          <Row row={row} grant={item?.grant} usable={delivery ? !!list.data?.delivery_enabled : !!item?.usable}
+            onOpenConversation={onOpenConversation} onInspect={onInspect} />
         </section>
       })}
     </div>

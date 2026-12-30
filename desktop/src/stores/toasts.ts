@@ -4,15 +4,22 @@ import { create } from 'zustand'
 
 export type ToastTone = 'success' | 'error' | 'info'
 
+export interface ToastAction {
+  label: string
+  onClick: () => void
+  onMount: () => void
+}
+
 export interface ToastItem {
   id: string
   tone: ToastTone
   message: string
+  action?: ToastAction
 }
 
 interface ToastsState {
   toasts: ToastItem[]
-  push: (tone: ToastTone, message: string) => void
+  push: (tone: ToastTone, message: string, action?: ToastAction) => void
   dismiss: (id: string) => void
 }
 
@@ -21,10 +28,10 @@ const AUTO_DISMISS_MS = 4000
 
 export const useToastsStore = create<ToastsState>((set, get) => ({
   toasts: [],
-  push: (tone, message) => {
+  push: (tone, message, action) => {
     const id = `toast-${++nextId}`
-    set((state) => ({ toasts: [...state.toasts, { id, tone, message }] }))
-    globalThis.setTimeout(() => get().dismiss(id), AUTO_DISMISS_MS)
+    set((state) => ({ toasts: [...state.toasts, { id, tone, message, action }] }))
+    globalThis.setTimeout(() => get().dismiss(id), action ? 12000 : AUTO_DISMISS_MS)
   },
   dismiss: (id) => {
     set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) }))

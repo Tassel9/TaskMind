@@ -413,7 +413,6 @@ class Application:
         conversation_store = SQLiteConversationStore(database)
         await conversation_store.initialize()
         await self.connectors.initialize()
-        await self.mandates.initialize()
         evidence_store = SQLiteEvidenceStore(database)
         await evidence_store.initialize()
         summary_store = SQLiteConversationSummaryStore(database)
@@ -455,6 +454,11 @@ class Application:
 
         task_store = FileTaskStore(self.tasks_dir, artifacts=artifact_service)
         await task_store.initialize()
+        await self.mandates.initialize(
+            tasks=task_store.dependencies
+            if os.getenv("TASKMIND_DELIVERY_REVIEWS") != "0"
+            else None
+        )
         register_task_tools(tool_registry, task_store)
         register_history_tools(tool_registry, conversation_store)
         register_evidence_tools(tool_registry, evidence_store)

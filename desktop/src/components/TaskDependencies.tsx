@@ -2,10 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { listConversations } from '../api/conversations'
-import { changeDependency, type DependencyAction } from '../api/dependencies'
-import { listTasks } from '../api/tasks'
+import { changeDependency, taskRef, type DependencyAction, type TaskRef } from '../api/dependencies'
+import { listMandates, mandateKey } from '../api/mandates'
+import { getTask, listTasks } from '../api/tasks'
 import type { Conversation, Task } from '../api/types'
 import { toast } from '../stores/toasts'
+import { DeliveryFollowup } from './ScheduleEditor'
 import { Button } from './ui'
 import './FollowUp.css'
 
@@ -13,6 +15,17 @@ const local = { networkMode: 'always', retry: false, gcTime: 0 } as const
 const selectable = (t: Task) => t.status !== 'cancelled' && t.status !== 'failed'
 const eligible = (t: Task) => t.status === 'completed' && !!t.verified_version && !t.review_required
 const short = (id: string): string => id.slice(0, 10)
+
+function FollowupButton({ task, busy }: { task: Task; busy: boolean }): React.JSX.Element | null {
+  const [editing, setEditing] = useState(false)
+  const list = useQuery({ ...local, queryKey: mandateKey, queryFn: listMandates })
+  if (!list.data?.delivery_enabled || list.isError) return null
+  return editing ? <DeliveryFollowup target={taskRef(task)} close={() => setEditing(false)} />
+    : <div className="follow-actions">
+        <Button size="sm" disabled={busy} onClick={() => setEditing(true)}>设置到点交付复核</Button>
+        <span>到时检查这份交付和它引用的版本。</span>
+      </div>
+}
 
 function Picker({ label, chats, conversation, setConversation, selected, setTask, tasks }: {
   label: string
@@ -29,6 +42,8 @@ function Picker({ label, chats, conversation, setConversation, selected, setTask
       setConversation(event.target.value)
     }}>
       <option value="">选择会话</option>
+      {conversation && !chats.some(c => c.id === conversation) &&
+        <option value={conversation}>原会话 · {short(conversation)}</option>}
       {chats.map(c => <option key={c.id} value={c.id}>{c.title} · {short(c.id)}</option>)}
     </select></label>
     <label>{label}任务<select value={selected} onChange={event => setTask(event.target.value)}
@@ -67,17 +82,27 @@ function Requirements({ task, observed, busy, submit }: {
   </details>
 }
 
-export default function TaskDependencies(): React.JSX.Element {
+export default function TaskDependencies({ initial }: { initial?: TaskRef }): React.JSX.Element {
   const client = useQueryClient()
-  const [targetChat, setTargetChat] = useState('')
+  const [targetChat, setTargetChat] = useState(initial?.conversation_id ?? '')
   const [sourceChat, setSourceChat] = useState('')
-  const [targetId, setTargetId] = useState('')
+  const [targetId, setTargetId] = useState(initial?.task_id ?? '')
   const [sourceId, setSourceId] = useState('')
   const [inspection, setInspection] = useState<{ id: string; rev: number; version: string }>()
   const chats = useQuery({ ...local, queryKey: ['dependency-chats'], queryFn: () => listConversations(100) })
   const targets = useTasks(targetChat)
   const sources = useTasks(sourceChat)
-  const target = targets.data?.find(t => t.id === targetId && selectable(t))
+  // Older tasks may fall outside the latest 100. Resolve the exact, reauthorized ID.
+  const linked = initial && targetChat === initial.conversation_id && targetId === initial.task_id
+  const older = useQuery({
+    ...local, queryKey: ['dependency-tasks', targetChat, targetId],
+    enabled: !!linked && targets.isSuccess && !targets.data.some(t => t.id === targetId),
+    queryFn: () => getTask(targetId),
+  })
+  const available = targets.data?.filter(selectable) ?? []
+  if (linked && older.data && older.data.id === targetId && older.data.owner_conversation_id === targetChat &&
+      selectable(older.data) && !targets.data?.some(t => t.id === targetId)) available.unshift(older.data)
+  const target = available.find(t => t.id === targetId && t.owner_conversation_id === targetChat)
   const source = sources.data?.find(t => t.id === sourceId && t.id !== targetId && eligible(t))
   const observed = inspection?.id === target?.id && inspection?.rev === target?.revision ? inspection?.version : undefined
   const update = useMutation({
@@ -94,7 +119,7 @@ export default function TaskDependencies(): React.JSX.Element {
         client.invalidateQueries({ queryKey: [key] })))
     },
   })
-  const error = chats.error ?? targets.error ?? sources.error ?? update.error
+  const error = chats.error ?? targets.error ?? sources.error ?? older.error ?? update.error
   const submit = (action: DependencyAction) => {
     if (target && !update.isPending) update.mutate({ task: target, action })
   }
@@ -103,7 +128,11 @@ export default function TaskDependencies(): React.JSX.Element {
     <div className="follow-card">
       <strong>交付任务</strong>
       <Picker label="交付" chats={chats.data ?? []} conversation={targetChat} setConversation={setTargetChat}
-        selected={targetId} setTask={setTargetId} tasks={targets.data?.filter(selectable) ?? []} />
+        selected={targetId} setTask={setTargetId} tasks={available} />
+      {linked && target && target.revision !== initial.expected_revision &&
+        <p role="status">原任务已有更新，请按当前版本重新确认。</p>}
+      {linked && !target && targets.isSuccess && !older.isFetching && !older.isError &&
+        <p role="status">原任务已不可用。</p>}
       {target && <>
         <div className="follow-actions">
           <span>{target.delivery?.requirement.path ?? '尚未指定交付文件'} ·
@@ -119,6 +148,8 @@ export default function TaskDependencies(): React.JSX.Element {
               onClick={() => submit({ op: 'revoke', grantId: edge.grant_id })}>撤销引用</Button>}
           </div>
         </div>)}
+        {target.delivery && eligible(target) &&
+          <FollowupButton key={'follow-' + target.id + target.revision} task={target} busy={update.isPending} />}
         <Requirements key={target.id + target.revision} task={target} observed={observed}
           busy={update.isPending} submit={submit} />
       </>}

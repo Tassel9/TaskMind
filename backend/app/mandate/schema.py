@@ -59,4 +59,29 @@ CREATE TABLE IF NOT EXISTS mandate_events (
 );
 CREATE INDEX IF NOT EXISTS mandate_event_version
 ON mandate_events(grant_id,object_version);
+
+-- 交付复核没有 connector_grants 权限，旧客户端无法将其当成非空检查。
+-- 每一版的授权只在对应检查的时窗和状态内有效。仅存宿主冻结的引用。
+CREATE TABLE IF NOT EXISTS mandate_reviews (
+    id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    task_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    observation TEXT,
+    PRIMARY KEY(id,version),
+    FOREIGN KEY(id,version) REFERENCES mandate_checks(id,version) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS mandate_review_task ON mandate_reviews(task_id);
+
+CREATE TABLE IF NOT EXISTS mandate_activity (
+    id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    first_pending_at TEXT,
+    channel TEXT CHECK(channel IN ('foreground','system')),
+    opened_at TEXT,
+    handled_at TEXT,
+    observations INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(id,version),
+    FOREIGN KEY(id,version) REFERENCES mandate_checks(id,version) ON DELETE CASCADE
+);
 """

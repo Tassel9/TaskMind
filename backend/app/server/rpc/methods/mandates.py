@@ -17,6 +17,7 @@ from pydantic import (
 
 from app.connectors.store import ConnectorError
 from app.mandate.timing import Review
+from app.task.dependencies import TaskRef
 
 from ..dispatcher import RpcContext, RpcDispatcher
 from ..protocol import INVALID_STATE, JsonRpcError, RpcErrorCode
@@ -56,22 +57,50 @@ class Create(Params):
     schedule: Schedule
 
 
-class Update(Params):
+class Preview(Params):
+    target: TaskRef
+
+
+class CreateDelivery(Preview):
     confirmed: StrictBool
+    allow_mark: StrictBool
+    scope_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    approved_task_ids: Annotated[list[ID], Field(min_length=1, max_length=1000)]
+    schedule: Schedule
+
+
+class Open(Params):
     mandate_id: ID
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
-    action: Literal["handled", "stop", "reschedule"]
+
+
+class Update(Open):
+    confirmed: StrictBool
+    action: Literal["handled", "stop", "reschedule", "revoke"]
     schedule: Schedule | None = None
 
 
 class Ack(Params):
     notification_id: ID
+    channel: Literal["foreground", "system"] | None = None
 
 
 async def _invoke(method: str, args: Params, ctx: RpcContext) -> dict[str, Any]:
     service = ctx.application.mandates
-    if isinstance(args, (Create, Update)) and not args.confirmed:
+    if isinstance(args, (Create, Update, CreateDelivery)) and not args.confirmed:
         raise ConnectorError("请先确认跟进操作。")
+    if isinstance(args, CreateDelivery):
+        if not args.allow_mark:
+            raise ConnectorError("请明确允许将受影响的交付标为待复核。")
+        row = await service.require_reviews().create(
+            args.target,
+            args.scope_id,
+            args.approved_task_ids,
+            **args.schedule.resolve(1),
+        )
+        return {"mandate": row}
+    if isinstance(args, Preview):
+        return {"preview": await service.require_reviews().preview(args.target)}
     if isinstance(args, Create):
         row = await service.create(args.grant_id, **args.schedule.resolve(1))
         return {"mandate": row}
@@ -79,18 +108,18 @@ async def _invoke(method: str, args: Params, ctx: RpcContext) -> dict[str, Any]:
         if (args.action == "reschedule") != (args.schedule is not None):
             raise ConnectorError("只有改约时需要指定新时间。")
         values = args.schedule.resolve(args.version + 1) if args.schedule else {}
-        row = await service.update(
-            args.mandate_id, args.version, args.action, **values
-        )
+        row = await service.update(args.mandate_id, args.version, args.action, **values)
         return {"mandate": row}
+    if isinstance(args, Open):
+        return {"target": await service.open_target(args.mandate_id, args.version)}
     if isinstance(args, Ack):
-        await service.ack(args.notification_id)
+        await service.ack(args.notification_id, args.channel)
         return {"ok": True}
     if method == "mandate.pull":
         return {"notifications": await service.pull()}
     if method == "mandate.opportunities":
         return {"opportunities": await service.opportunities()}
-    return {"mandates": await service.list()}
+    return {"mandates": await service.list(), "delivery_enabled": bool(service.reviews)}
 
 
 def _handler(method: str, schema: type[Params]):
@@ -120,6 +149,9 @@ def register(dispatcher: RpcDispatcher) -> None:
         "mandate.list": Params,
         "mandate.opportunities": Params,
         "mandate.create": Create,
+        "mandate.previewDelivery": Preview,
+        "mandate.createDelivery": CreateDelivery,
+        "mandate.open": Open,
         "mandate.update": Update,
         "mandate.pull": Params,
         "mandate.ack": Ack,

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { PanelLeftOpen, ShieldCheck, WifiOff } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { listApprovals } from './api/approvals'
 import { listArtifacts } from './api/artifacts'
@@ -12,7 +12,7 @@ import { useEventsStore } from './stores/events'
 import { toast } from './stores/toasts'
 import { createDesktopNotificationController } from './notifications/desktop'
 import { startMandateDelivery } from './notifications/mandates'
-import { mandateKey } from './api/mandates'
+import { mandateKey, openMandate, type ReminderLink } from './api/mandates'
 import ConversationList from './components/ConversationList'
 import Sidebar from './components/Sidebar'
 import { ToastViewport } from './components/ToastViewport'
@@ -41,6 +41,7 @@ export type PageKey =
 export default function App(): React.JSX.Element {
   const queryClient = useQueryClient()
   const [page, setPage] = useState<PageKey>('chat')
+  const [followup, setFollowup] = useState<ReminderLink>()
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
@@ -68,13 +69,29 @@ export default function App(): React.JSX.Element {
     return () => controller?.stop()
   }, [])
 
+  const showFollowup = useCallback((link: ReminderLink) => {
+    setSelectedRunId(null)
+    setFollowup(link)
+    setPage('automations')
+  }, [])
+
+  useEffect(() => window.taskmind?.onReminderClick?.(showFollowup), [showFollowup])
+  useEffect(() => {
+    if (!connected || !followup) return
+    void openMandate(followup).then(
+      () => queryClient.invalidateQueries({ queryKey: mandateKey }),
+      () => toast.info('暂时无法核对该提醒，请查看最新跟进记录。'),
+    )
+  }, [connected, followup, queryClient])
+
   useEffect(() => {
     if (!connected) return
     return startMandateDelivery(() => {
       void queryClient.invalidateQueries({ queryKey: mandateKey })
       void queryClient.invalidateQueries({ queryKey: ['connections'] })
-    })
-  }, [connected, queryClient])
+      void queryClient.invalidateQueries({ queryKey: ['dependency-tasks'] })
+    }, showFollowup)
+  }, [connected, queryClient, showFollowup])
 
   const pendingApprovalsQuery = useQuery({
     queryKey: ['sidebar-approvals'],
@@ -119,6 +136,7 @@ export default function App(): React.JSX.Element {
   const pendingApprovalCount = pendingApprovalsQuery.data?.length ?? 0
 
   const navigate = (next: PageKey): void => {
+    setFollowup(undefined)
     setPage(next)
     setSelectedRunId(null)
   }
@@ -129,6 +147,7 @@ export default function App(): React.JSX.Element {
   }
 
   const openConversation = (conversationId: string | null): void => {
+    setFollowup(undefined)
     setSelectedConversationId(conversationId)
     setSelectedRunId(null)
     setPage('chat')
@@ -252,7 +271,7 @@ export default function App(): React.JSX.Element {
           ) : (
             <RunsPage openRun={openRun} />
           ))}
-        {page === 'automations' && <AutomationsPage />}
+        {page === 'automations' && <AutomationsPage focus={followup} onOpenConversation={openConversation} />}
         {page === 'approvals' && <ApprovalsPage />}
         {page === 'artifacts' && <ArtifactsPage onOpenRun={openRun} />}
         {page === 'computer' && <ComputerPage />}
