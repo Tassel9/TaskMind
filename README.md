@@ -10,43 +10,45 @@
     <img src="https://img.shields.io/badge/Agent-Harness-20232A?style=flat-square" alt="Agent Harness">
   </p>
 
-  <p>运行在 Windows 上的 <strong>Personal Agent</strong>，支持桌面端和命令行。</p>
-  <p>TaskMind 记住你的工作偏好，按约定时间执行任务，支持中断后继续，并在交付前回读文件、核对结果。</p>
+  <p>面向个人学习、项目开发和日常事务的 <strong>Personal Agent</strong>，支持 Windows 桌面端和命令行。</p>
+  <p>TaskMind 能接着上次的进度帮你做事，从日常选择中学习你的习惯，按约定检查进展，在需要你处理时提醒你。</p>
 </div>
 
 ## 项目解决什么问题
 
-每周汇总销售表时，报告格式往往固定，原始数据却一直在变。程序中途退出，接手的人要先确认报告是否已经写入。原表临时补了一笔销售额，还得查清报告用的是哪一版数据。
+我是 2028 届学生，准备校招的同时，还要兼顾科研和个人项目。假设今晚只有两个小时，我得整理明早组会要用的实验图，复习 Java 后端面试常考的 Redis，还想给自己的 Agent 项目补几个测试。
 
-TaskMind 可以记住固定的做法，也能逐次核对交付结果。
+我希望把这些事交代一次，之后就能接着做。比如到了复习时间，直接说“第二段改成模拟面试”。到了晚上九点，如果组会材料已经放好了，就省掉那条提醒。
 
-- 在会话里说明目标和交付条件，常用的报告格式可以保存为偏好。
-- 直接开始工作，或先查看只读调查生成的计划，再决定是否执行。
-- 为重复任务安排时间，到点后在原会话中查看本次执行记录。
-- 中断后查看已经完成的步骤和操作回执，从可用的检查点继续。
-- 在桌面端确认输入文件和求和列，让 TaskMind 独立重算整数合计，核对输入版本、输出文件和本机发布副本。
+TaskMind 把这些需求放在同一个工作区里处理。
 
-当前版本支持工作区文件处理、日志排查、定时任务和桌面操作。在「设置 → 连接」中，可以为指定文件或 Gmail 来信[设置条件提醒](docs/personal-agent.md#设置一次条件提醒)，也可以[约定多次核对](docs/personal-agent.md#设置持续委托)。查到文件非空或已有对应回复，后续核对就会停止。
+- 根据可用时间和优先级拟一份安排，按要求分工核对，最后在原对话给出一份时间表。
+- 记住刚才聊到的复习主题，围绕 Redis 出题，等我回答后再继续追问。
+- 对照项目笔记和测试日志整理简历里的项目经历，标出哪些结论还缺实验依据。
+- 开启日常偏好学习后，保留我明确交代的做法。另行开启主动使用后，还能参考我在同类任务中多次做出的选择。
+- 按约定检查组会材料是否已经放好，或者面试邀请是否已经回复。查到相应记录就停止跟进。
+
+当前版本支持对话、文件与桌面操作、定时任务和[条件跟进](docs/personal-agent.md)。聊天里拟出的时间表是一份建议。需要到点执行时，另行创建定时任务。后台核对文件或邮件需要指定对象并授权。
 
 ## 项目预览
 
-**从工作区发起任务**
+**今晚两小时，怎么分给组会、面试和项目？**
 
-![TaskMind 普通对话中输入销售表任务](docs/images/taskmind-workspace.png)
+![在 TaskMind 普通对话中输入晚上的可用时间、组会任务、Redis 复习和项目测试](docs/images/taskmind-evening.png)
 
-在「新建任务」中直接输入要求。这里用一份合成的 `sales.csv` 汇总 `amount` 列，生成 `report.md`。[准备示例文件并发送请求](#第一个任务)。
+在「新建任务」里说清可用时间和三件事的先后顺序。三张截图来自同一次 Windows 桌面会话，使用模拟日程和本机 Qwen4 模型。
 
-**确认读取范围与交付要求**
+**在原对话中分工，核对时间安排**
 
-![确认交付要求，指定输入文件、求和列、输出路径和发布条件](docs/images/taskmind-review.png)
+![同一条回复展示起草和独立审阅进度，以及从晚上七点到九点的三段安排](docs/images/taskmind-schedule.png)
 
-发送前可以修改输入文件、列名和输出路径。选择「重算 CSV 单列整数合计」并授权读取后，TaskMind 会记录这次任务使用的输入版本。
+一位助手拟时间表，另一位独立核对原消息里的时间和要求。主助手汇总后给实验图、Redis 和项目测试分别留出 40、50、30 分钟，也指出这两小时没有预留缓冲。点开「协作完成」可以查看分工。
 
-**核对报告并下载副本**
+**把“第二段”改成模拟面试**
 
-![报告的输入版本、输出文件、整数合计和发布副本均已核实](docs/images/taskmind-delivery.png)
+![用户只提第二段，TaskMind 根据上文提出 Redis 缓存命中率下降的排查题](docs/images/taskmind-interview.png)
 
-示例中两笔销售额分别为 10 和 20，合计为 30。展开 `report.md` 卡片，确认整数合计与报告一致、发布副本与工作区最终版本一致后，点击「下载已核实副本」。
+第二条消息只说“围绕原定的复习主题”。TaskMind 从上文找到 Redis，问了一道缓存命中率骤降、数据库压力飙升的排查题，等我作答。
 
 ## 请求处理主线
 
@@ -55,126 +57,126 @@ sequenceDiagram
     autonumber
     actor User as 用户
     participant UI as 桌面端
-    participant App as 会话与运行管理
-    participant Agent as Agent 运行时
-    participant Tools as 文件与发布工具
-    participant Check as 交付核验
+    participant App as 会话服务
+    participant Run as 运行管理
+    participant Agent as 主助手
+    participant Team as 子 Agent
+    participant Tools as 工具与核验
 
-    User->>UI: 提交汇总任务
-    UI-->>User: 展示交付要求
-    User->>UI: 确认并授权读取
-    UI->>App: 发送任务和条件
-    App->>App: 加载历史与摘要
-    App->>Agent: 创建并启动 Run
-    Agent->>Check: 记录输入版本和报告初始状态
-    loop 模型与工具调用
-        Agent->>Agent: 请求模型
-        Agent->>Tools: 按权限调用工具
-        opt 发布报告
-            Tools->>Check: 提交候选副本
-            Check->>Check: 查回执并重算
-            Check-->>Tools: 放行或说明原因
+    User->>UI: 输入任务或追问
+    UI->>App: 发送消息和会话标识
+    App->>App: 读取近期对话与滚动摘要
+    opt 偏好适用
+        App->>App: 核对个人选择与适用范围
+    end
+    App->>Run: 携带历史和本轮要求启动执行
+    Run->>Agent: 准备任务上下文与调用预算
+    alt 按需协作且预算充足
+        par 起草
+            Agent->>Team: 按本条消息拟时间表
+            Team-->>Agent: 返回草稿
+        and 独立审阅
+            Agent->>Team: 核对原始时段与时长
+            Team-->>Agent: 返回核对意见
         end
-        Tools-->>Agent: 返回内容或回执
-        Agent->>Agent: 保存检查点
+        Agent->>Agent: 结合对话历史和两份结果合稿
+    else 普通追问或工具任务
+        loop 直到得到回答或触发停止条件
+            Agent->>Agent: 整理上下文并请求模型
+            opt 请求工具
+                Agent->>Tools: 检查权限并按需申请审批
+                Tools-->>Agent: 返回结果或拒绝原因
+                Agent->>Agent: 保存执行检查点
+            end
+        end
+        opt 已约定文件交付条件
+            Agent->>Tools: 回读文件与操作回执
+            Tools-->>Agent: 逐项返回核验状态
+        end
     end
-    Agent->>Check: 回读报告和发布记录
-    alt 交付条件全部满足
-        Check-->>Agent: 返回核验结果和副本信息
-    else 合计不符或输入版本变化
-        Check-->>Agent: 标明不符项或待核实项
-    end
-    Agent-->>App: 返回执行结果
-    App-->>UI: 返回交付记录
-    UI-->>User: 展示核验明细
+    Agent-->>Run: 返回执行结果与用量
+    Run-->>App: 记录本轮状态
+    App-->>UI: 保存对话并返回结果
+    UI-->>User: 在原对话展示回复
 ```
 
-上图以桌面端的销售表任务为例。桌面端经 FastAPI 和 WebSocket 接入，CLI 在进程内调用同一套会话服务。定时任务到点后，`AutomationScheduler` 通过 `ConversationService` 投递任务。执行层（Agent Harness）统一管理模型调用、工具权限、检查点和交付核验。
+第一轮明确要求起草和独立检查，桌面端默认的「按需协作」会启动两个子会话。两位助手各自看到本条消息中的材料，审阅方独立检查原始要求。第二轮由主助手直接读取原会话历史，因此能把“第二段”对应到 Redis。前后两轮共用会话，各有一次执行记录。
 
-运行状态 `completed` 表示本次执行结束。对已声明的交付条件，`verification` 另外记录已满足、未满足或待核实。例如，运行期间原表发生变化时，整数合计会标为待核实。这里的「发布」指在本机保存一份可下载的托管副本。
+桌面端通过 FastAPI 和 WebSocket 访问 `ConversationService`，CLI 在进程内调用同一服务。定时任务由 `AutomationScheduler` 到点投递。条件跟进按授权直接检查文件属性或邮件头，核对过程无需调用模型。
 
 ## 核心能力
 
-一项工作可以跨多次运行。例如，排查接口超时可以先定位日志，暂停后再补回归用例，最后沿用已有证据生成交接报告。
+### 🧭 任务规划与主动跟进
 
-### 🧭 任务规划与定时执行
+准备组会时，可以先让助手查看工作区、列出缺少的材料，也可以只约定晚上检查一次实验图。
 
-处理陌生项目时，可以先让助理排查日志、列出涉及的文件和下一步计划。对已经确定做法的工作，可以直接执行或安排时间。
+- 任务规划 — 普通模式按权限执行。规划模式先做只读调查，列出计划供你确认。`Task` 保存跨轮目标，`Run` 记录一次执行。
+- 定时执行 — 支持单次、固定间隔和 Cron。创建后在「自动化」核对下次执行时间，按需暂停或恢复。到点执行需要本地后端运行。
+- 条件提醒 — 在「设置 → 连接」指定文件，例如 `组会/实验图.png`，授权后台核对并约定时间。文件非空就结束，未查到和无法确认会分别提示。这一步检查文件属性，图表内容需要另行核对。
+- 持续委托 — 可以约定多个核对时点、优先级和提醒上限。比如检查自己是否已回复面试邀请，查到对应发件后停止后续检查。Gmail 需要单独授权邮箱元数据访问。
 
-- 执行模式 — 普通模式按权限调用工具。规划模式先做只读调查，生成待确认的计划。
-- 任务进度 — `Task` 记录跨轮次的目标和步骤，`Run` 记录一次执行。恢复任务时保留原运行记录。
-- 定时调度 — 支持单次、固定间隔和 Cron 计划，桌面端可以暂停、恢复或取消计划。按时触发需要本地后端保持运行。计划按保存的指令执行，桌面端单次确认的 CSV 读取授权不会随计划复用。
-- 重启与失败 — 同一数据库由一个宿主负责恢复和调度。启动时检查全部遗留运行，按计划和时点认领工作。计划显示「已触发」后，可在执行记录里查看本轮结果。
-- 条件跟进 — 授予后台读取权限后，再确认核对时间和补查窗口。到期直接检查文件属性或邮件头，无需调用模型。桌面端的「自动化 → 条件跟进」显示核对依据与提醒回执。
-- 持续委托 — 为同一个目标列出核对时点、优先级和提醒上限。重启后保留已用次数与判断记录。多项委托共用[本机每日额度](docs/personal-agent.md#核对与提醒额度)，临近截止的事项可以使用预留额度。
+详见[定时计划](docs/workspace-guide.md#核对定时计划)、[条件提醒](docs/personal-agent.md#设置一次条件提醒)和[持续委托](docs/personal-agent.md#设置持续委托)。
 
-在[自动化页面](docs/workspace-guide.md#核对定时计划)查看下次执行时间。实现见[任务模型](backend/app/task/models.py)与[调度器](backend/app/automation/scheduler.py)。
+### 🧠 分层记忆与个人习惯学习
 
-### 🔍 断点恢复与交付核验
+“第二段”由当前对话解释。换个会话后，长期记忆和日常偏好分别提供相关背景和个人选择。
 
-如果报告已经写完，程序却在收到写入回执前退出，恢复时需要先查清这次写入是否生效。
+- 跨会话记忆 — 核心偏好随请求带入，普通记忆默认通过 SQLite FTS5 检索，按需读取正文。配置向量服务后，用 RRF 合并关键词与向量检索结果。
+- 明确偏好 — 在「更多工具 → 长期记忆 → 日常偏好」开启学习后，可以直接告诉助手希望长期沿用的做法。
+- 习惯学习 — 例如，在几次独立的复习卡片版式选择中，你都选了问答式。系统核对选择的来源和用途。另行开启「主动使用」后，助手可以在下次同类选择中参考这项习惯。学习和主动使用默认都关闭。
+- 临时例外 — 当次明确指定的要求优先。按 Ctrl + K 选择「本次不用日常偏好」可跳过学习和使用。在「管理 → 查看学习记录」撤回单条选择后，系统按剩余记录重算。
 
-- 断点续接 — 模型请求前和工具调用前后保存检查点。恢复时创建后继 Run，同一断点的并发恢复请求通过 SQLite 事务去重。
-- 操作查证 — 对已派发但缺少回执的写入，先核对工作区版本和托管记录。外部操作需要目标系统提供可查询记录或幂等键，证据不足时保留待核实状态。
-- 中文文件名 — 发送 `创建 文件清单.md` 时，系统按完整文件名核验。文件名容易与指令混淆时，可以用引号标明[目标路径](docs/runtime-verification.md#中文文件名与交付路径)。
-- 文件核验 — 按已确认的要求检查文件是否新建、内容是否匹配、指定列的整数合计是否正确，以及发布副本是否对应最终版本。
-- 交付依赖 — 在「自动化 → 交付依赖」选择任务，授权引用另一项任务的已核验版本。复核发现源表变化时，标记相关汇总和草稿待复核，保留历史副本。
-- 桌面输入 — 写入后回读目标控件。窗口或控件身份发生变化、无法回读时，保留待核实状态。
+[日常偏好与个人资料](docs/daily-preferences.md)介绍适用范围和撤回方式。[融合记忆](docs/memory-fusion.md)是可选策略，默认关闭，启用后按字段核对原文和版本，冲突值留待确认。
 
-核验条件与恢复流程见[交付核验说明](docs/runtime-verification.md)，中断后的操作入口见[工作区指南](docs/workspace-guide.md)。
+### 🔍 上下文工程与工具结果预算
 
-### 🧠 分层记忆与上下文管理
+排查项目测试失败时，前几次读取的日志可能正好包含关键报错。TaskMind 在模型窗口和本次运行预算内分配历史消息、工具结果和回答所需的空间。
 
-核心偏好随请求带入，普通记忆按当前任务召回。例如，报告的固定格式可以跨会话复用，核算时需按本次任务的授权读取原表。
+- 多轮对话 — 优先保留近期消息，较早的对话整理成滚动摘要。压缩工具输出时保留调用与结果的对应关系。
+- 工具结果 — 桌面端默认采用高低水位策略，余量充足时保留更多早期结果，接近预算上限时收紧额度。CLI 默认使用基础额度。
+- 指定字段 — 逐个读取多份文件并提取同一字段时，若完整结果放不下，系统会尝试保留各文件中可核验的唯一原始记录。字段重复或来源无法核实时，沿用常规裁剪结果。
+- 用量追踪 — 主调用、摘要和恢复后的调用共用执行链预算。可以在执行详情中查看每一步的上下文分配，在「设置 → 高级 → 上下文」切换策略。
 
-- 跨会话召回 — 默认通过 SQLite FTS5 检索普通记忆，按需读取正文。配置向量服务后，用 RRF 合并关键词与向量检索排名。
-- 记忆维护 — 在「更多工具 → 长期记忆」查看普通记忆的当前版本、正文读取次数和最近更新原因。可选的融合记忆按字段校验原文证据和版本，冲突值留待确认。
-- 日常偏好 — 在 Windows 桌面端[开启学习](docs/daily-preferences.md)，让助手参考你明确交代的做法。另行开启主动使用后，助手还可以参考独立任务中多次一致的选择。两个开关默认关闭。打开「管理 → 查看学习记录」可逐条撤回。
-- 上下文压缩 — 桌面端默认按高低水位保留工具结果，优先精简较早的输出，再把早期对话整理成滚动摘要。可在「设置 → 高级 → 上下文」更改策略。CLI 默认使用固定额度。
-- 调用预算 — 主模型、摘要和恢复后的调用共用执行链预算。运行记录分别展示请求次数、已确认用量和待确认请求。
+详见[工具结果预算](docs/context-budget.md)、[运行预算与用量](docs/run-budget.md)和[上下文查看方式](docs/workspace-guide.md#查看模型读到了什么)。
 
-融合记忆默认关闭，启动后端前设置 `TASKMIND_FUSION_MEMORY=1` 可启用。详见[融合记忆](docs/memory-fusion.md)、[工具结果预算](docs/context-budget.md)与[用量统计](docs/run-budget.md)。
+### 🤝 多 Agent 协作与统一回复
 
-### 🤝 子 Agent 委派与通信
+从整理复习安排到核对两版项目描述，都可以在普通对话里提出要求。协作进度、最终答复和后续追问留在同一个窗口。
 
-在桌面普通会话里输入“帮我写一份交接简报，再独立审核一遍”，附上材料。两位助手并行起草、审阅，主助手在原对话交付合稿。核对两份清单也可自动分工。进度随回复显示，通常共调用模型三次。
+- 按需协作 — 桌面端用本地规则识别明确的分工、起草并审阅或两份材料对比请求。一次完整分工通常包含两次并行子调用和一次主答，共用本轮预算。
+- 上下文隔离 — 两位助手使用相同模型，各自处理本条消息里的材料。子会话无法直接访问工作区文件、Shell 或 MCP。材料过长或预算不足时，主助手说明原因并直接回答。
+- 自主委派 — 在「设置 → 高级 → 协作方式」可关闭协作或允许主助手自主委派。自主委派支持后台作业、对子会话继续追问，以及同一父会话下的定向消息。
+- 消息与恢复 — 持久收件箱记录投递和回执。紧急更正在结果提交前到达时，子会话会丢弃旧稿并重新推理。中断恢复时复用已提交的分工结果。
 
-桌面端默认按需协作，在「设置 → 高级 → 协作方式」可关闭或允许自主委派。CLI 默认关闭，启动前设置 `TASKMIND_SUBAGENTS=1` 可启用自主委派。
+详见[在原对话中分工](docs/workspace-guide.md#在原对话中分工)与[子 Agent 通信](docs/subagent-communication.md)。
 
-- 任务委派 — 同步委派等待结果，后台委派返回作业编号。父 Agent 可以向同一个子 Agent 继续追问，并负责最终答复。
-- 定向投递 — 父 Agent 可用 `deliver_to` 指定同一父会话下的接收方。提交结果、投递消息和登记回执在同一事务内完成。
-- 中途更正 — 普通消息排到下一次任务。紧急更正在结果提交前到达时，子会话丢弃旧草稿并重新推理。
-- 后台恢复 — 持久收件箱保存消息。作业租约到期后可重新认领，旧执行实例的迟到结果会被拒绝。
+### 🧰 Skills、MCP 与工具权限
 
-子会话使用父级提供的材料和自身历史，无法直接访问工作区文件、Shell 或 MCP。工具用法和预算分配见[子 Agent 通信](docs/subagent-communication.md)。
-
-### 🧰 Skills 与 MCP 扩展
-
-重复使用的操作步骤可以整理成 `SKILL.md`，外部工具可以通过 MCP 接入。两者都能在桌面端「设置 → 扩展能力」中管理。
+把复盘测试失败时常用的检查步骤写进 `SKILL.md`，也可以通过 MCP 接入已有工具。在「设置 → 扩展能力」中统一管理。
 
 - 按需加载 — 先提供技能名称和适用场景，匹配后通过 `skill_read` 读取正文。项目级技能优先于用户级同名技能。
-- 技能学习 — 从已完成的任务中提炼候选做法，在 CLI 用 `/skill-candidates` 查看，人工审核后发布。
-- 统一导入 — 预览逐项显示 MCP 工具权限。服务在 JSON 中指定的 `permission` 优先，未指定时沿用所选默认值，初始为「需要审批」。
-- 批量安装 — 写入前检查重名和停用项。写入失败时清理本批新增的技能，保留原有内容。
-
-操作步骤见[统一导入与权限核对](docs/workspace-guide.md#统一导入与权限核对)、[编写报告核对技能](docs/workspace-guide.md#编写报告核对技能)与[MCP 配置](docs/sandbox.md#添加-mcp-服务)。
-
-### 🛡️ 工具权限与执行记录
-
-每次调用都遵循当前任务的权限规则。历史偏好用于理解任务，涉及文件读写、桌面输入和外部服务时，分别检查本次授权。
-
-- 操作审批 — 需要审批的调用会展示操作内容，用户可在独立审批窗口中决定是否放行。
+- 技能学习 — 从已完成的任务中提取候选做法，用 CLI 的 `/skill-candidates` 查看，人工审核后发布。
+- 导入与审批 — 导入前逐项预览权限。MCP 服务显式指定的 `permission` 优先，未指定时沿用所选默认值，初始为「需要审批」。涉及实际操作时，工具仍按本次授权执行。
 - 进程隔离 — Windows 受限 Shell 和隔离模式的本地 stdio MCP 使用 AppContainer 与 Job Object。显式信任的宿主模式使用当前用户权限。
-- 个人连接 — 在桌面主窗口指定文件或邮件并设置授权期限。文件连接读取属性，Gmail 申请邮箱级元数据权限，依据所选会话的邮件头核对回复。手动核对结果保留在本机。
-- 执行追踪 — 在「执行详情」中查看模型步骤、工具调用和上下文用量。CLI 可用 `/trace <Run ID>` 查看对应轨迹。
 
-会话和运行记录保存在本机。模型请求会将选入上下文的内容发送到配置的模型端点。向量检索和联网工具按各自配置访问外部服务。详见[沙箱范围](docs/sandbox.md)与[个人连接授权](docs/personal-agent.md#使用个人连接)。
+详见[扩展导入](docs/workspace-guide.md#统一导入与权限核对)、[技能示例](docs/workspace-guide.md#编写报告核对技能)与[沙箱范围](docs/sandbox.md)。
+
+### 🛡️ 中断恢复与交付核验
+
+让助手把面试复盘写入文件后，即使程序中断，也能先查清上一次写入有没有生效，再决定从哪里继续。
+
+- 断点恢复 — 模型请求前和工具调用前后保存检查点。恢复时创建后继 Run，通过 SQLite 事务避免同一断点被重复恢复。
+- 操作回执 — 已派发的写入缺少回执时，先核对工作区版本和托管记录。外部系统缺少可查询记录或幂等依据时，保留待核实状态。
+- 交付核验 — 按已确认的要求检查文件是否新建、文本是否匹配、CSV 单列整数合计是否正确，以及本机发布副本是否对应最终版本。依赖的源文件换版时，相关交付物可标为待复核。
+- 桌面输入 — 写入后回读目标控件。窗口或控件身份变化、无法回读时，保留待核实状态。
+
+`completed` 表示本轮执行结束。`verification` 单独记录各项交付要求已满足、未满足或待核实。详见[从断点继续](docs/workspace-guide.md#从断点继续)与[交付核验](docs/runtime-verification.md)。
 
 ## 组件职责
 
 | 组件 | 职责 |
 | :--- | :--- |
-| [Electron / React 工作区](desktop/src/) | 提交任务、确认交付条件、展示审批请求和核验明细 |
+| [Electron / React 工作区](desktop/src/) | 在原对话提交任务、展示协作进度、回复与交付结果 |
 | [FastAPI Host](backend/app/server/) / [CLI](backend/app/models/chat.py) | 分别提供本机 WebSocket 接口和命令行入口 |
 | [ConversationService](backend/app/conversation/service.py) | 读取会话历史和摘要，接收手动输入与定时任务，保存本轮对话 |
 | [AutomationScheduler](backend/app/automation/scheduler.py) | 计算下次触发时间，到点向目标会话投递任务 |
@@ -183,36 +185,33 @@ sequenceDiagram
 | [RunManager](backend/app/run/manager.py) | 创建、查询、暂停、取消和恢复一次执行 |
 | [AgentRuntime / AgentLoop](backend/app/agent/) | 组装上下文、请求模型、调度工具调用并保存检查点 |
 | [ContextManager](backend/app/context/) / [MemoryManager](backend/app/memory/) | 管理请求预算、滚动摘要和跨会话记忆 |
+| [PreferenceService](backend/app/memory/preferences/service.py) | 核对独立选择和纠正记录，判断本次请求能否参考个人习惯 |
 | [Skills](backend/app/skills/) / [MCP](backend/app/mcp/) | 发现技能、按需加载操作规范并接入外部工具 |
-| [子 Agent 调度器](backend/app/delegation/) | 管理独立子会话、后台作业、收件箱和定向投递 |
+| [Supervisor](backend/app/delegation/) | 管理子会话、后台作业、收件箱和定向投递 |
 | [Checkpoint](backend/app/checkpoint/) / [Trace](backend/app/trace/) | 保存恢复点、操作回执、请求用量和执行事件 |
-| [DeliverySession](backend/app/verification/session.py) / [Artifact](backend/app/artifact/) | 记录交付条件、复算业务结果、核对文件与托管副本 |
+| [DeliverySession](backend/app/verification/session.py) / [Artifact](backend/app/artifact/) | 记录交付条件、复算指定列的合计、核对文件与本机副本 |
 
 ## 评测与证据边界
 
-[调度恢复、条件跟进与交付依赖](docs/evaluation-results.md#调度恢复条件跟进与交付依赖)覆盖同库竞争、进程中断、改约、撤权、丢回执与源表换版。Gmail 使用模拟接口。
+[桌面会话实测](docs/evaluation-results.md#桌面会话实测)用本机模型和合成材料检查协作写作、连续读取和个人选择。上面的两轮演示验证了分工与追问。另一次测试把开始时间推迟到 20:00，模型算对了剩余的 20 分钟，却给出了相互重叠的时段。调整日程后仍需核对起止时间。
 
-[持续委托与日常偏好](docs/evaluation-results.md#持续委托与日常偏好)通过桌面协议复测重启续查、临期额度和跨会话纠正。[桌面会话实测](docs/evaluation-results.md#桌面会话实测)使用本机模型和合成材料，检查协作写作、连续读取和偏好撤回。
+[上下文预算](docs/context-budget.md)以多次读取后能否答对原始问题为准，同时记录请求用量和成本。[记忆召回](docs/memory-fusion-evaluation.md)与[习惯学习](docs/evaluation-results.md#持续委托与日常偏好)分别检查跨会话检索、选择纠正和撤回。个人偏好使用模拟选择历史，长期使用能节省多少次重复说明仍需真实用户数据。
 
-[调度、交付与导入回归](docs/evaluation-results.md#调度交付与导入回归)覆盖重启后恢复计划、投递失败后的下一次执行、中文路径回读和混合导入失败重试。
+[离线回归](backend/tests/README.md)使用临时工作区、固定模型响应和模拟服务。[故障注入](https://github.com/Tassel9/TaskMind/issues/2)与[调度恢复测试](docs/evaluation-results.md#调度恢复条件跟进与交付依赖)在进程退出、授权撤销或回执丢失后，核对实际写入、投递和提醒次数。Gmail 连接通过了模拟接口验证，真实账号待验证。
 
-[离线回归](backend/tests/README.md)使用临时工作区、固定模型响应和模拟服务，检查权限、任务状态与文件结果。[故障注入测试](https://github.com/Tassel9/TaskMind/issues/2)在操作生效后中断进程，恢复后核对写入和发布的实际次数。Gmail 连接使用模拟 Google 接口验证，真实账号接入待验证。
-
-真实模型评测使用合成任务，按模型版本、输入材料和工具预算分别比较。[上下文预算](docs/context-budget.md)检查多次读取能否保留关键证据，[融合记忆](docs/memory-fusion-evaluation.md)分别检查并发写入和跨会话召回，[子 Agent 通信](docs/subagent-communication.md)区分已有接收会话与临时创建会话的开销。
-
-各组数据、失败样例和历史版本见[评测结果与原始记录](docs/evaluation-results.md)。模型费用按实验当时的价格估算。可选策略的启用条件、复测和回退方式见[自适应 Harness](docs/adaptive-harness.md)。
+各组模型、数据、失败样例和费用见[评测结果与原始记录](docs/evaluation-results.md)。[扩展导入与交付回归](docs/evaluation-results.md#调度交付与导入回归)、[子 Agent 通信](docs/subagent-communication.md#四阶段实测)与[可选执行策略](docs/adaptive-harness.md)按各自记录的版本和配置复测。
 
 ## 技术栈
 
 | 层次 | 技术 | 用途 |
 | :--- | :--- | :--- |
-| 应用与接口 | Python、FastAPI、Pydantic、AsyncIO | 会话与运行管理、请求校验和事件推送 |
+| 应用与接口 | Python 3.12、FastAPI、Pydantic、AsyncIO | 会话与运行管理、请求校验和事件推送 |
 | 模型 | DeepSeek、Qwen、OpenAI、Anthropic | 模型推理、工具调用、对话摘要和记忆整理 |
-| Agent 执行 | AgentLoop、Skills、MCP | 执行任务、加载操作规范、调用本地和外部工具 |
-| 存储与检索 | SQLite、FTS5、向量检索、RRF | 会话与检查点持久化、记忆检索与排序 |
+| Agent 执行 | AgentLoop、Supervisor、Skills、MCP | 管理模型循环、并行委派与工具调用 |
+| 存储与检索 | SQLite、FTS5、可选向量检索与 RRF | 会话与检查点持久化、记忆检索与排序 |
 | 定时任务 | APScheduler | 单次和周期任务调度 |
 | Windows 集成 | AppContainer、Job Object、UI Automation | 限制子进程、操作桌面控件和回读输入 |
-| 桌面端 | Electron、React、TypeScript、Vite | 本地工作区、独立审批窗口和交付物预览 |
+| 桌面端 | Electron 33、React 18、TypeScript、Vite | 本地工作区、独立审批窗口和交付物预览 |
 
 <a name="快速开始"></a>
 
@@ -238,11 +237,15 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m app --setup
 ```
 
-选择提供商，确认模型名称和 API 地址，输入密钥并保存。以 DeepSeek 为例，默认模型名为 `deepseek-flash`。向导将密钥保存在 Windows 凭据管理器中。
+首次配置时向导默认选择 OpenAI。使用 DeepSeek 可输入 `deepseek`，默认模型为 `deepseek-flash`。确认模型名称和 API 地址，输入密钥并保存。密钥由 Windows 凭据管理器保管。
+
+看到「立即测试连接？」时，按回车会向所选模型发送一次真实请求，可能产生费用。输入 `n` 跳过。
 
 看到「现在进入 TaskMind？」时，**桌面端用户输入 `n`，继续第 2 步**。使用 CLI 可以直接按回车进入对话，常用命令见第 4 步。
 
-也可以跳过向导，按[配置示例](backend/.env.example)填写 `backend/.env`。已保存的模型设置及对应凭据优先，其次是进程环境变量和 `.env`。OpenAI 默认使用 Responses API，接入只支持 Chat Completions 的端点时设置 `OPENAI_API_STYLE=chat_completions`。完整字段见[模型配置](backend/app/models/config.py)。
+也可以跳过向导，按[配置示例](backend/.env.example)填写 `backend/.env`。已保存的模型设置及对应凭据优先，其次是进程环境变量和 `.env`。OpenAI 默认使用 Responses API，接入只支持 Chat Completions 的端点时，可在「设置 → 模型 → API 格式」中选择对应格式，保存后重启后端。使用环境配置时设置 `OPENAI_API_STYLE=chat_completions`。完整字段见[模型配置](backend/app/models/config.py)。
+
+会话和执行记录保存在本机。选入上下文的内容会发送到所配置的模型端点。向量检索和联网工具按各自配置访问外部服务。
 
 ### 2. 启动本地服务
 
@@ -270,23 +273,30 @@ npm ci
 npm run electron:dev
 ```
 
+**试一轮模拟面试**
+
+点击「新建任务」，保持普通模式，复制下面的消息即可复现[项目预览](#项目预览)里的操作。
+
+> 我是 28 届，正在准备 Java 后端实习。帮我写个今晚的时间表，再独立检查有没有冲突。<br>
+> 今晚 19:00 到 21:00，先花 40 分钟整理明早组会的实验图，再用 50 分钟复习 Redis，剩下时间给 TaskMind 补测试。用编号列表就行。
+
+等第一轮结束，在原对话追问。
+
+> 第二段改成模拟面试吧。围绕原定的复习主题出一道 Java 后端实习面试题，只给题目，等我回答。
+
+默认设置下，第一轮可以展开分工记录。第二轮的题目应围绕 Redis，具体问题随模型而变。
+
+**让 TaskMind 到点再看一眼组会材料**
+
+在「设置 → 连接」里指定工作区文件 `组会/实验图.png`，勾选「允许后续跟进在后台核对」，[设置一次条件提醒](docs/personal-agent.md#设置一次条件提醒)。选择未来的核对时间和补查期限，确认后保持本地后端运行。到点时文件已经存在且非空，跟进就会静默结束。想查看结果，可打开「自动化 → 条件跟进」。
+
 <a name="第一个任务"></a>
 
-**验证第一个任务**
+**可选练习 · 核验本地文件**
 
-在仓库根目录创建 `workspace/` 文件夹（已有则沿用）。确认其中没有同名的 `sales.csv` 和 `report.md`，再新建 UTF-8 文件 `workspace/sales.csv`。
+[销售表任务](docs/runtime-verification.md#从销售表到已核对的报告)演示如何独立核对计算结果。在仓库根目录创建 `workspace/`（已有则沿用），确认没有同名的 `sales.csv` 和 `report.md`。用 UTF-8 新建 `sales.csv`，三行依次为 `amount`、`10`、`20`。
 
-```csv
-amount
-10
-20
-```
-
-在桌面端点击「新建任务」，保持普通模式，直接发送以下请求。
-
-> 请汇总 sales.csv 的 amount 列，按“合计=整数”格式在根目录新建 report.md，并发布该文件。
-
-选择「重算 CSV 单列整数合计」，核对文件和列名后点击「授权读取并发送」。打开 `workspace/report.md` 应看到一行 `合计=30`。在交付卡片中按[项目预览](#项目预览)核对输入版本、输出文件、整数合计和发布副本。
+在新会话[输入汇总要求](docs/images/taskmind-workspace.png)，选择「重算 CSV 单列整数合计」，[确认文件和列名](docs/images/taskmind-review.png)后点击「授权读取并发送」。`report.md` 应显示 `合计=30`。展开[交付卡片](docs/images/taskmind-delivery.png)可核对输入版本和本机副本。单次授权只对本次任务生效。
 
 ### 4. 使用 CLI 独立运行
 
@@ -298,6 +308,8 @@ CLI 在进程内启动运行时。完成第 1 步后，先停止使用同一数�
 
 输入 `/new` 新建会话，`/sessions` 查看历史，`/runs` 查看执行记录。用 `/checkpoints` 找到检查点，`/run recover <Run ID>` 恢复中断的运行。完整命令见 `/help`。
 
+CLI 默认关闭子 Agent。要启用自主委派，可在启动前的 PowerShell 窗口设置 `$env:TASKMIND_SUBAGENTS = '1'`。要试用融合记忆，可在启动对应后端前设置 `$env:TASKMIND_FUSION_MEMORY = '1'`。桌面端已保存的协作方式优先于环境变量。
+
 ## 目录结构
 
 ```text
@@ -306,10 +318,10 @@ TaskMind
 │   ├── app/
 │   │   ├── conversation/、run/、task/     # 会话、执行与跨轮任务
 │   │   ├── agent/、models/、context/      # Agent 循环、模型适配与上下文
-│   │   ├── memory/、skills/、mcp/         # 记忆、技能和扩展
+│   │   ├── memory/、skills/、mcp/         # 长期记忆、习惯学习与工具扩展
 │   │   ├── tools/、approval/、sandbox/    # 工具、审批与隔离
-│   │   ├── automation/、delegation/       # 定时任务与子 Agent
-│   │   ├── mandate/、connectors/          # 条件跟进与授权核对
+│   │   ├── automation/、delegation/       # 定时任务与多 Agent 协作
+│   │   ├── mandate/、connectors/          # 持续委托与个人连接
 │   │   ├── checkpoint/、trace/            # 断点、回执与执行记录
 │   │   ├── verification/、artifact/        # 交付核验与本机副本
 │   │   └── server/                        # FastAPI 与 WebSocket RPC
@@ -325,15 +337,17 @@ TaskMind
 
 ## 本地回归
 
-完成依赖安装后，在仓库根目录执行以下命令。
+完成依赖安装后，在仓库根目录运行这组离线测试。
 
 ```powershell
 Push-Location backend
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -q tests/offline/verification/test_csv_sum.py tests/offline/checkpoint/test_operation_recovery.py
-.\.venv\Scripts\python.exe -m pytest -q tests/offline/automation/test_automation.py tests/offline/verification/test_delivery_paths.py
-.\.venv\Scripts\python.exe -m pytest -q tests/offline/automation/test_claims.py tests/offline/run/test_ownership.py tests/offline/mandate tests/offline/server/test_mandate_integration.py tests/offline/task/test_dependencies.py
-.\.venv\Scripts\python.exe -m pytest -q tests/offline/extensions/test_extensions_rpc.py tests/offline/extensions/test_import_batch.py
+.\.venv\Scripts\python.exe -m pytest -q `
+  tests/offline/server/test_subagent_desktop.py `
+  tests/offline/server/test_preference_integration.py `
+  tests/offline/server/test_desktop_context_budget.py `
+  tests/offline/verification/test_csv_sum.py `
+  tests/offline/run/test_run_manager.py
 Pop-Location
 
 Push-Location desktop
@@ -342,6 +356,6 @@ npm run build
 Pop-Location
 ```
 
-后端示例覆盖 CSV 合计、输入版本变化、禁止发布、中断恢复、计划调度、中文路径和批量导入。完整离线回归可在 `backend` 目录运行 `.\.venv\Scripts\python.exe -m pytest`，Windows 下部分用例需要创建符号链接的权限。桌面端构建包含类型检查、Vite 打包和 Electron 编译。
+后端示例覆盖桌面会话分工、偏好学习与撤回、工具结果预算、文件核验和运行管理。完整离线回归可在 `backend` 目录运行 `.\.venv\Scripts\python.exe -m pytest`，Windows 下部分用例需要创建符号链接的权限。桌面端构建包含类型检查、Vite 打包和 Electron 编译。
 
 [后端测试指南](backend/tests/README.md)列出了单独调用真实模型的评测命令，运行时会产生 API 费用。自动化检查见 [CI 配置](.github/workflows/ci.yml)。
