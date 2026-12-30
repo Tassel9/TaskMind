@@ -6,7 +6,7 @@ import { ArrowUp, ChevronDown, ClipboardCheck, ListPlus, Pause, Play, SlidersHor
 
 import { suggestDelivery, type DeliveryDraft } from '../agent/deliveryDraft'
 import { profileEdit, type ProfileEdit } from '../agent/profileEdit'
-import { splitCapabilities, withCapabilities } from '../agent/slash'
+import { splitCapabilities, withCapabilities, type Capability } from '../agent/slash'
 import { useBusyEnter } from '../stores/busyEnter'
 import CommandPalette, { type ComposerCommand } from './CommandPalette'
 import { useAttachments } from './Attachments'
@@ -39,7 +39,7 @@ export interface ComposerProps {
   onFilesChange?: (files: File[]) => void
   modelPicker?: ReactNode
   onOpenModel?: () => void
-  onOpenExtensions?: () => void
+  onOpenExtensions?: (kind?: Capability['kind']) => void
   /** 轻量 Command palette 项（CtrlK）。 */
   commands?: ComposerCommand[]
 }

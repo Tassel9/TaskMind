@@ -42,6 +42,7 @@ beforeEach(async () => {
         tools: [{ name: 'mcp__rail__search', server: 'rail', description: '查询车次', permission: 'allowed' }],
         mcp_error: false,
       }
+      case 'extension.list': return { skills: [], skill_diagnostics: [], mcp: { config_path: 'mcp.json', servers: [] } }
       case 'conversation.create': return { conversation: { id: 'c1', title: '出行' } }
       case 'conversation.send': return new Promise(() => {})
       case 'conversation.get': return { conversation: { id: 'c1', title: '出行' }, messages: [] }
@@ -92,6 +93,17 @@ it('斜杠菜单打开已有文件和模型控件，切换模式保留草稿，�
     model_selection: local, content: '/skill trip /mcp mcp__rail__search 比价',
   }), { timeoutMs: 0 }))
   expect(screen.queryByLabelText('移除 trip')).toBeNull()
+})
+
+it.each([
+  ['/mcp', '添加或检查 MCP 服务', '尚未添加 MCP 服务'],
+  ['/skill', '安装或启用技能', '尚未安装技能'],
+])('从 %s 未匹配提示直达对应的扩展管理标签', async (command, action, title) => {
+  type(command + ' 未匹配')
+  fireEvent.click(await screen.findByRole('option', { name: new RegExp(action) }))
+  await screen.findByText(title)
+  expect(screen.getByRole('button', { name: '扩展能力' }).getAttribute('aria-pressed')).toBe('true')
+  expect(call.mock.calls.some(([method]) => method === 'conversation.send')).toBe(false)
 })
 
 it('本机选择和思考深度随首条消息送往主 Agent，随后记在新会话', async () => {

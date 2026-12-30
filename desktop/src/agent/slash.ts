@@ -32,9 +32,11 @@ export interface SlashToken {
 
 /** Only the token ending at the caret participates. Leave URLs, ratios and paths alone. */
 export function slashAt(text: string, caret: number): SlashToken | undefined {
-  const match = /(?:^|[\s，。！？、；：（“「(,!?])(\/(?:(skill|mcp)(?:[ \t]+|:))?([\p{L}\p{N}_.-]*))$/iu.exec(text.slice(0, caret))
+  const match = /(?:^|[\s，。！？、；：（“「(,!?])(\/(?:(skill|mcp|技能|工具)(?:[ \t]+|[:：]|$))?([\p{L}\p{N}_.-]*))$/iu.exec(text.slice(0, caret))
   if (!match || /[\\/\p{L}\p{N}_.-]/u.test(text[caret] ?? '')) return
-  const kind = match[2]?.toLowerCase() as SlashToken['kind']
+  const category = match[2]?.toLowerCase()
+  const kind = category === '技能' || category === 'skill' ? 'skill'
+    : category === '工具' || category === 'mcp' ? 'mcp' : undefined
   return { start: caret - match[1].length, end: caret, kind, query: match[3].toLowerCase() }
 }
 

@@ -13,10 +13,10 @@ import { ErrorState } from '../components/PageStates'
 import { PageShell } from '../components/PageShell'
 import { useBusyEnter } from '../stores/busyEnter'
 
-export type SettingsSection = 'general' | 'models' | 'connections' | 'extensions' | 'advanced'
+export type SettingsSection = 'general' | 'models' | 'connections' | 'extensions' | 'advanced' | 'mcp'
 
 export default function SettingsPage({ initialSection = 'general' }: { initialSection?: SettingsSection }): React.JSX.Element {
-  const [section, setSection] = useState<SettingsSection>(initialSection)
+  const [section, setSection] = useState<SettingsSection>(initialSection === 'mcp' ? 'extensions' : initialSection)
 
   const infoQuery = useQuery({
     queryKey: ['system-info'],
@@ -67,7 +67,7 @@ export default function SettingsPage({ initialSection = 'general' }: { initialSe
             </div>
           )}
           {section === 'connections' ? <ConnectionsSettings /> : null}
-          {section === 'extensions' ? <ExtensionsSettings /> : null}
+          {section === 'extensions' ? <ExtensionsSettings initialTab={initialSection === 'mcp' ? 'mcp' : 'skills'} /> : null}
           {section === 'models' ? <ModelSettingsPanel /> : null}
           {section === 'general' ? (
             <div className="settings-general">

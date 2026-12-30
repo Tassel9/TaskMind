@@ -34,8 +34,8 @@ import './ExtensionsSettings.css'
 
 type ExtensionTab = 'skills' | 'mcp'
 
-export default function ExtensionsSettings(): React.JSX.Element {
-  const [tab, setTab] = useState<ExtensionTab>('skills')
+export default function ExtensionsSettings({ initialTab = 'skills' }: { initialTab?: ExtensionTab }): React.JSX.Element {
+  const [tab, setTab] = useState<ExtensionTab>(initialTab)
   const [showAdd, setShowAdd] = useState(false)
   const [showImporter, setShowImporter] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<

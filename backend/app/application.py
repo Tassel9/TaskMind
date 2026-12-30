@@ -129,6 +129,7 @@ from app.skills.discovery import (
     DEFAULT_PROJECT_SKILLS_DIR,
     DEFAULT_USER_SKILLS_DIR,
 )
+from app.skills.presets import install_presets
 from app.task import (
     DEFAULT_TASKS_DIR,
     FileTaskStore,
@@ -246,6 +247,7 @@ class Application:
         memory_dir: str | Path | None = None,
         skills_user_dir: str | Path | None = None,
         skills_project_dir: str | Path | None = None,
+        install_skill_presets: bool = False,
         max_steps: int = 12,
         max_tool_rounds: int = 15,
         max_output_tokens: int | None = None,
@@ -290,6 +292,7 @@ class Application:
             if skills_project_dir is not None
             else None
         )
+        self._install_skill_presets = install_skill_presets
         # ``None`` 表示使用产品默认提示词；空字符串仍保留为显式关闭入口。
         self.system_prompt = (
             DEFAULT_SYSTEM_PROMPT if system_prompt is None else system_prompt
@@ -519,6 +522,8 @@ class Application:
             project_dir=self.skills_project_dir or DEFAULT_PROJECT_SKILLS_DIR,
         )
         await skill_store.initialize()
+        if self._install_skill_presets:
+            await install_presets(skill_store)
         register_skill_tools(tool_registry, skill_store)
         skill_settings = SkillSettings()
         skill_context_provider = SkillContextProvider(

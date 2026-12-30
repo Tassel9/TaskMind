@@ -179,6 +179,7 @@ def make_app(tmp_path):
         blocking: bool = False,
         response_text: str = "已完成",
         responses: Sequence[ModelResponse | Exception] | None = None,
+        install_skill_presets: bool = False,
     ):
         config = ProviderConfig(
             provider="fake",
@@ -204,6 +205,7 @@ def make_app(tmp_path):
             memory_dir=tmp_path / "memory",
             skills_user_dir=tmp_path / "skills-user",
             skills_project_dir=tmp_path / "skills-project",
+            install_skill_presets=install_skill_presets,
             registry=registry,
             memory_reflection_config=MemoryReflectionConfig(
                 _env_file=None, enabled=False

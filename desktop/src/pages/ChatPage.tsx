@@ -42,7 +42,7 @@ interface ChatProps {
   onOpenRun: (id: string) => void
   drafts: Drafts
   setDrafts: Dispatch<SetStateAction<Drafts>>
-  onSettings?: (section: 'models' | 'extensions') => void
+  onSettings?: (section: 'models' | 'extensions' | 'mcp') => void
 }
 
 export default function ChatPage(props: ChatProps): React.JSX.Element {
@@ -367,7 +367,7 @@ function ConversationPane({
               } : undefined}
               mode={mode} onModeChange={setMode} commands={commands}
               onOpenModel={models.choices ? () => models.setMenu('model') : undefined}
-              onOpenExtensions={() => onSettings ? onSettings('extensions') : onNavigate('settings')}
+              onOpenExtensions={kind => onSettings ? onSettings(kind === 'mcp' ? 'mcp' : 'extensions') : onNavigate('settings')}
               workspaceRoot={workspace?.current.root} files={draft.files} onFilesChange={setFiles}
               modelPicker={<ChatModelPicker state={models} disabled={queue.busy || loading}
                 running={running} openSettings={() => onSettings ? onSettings('models') : onNavigate('settings')} />}

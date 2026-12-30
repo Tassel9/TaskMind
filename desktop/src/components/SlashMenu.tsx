@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 
 import { listExtensionCommands, type ExtensionCommands } from '../api/extensions'
+import { RpcError, RpcErrorCode } from '../rpc/errors'
 import { useEventsStore } from '../stores/events'
 import { capabilityKey, matchScore, slashAt, withCapabilities, type Capability, type SlashToken } from '../agent/slash'
 import './SlashMenu.css'
@@ -20,7 +21,7 @@ interface SlashProps {
   pickFile?: () => void
   togglePlan?: () => void
   openModel?: () => void
-  openExtensions?: () => void
+  openExtensions?: (kind?: Capability['kind']) => void
   newChat?: () => void
   artifacts?: () => void
 }
@@ -32,6 +33,7 @@ interface Entry {
   description: string
   icon: LucideIcon
   run: () => void
+  available?: number
   capability?: Capability
   approval?: boolean
 }
@@ -109,7 +111,7 @@ function SlashPanel({ input, id, rows, active, highlight, status }: {
   return createPortal(
     <div className="slash-menu" role="listbox" aria-label="快捷指令与扩展" ref={panel} id={id}
       onMouseDown={event => event.preventDefault()}>
-      {rows.map(({ group, icon: Icon, label, alias, description, approval, run }, index) =>
+      {rows.map(({ group, icon: Icon, label, alias, available, description, approval, run }, index) =>
         <div key={index} role="presentation">
           {group !== rows[index - 1]?.group && <div className="slash-group">{group}</div>}
           <button type="button" tabIndex={-1} role="option" id={id + '-' + index}
@@ -118,6 +120,7 @@ function SlashPanel({ input, id, rows, active, highlight, status }: {
             <Icon size={16} strokeWidth={1.65} aria-hidden />
             <span className="slash-name">{label}</span>
             <span className="slash-alias">{alias}</span>
+            {available !== undefined && <span className="slash-alias">{available} 个可用</span>}
             {approval && <span className="slash-approval"><ShieldCheck size={13} />需审批</span>}
             <span className="slash-description">{description}</span>
           </button>
@@ -132,7 +135,8 @@ export function useSlashMenu(props: SlashProps) {
   const id = useId()
   const [token, setToken] = useState<SlashToken>()
   const [index, setIndex] = useState(0)
-  const [catalog, setCatalog] = useState<ExtensionCommands | null>()
+  const [result, setResult] = useState<ExtensionCommands | 'outdated' | 'failed'>()
+  const catalog = typeof result === 'object' ? result : undefined
   const [retry, setRetry] = useState(0)
   const connected = useEventsStore(state => state.connected)
   const cursor = useRef<number>()
@@ -141,12 +145,15 @@ export function useSlashMenu(props: SlashProps) {
 
   // Fetch once per opening, never on each keystroke or for an ordinary message.
   useEffect(() => {
-    setCatalog(undefined)
+    setResult(undefined)
     if (!lookup) return
     let live = true
     void listExtensionCommands().then(
-      data => { if (live) setCatalog(data) },
-      () => { if (live) setCatalog(null) },
+      data => { if (live) setResult(data) },
+      error => {
+        if (live) setResult(error instanceof RpcError && error.code === RpcErrorCode.MethodNotFound
+          ? 'outdated' : 'failed')
+      },
     )
     return () => { live = false }
   }, [lookup, retry])
@@ -206,8 +213,18 @@ export function useSlashMenu(props: SlashProps) {
         // 在已有正文前筛选时，避免把光标右侧的单词提前认作已提交的技能名。
         const separator = token.end < text.length ? ':' : ' '
         entries.push(
-          { group: '添加', label: '技能', alias: 'skill', description: '选择本轮使用的技能', icon: Sparkles, run: () => replace('/skill' + separator) },
-          { group: '添加', label: 'MCP 工具', alias: 'mcp', description: '选择已连接的工具', icon: Plug, run: () => replace('/mcp' + separator) },
+          {
+            group: '添加', label: '技能', alias: 'skill', icon: Sparkles, available: catalog?.skills.length,
+            description: catalog?.skills.length === 0 ? '安装或启用技能' : '按名称或用途选择技能',
+            run: () => replace('/skill' + separator),
+          },
+          {
+            group: '添加', label: 'MCP 工具', alias: 'mcp', icon: Plug,
+            available: catalog?.mcp_error ? undefined : catalog?.tools.length,
+            description: catalog?.mcp_error ? '无法读取 MCP 配置'
+              : catalog?.tools.length === 0 ? '添加或检查 MCP 服务' : '选择已连接的工具',
+            run: () => replace('/mcp' + separator),
+          },
         )
       }
       action('添加', '计划', 'plan', planning ? '退出规划模式' : '进入规划模式', ListChecks, togglePlan)
@@ -231,20 +248,24 @@ export function useSlashMenu(props: SlashProps) {
   const rows = query ? entries.map(entry => ({ entry, rank: score(entry) }))
     .filter(row => Number.isFinite(row.rank)).sort((a, b) => a.rank - b.rank).map(row => row.entry) : entries
   let status = ''
-  if (planning && (token?.kind || ['skill', 'mcp', '技能'].includes(query))) {
+  if (planning && token?.kind) {
     status = '切换到普通模式后可使用技能和 MCP 工具'
   } else if (!connected && token?.kind) {
     status = '本地服务已断开，重连后将刷新扩展'
-  } else if (lookup && catalog === undefined) {
+  } else if (lookup && result === undefined) {
     status = '正在读取可用扩展…'
-  } else if (lookup && catalog === null) {
+  } else if (lookup && result === 'outdated') {
+    status = '本地服务版本过旧，请退出旧服务并启动新版 TaskMind。'
+  } else if (lookup && result === 'failed') {
     rows.push({ group: '扩展', label: '重新加载', alias: 'retry', icon: RefreshCw,
       description: '读取技能和 MCP 工具失败', run: () => setRetry(value => value + 1) })
   } else if (token?.kind && !rows.length) {
-    status = query ? '没有匹配的扩展' : token.kind === 'skill' ? '暂无可用技能'
-      : catalog?.mcp_error ? '无法读取 MCP 配置' : '暂无已连接的 MCP 工具'
-    if (openExtensions) rows.push({ group: '扩展', label: '扩展管理', alias: 'extensions', icon: Puzzle,
-      description: '安装或管理技能和 MCP 服务', run: () => { replace(); openExtensions() } })
+    const skill = token.kind === 'skill'
+    status = !skill && catalog?.mcp_error ? '无法读取 MCP 配置'
+      : query && entries.length ? '没有匹配的扩展'
+      : skill ? '暂无可用技能' : '暂无可用工具。添加或修改 MCP 服务后，请重启本地服务。'
+    if (openExtensions) rows.push({ group: skill ? '技能' : 'MCP 工具', label: '扩展管理', alias: 'extensions', icon: Puzzle,
+      description: skill ? '安装或启用技能' : '添加或检查 MCP 服务', run: () => { replace(); openExtensions(token.kind) } })
   }
   const open = !!token && !disabled && !!(rows.length || status)
   const active = Math.min(index, rows.length - 1)

@@ -45,6 +45,10 @@ def _application_kwargs(args: argparse.Namespace) -> dict[str, object]:
     from app.computer import build_computer
 
     application_kwargs: dict[str, object] = {}
+    # 桌面切换工作区会单独指定项目库，但各工作区共用用户技能。
+    # 手动指定 --database 的隔离 Host 不改写用户目录。
+    if not args.database and args.host in {"127.0.0.1", "localhost"}:
+        application_kwargs["install_skill_presets"] = True
     if args.database:
         application_kwargs["database"] = args.database
     if args.mcp_config:

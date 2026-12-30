@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useEventsStore } from '../stores/events'
+import { RpcError, RpcErrorCode } from '../rpc/errors'
 import { slashAt, splitCapabilities } from '../agent/slash'
 import Composer from './Composer'
 import MessageList from './MessageList'
@@ -54,6 +55,8 @@ it('按需读取一次目录，键盘跨组循环，按 Tab 选中 Skill，鼠�
   expect(call).not.toHaveBeenCalled()
   type('请汇总 /')
   await menu().findByText('weekly-report')
+  expect(menu().getByRole('option', { name: /技能 skill 2 个可用/ })).toBeTruthy()
+  expect(menu().getByRole('option', { name: /MCP 工具 mcp 2 个可用/ })).toBeTruthy()
   expect(call).toHaveBeenCalledWith('extension.commands', {})
   press('ArrowUp')
   expect(menu().getByRole('option', { selected: true }).textContent).toContain('需审批')
@@ -76,6 +79,43 @@ it('按需读取一次目录，键盘跨组循环，按 Tab 选中 Skill，鼠�
   expect(input().value).toBe('请汇总 ')
   press('Enter')
   expect(send).toHaveBeenCalledWith('/skill weekly-report /mcp mcp__docs__read 请汇总', undefined, undefined)
+})
+
+it('分类名无需尾随空格，直接显示可选项，可用中文搜索用途', async () => {
+  render(<Composer disabled={false} onSend={send} />)
+  type('/skill')
+  await menu().findByText('weekly-report')
+  expect(menu().getAllByRole('option')).toHaveLength(2)
+  expect(menu().getByRole('option', { selected: true }).textContent).toContain('weekly-report')
+  type('/技能 检查')
+  expect(menu().getAllByRole('option')).toHaveLength(1)
+  press('Tab')
+  expect(screen.getByLabelText('移除 review')).toBeTruthy()
+  type('/mcp')
+  await menu().findByText('read')
+  expect(menu().getAllByRole('option')).toHaveLength(2)
+  expect(menu().getByRole('option', { selected: true }).textContent).toContain('read')
+  type('/工具：编辑')
+  expect(menu().getAllByRole('option')).toHaveLength(1)
+  press('Enter')
+  expect(screen.getByLabelText('移除 docs · edit')).toBeTruthy()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('MCP 目录为空时展示连接提示，配置出错时显示实际错误', async () => {
+  const manage = vi.fn()
+  call.mockResolvedValueOnce({ ...catalog, tools: [] })
+  render(<Composer disabled={false} onSend={send} onOpenExtensions={manage} />)
+  type('/')
+  await menu().findByRole('option', { name: /MCP 工具 mcp 0 个可用/ })
+  type('/mcp')
+  expect(menu().getByText(/重启本地服务/)).toBeTruthy()
+  press('Enter')
+  expect(manage).toHaveBeenCalledWith('mcp')
+  call.mockResolvedValueOnce({ ...catalog, tools: [], mcp_error: true })
+  type('/mcp 搜索')
+  await menu().findByText('无法读取 MCP 配置')
+  expect(send).not.toHaveBeenCalled()
 })
 
 it('插入只替换当前查询，保留光标后的文字，可撤掉标签、Esc 关闭，中文组字不触发选择', async () => {
@@ -142,7 +182,18 @@ it('掉线丢弃迟到的扩展目录，重连重新读取，空目录可直接�
   await menu().findByText('暂无可用技能')
   fireEvent.click(menu().getByText('扩展管理'))
   expect(manage).toHaveBeenCalledOnce()
+  expect(manage).toHaveBeenCalledWith('skill')
   expect(input().value).toBe('')
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('旧版服务缺少扩展接口时提示更新，避免用户反复重试', async () => {
+  call.mockRejectedValueOnce(new RpcError(RpcErrorCode.MethodNotFound, 'extension.commands'))
+  render(<Composer disabled={false} onSend={send} />)
+  type('/skill')
+  await menu().findByText(/本地服务版本过旧/)
+  press('Enter')
+  expect(call).toHaveBeenCalledOnce()
   expect(send).not.toHaveBeenCalled()
 })
 
