@@ -1,5 +1,6 @@
 """每个版本代表一次约定。一次最多发一条，待发记录和事实判断共用一行。"""
 
+from .goal_schema import GOAL_SCHEMA
 from .resources import RESOURCE_SCHEMA
 
 SCHEMA = (
@@ -89,4 +90,5 @@ CREATE TABLE IF NOT EXISTS mandate_activity (
 );
 """
     + RESOURCE_SCHEMA
+    + GOAL_SCHEMA
 )
