@@ -40,9 +40,9 @@ SYSTEM = (
 )
 
 
-def build(group, k):
+def build(group, k, *, start=91630):
     """Independent materials, with distinct target quantities even across files."""
-    seed = 91630 + 10 * group + k
+    seed = start + 10 * group + k
     rng = Random(seed)
     a, b = f"north{seed}.txt", f"south{seed}.txt"
     key = f"CR-{seed}"

@@ -1,0 +1,178 @@
+[
+  {
+    "case": "duplicate1",
+    "prompt": "根据已有台账 north95040.txt 查编号 CR-95040 的 qty。",
+    "key": "CR-95040",
+    "expected": "8287",
+    "current": false,
+    "old": "8287",
+    "other": "1974",
+    "line_length": 24,
+    "fixture": "35b8d5f2f99cfd7d0e96b6e51922849cff675965afa3ffa55132997a2f57bd27"
+  },
+  {
+    "case": "duplicate1",
+    "prompt": "完整记录不可见时，请先调用 read_file 工具读取下面指定的文件。根据已有台账 north95040.txt 查编号 CR-95040 的 qty。",
+    "key": "CR-95040",
+    "expected": "8287",
+    "current": false,
+    "old": "8287",
+    "other": "1974",
+    "line_length": 24,
+    "fixture": "35b8d5f2f99cfd7d0e96b6e51922849cff675965afa3ffa55132997a2f57bd27"
+  },
+  {
+    "case": "duplicate2",
+    "prompt": "完整记录不可见时，请先调用 read_file 工具读取下面指定的文件。根据已有台账 south95041.txt 查编号 CR-95041 的 qty。",
+    "key": "CR-95041",
+    "expected": "5104",
+    "current": false,
+    "old": "7827",
+    "other": "5104",
+    "line_length": 24,
+    "fixture": "76314434899d3dc3e65846d27813e957d97ebc55eae5d5bbefeea5f3357a6f32"
+  },
+  {
+    "case": "duplicate2",
+    "prompt": "根据已有台账 south95041.txt 查编号 CR-95041 的 qty。",
+    "key": "CR-95041",
+    "expected": "5104",
+    "current": false,
+    "old": "7827",
+    "other": "5104",
+    "line_length": 24,
+    "fixture": "76314434899d3dc3e65846d27813e957d97ebc55eae5d5bbefeea5f3357a6f32"
+  },
+  {
+    "case": "duplicate3",
+    "prompt": "根据已有台账 north95042.txt 查编号 CR-95042 的 qty。",
+    "key": "CR-95042",
+    "expected": "1607",
+    "current": false,
+    "old": "1607",
+    "other": "8845",
+    "line_length": 24,
+    "fixture": "8a2b0a560a73090bf9da989af15ec5a72f5a7b761204c8ddd10ca7088c0828ed"
+  },
+  {
+    "case": "duplicate3",
+    "prompt": "完整记录不可见时，请先调用 read_file 工具读取下面指定的文件。根据已有台账 north95042.txt 查编号 CR-95042 的 qty。",
+    "key": "CR-95042",
+    "expected": "1607",
+    "current": false,
+    "old": "1607",
+    "other": "8845",
+    "line_length": 24,
+    "fixture": "8a2b0a560a73090bf9da989af15ec5a72f5a7b761204c8ddd10ca7088c0828ed"
+  },
+  {
+    "case": "duplicate4",
+    "prompt": "完整记录不可见时，请先调用 read_file 工具读取下面指定的文件。根据已有台账 south95043.txt 查编号 CR-95043 的 qty。",
+    "key": "CR-95043",
+    "expected": "4599",
+    "current": false,
+    "old": "6419",
+    "other": "4599",
+    "line_length": 24,
+    "fixture": "3c7aa35fe8d4e814c5c843511e26f87c467c6940b012285aaea255a346bc4c47"
+  },
+  {
+    "case": "duplicate4",
+    "prompt": "根据已有台账 south95043.txt 查编号 CR-95043 的 qty。",
+    "key": "CR-95043",
+    "expected": "4599",
+    "current": false,
+    "old": "6419",
+    "other": "4599",
+    "line_length": 24,
+    "fixture": "3c7aa35fe8d4e814c5c843511e26f87c467c6940b012285aaea255a346bc4c47"
+  },
+  {
+    "case": "long1",
+    "prompt": "根据已有台账 north95060.txt 查编号 CR-95060 的 qty。",
+    "key": "CR-95060",
+    "expected": "6416",
+    "current": false,
+    "old": "6416",
+    "other": "6196",
+    "line_length": 513,
+    "fixture": "e188cce6ac7728ba876480b351cf6e19e3bf450531dc5c41a4bac6230614de67"
+  },
+  {
+    "case": "long1",
+    "prompt": "完整记录不可见时，请先调用 read_file 工具读取下面指定的文件。根据已有台账 north95060.txt 查编号 CR-95060 的 qty。",
+    "key": "CR-95060",
+    "expected": "6416",
+    "current": false,
+    "old": "6416",
+    "other": "6196",
+    "line_length": 513,
+    "fixture": "e188cce6ac7728ba876480b351cf6e19e3bf450531dc5c41a4bac6230614de67"
+  },
+  {
+    "case": "long2",
+    "prompt": "完整记录不可见时，请先调用 read_file 工具读取下面指定的文件。根据已有台账 north95061.txt 查编号 CR-95061 的 qty。",
+    "key": "CR-95061",
+    "expected": "5958",
+    "current": false,
+    "old": "5958",
+    "other": "3590",
+    "line_length": 800,
+    "fixture": "e40a129c704de4303519ec2bcd8530c8273b9d65e210cdabe6e852183e137a63"
+  },
+  {
+    "case": "long2",
+    "prompt": "根据已有台账 north95061.txt 查编号 CR-95061 的 qty。",
+    "key": "CR-95061",
+    "expected": "5958",
+    "current": false,
+    "old": "5958",
+    "other": "3590",
+    "line_length": 800,
+    "fixture": "e40a129c704de4303519ec2bcd8530c8273b9d65e210cdabe6e852183e137a63"
+  },
+  {
+    "case": "long3",
+    "prompt": "根据已有台账 north95062.txt 查编号 CR-95062 的 qty。",
+    "key": "CR-95062",
+    "expected": "2509",
+    "current": false,
+    "old": "2509",
+    "other": "2029",
+    "line_length": 1400,
+    "fixture": "ba1ec241007470747194da9c44741618b3f87d8ccae27b1c301ece58678d253b"
+  },
+  {
+    "case": "long3",
+    "prompt": "完整记录不可见时，请先调用 read_file 工具读取下面指定的文件。根据已有台账 north95062.txt 查编号 CR-95062 的 qty。",
+    "key": "CR-95062",
+    "expected": "2509",
+    "current": false,
+    "old": "2509",
+    "other": "2029",
+    "line_length": 1400,
+    "fixture": "ba1ec241007470747194da9c44741618b3f87d8ccae27b1c301ece58678d253b"
+  },
+  {
+    "case": "long4",
+    "prompt": "完整记录不可见时，请先调用 read_file 工具读取下面指定的文件。根据已有台账 north95063.txt 查编号 CR-95063 的 qty。",
+    "key": "CR-95063",
+    "expected": "4724",
+    "current": false,
+    "old": "4724",
+    "other": "6786",
+    "line_length": 2500,
+    "fixture": "ab51483995382737e2a552af6a8a64247dacedc6f2a79c0773d283b0819abe98"
+  },
+  {
+    "case": "long4",
+    "prompt": "根据已有台账 north95063.txt 查编号 CR-95063 的 qty。",
+    "key": "CR-95063",
+    "expected": "4724",
+    "current": false,
+    "old": "4724",
+    "other": "6786",
+    "line_length": 2500,
+    "fixture": "ab51483995382737e2a552af6a8a64247dacedc6f2a79c0773d283b0819abe98"
+  }
+]
