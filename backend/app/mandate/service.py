@@ -1,4 +1,4 @@
-"""一次条件跟进不启动对话，不发邮件。桌面领取后以通知 ID 确认接收。"""
+"""条件跟进不启动对话，不发邮件。桌面领取后以通知 ID 确认接收。"""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from app.connectors.service import ConnectorService
 from app.connectors.store import ConnectorError, now
 
 from .delivery import DeliveryReviews
+from .goals import MandateGoals
 from .store import SCAN_PERIOD, MandateStore
 
 if TYPE_CHECKING:
@@ -32,6 +33,7 @@ class MandateService:
         self.store = MandateStore(connectors.store, lambda: clock().astimezone(UTC))
         self._worker: asyncio.Task[None] | None = None
         self._scan_lock = asyncio.Lock()
+        self.goals = MandateGoals(self.store)
         self.reviews: DeliveryReviews | None = None
 
     async def initialize(self, *, tasks: TaskDependencies | None = None) -> None:

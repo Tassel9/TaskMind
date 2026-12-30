@@ -1,6 +1,10 @@
 """每个版本代表一次约定。一次最多发一条，待发记录和事实判断共用一行。"""
 
-SCHEMA = """
+from .goal_schema import GOAL_SCHEMA
+from .resources import RESOURCE_SCHEMA
+
+SCHEMA = (
+    """
 CREATE TABLE IF NOT EXISTS mandate_checks (
     id TEXT NOT NULL,
     version INTEGER NOT NULL,
@@ -85,3 +89,6 @@ CREATE TABLE IF NOT EXISTS mandate_activity (
     FOREIGN KEY(id,version) REFERENCES mandate_checks(id,version) ON DELETE CASCADE
 );
 """
+    + RESOURCE_SCHEMA
+    + GOAL_SCHEMA
+)

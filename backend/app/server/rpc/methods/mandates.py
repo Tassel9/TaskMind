@@ -16,6 +16,8 @@ from pydantic import (
 )
 
 from app.connectors.store import ConnectorError
+from app.mandate.goals import Window
+from app.mandate.resources import Budget
 from app.mandate.timing import Review
 from app.task.dependencies import TaskRef
 
@@ -28,6 +30,21 @@ logger = logging.getLogger(__name__)
 
 class Params(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class CreateGoal(Params):
+    confirmed: StrictBool
+    grant_id: ID
+    label: Annotated[str, Field(min_length=1, max_length=40)]
+    timezone: Annotated[str, Field(min_length=1, max_length=80)]
+    windows: Annotated[list[Window], Field(min_length=2, max_length=30)]
+    budget: Budget | None = None
+
+
+class UpdateGoal(Params):
+    confirmed: StrictBool
+    goal_id: ID
+    action: Literal["handled", "stop"]
 
 
 class Schedule(Params):
@@ -87,6 +104,16 @@ class Ack(Params):
 
 async def _invoke(method: str, args: Params, ctx: RpcContext) -> dict[str, Any]:
     service = ctx.application.mandates
+    if isinstance(args, (CreateGoal, UpdateGoal)):
+        if not args.confirmed:
+            raise ConnectorError("请先确认持续委托操作。")
+        if isinstance(args, CreateGoal):
+            goal = await service.goals.create(
+                args.grant_id, args.label, args.timezone, args.windows, args.budget
+            )
+        else:
+            goal = await service.goals.update(args.goal_id, args.action)
+        return {"goal": goal}
     if isinstance(args, (Create, Update, CreateDelivery)) and not args.confirmed:
         raise ConnectorError("请先确认跟进操作。")
     if isinstance(args, CreateDelivery):
@@ -119,7 +146,10 @@ async def _invoke(method: str, args: Params, ctx: RpcContext) -> dict[str, Any]:
         return {"notifications": await service.pull()}
     if method == "mandate.opportunities":
         return {"opportunities": await service.opportunities()}
-    return {"mandates": await service.list(), "delivery_enabled": bool(service.reviews)}
+    snapshot = await service.goals.snapshot()
+    if method == "mandate.goals":
+        return {"goals": snapshot["goals"]}
+    return {**snapshot, "delivery_enabled": bool(service.reviews)}
 
 
 def _handler(method: str, schema: type[Params]):
@@ -147,6 +177,9 @@ def _handler(method: str, schema: type[Params]):
 def register(dispatcher: RpcDispatcher) -> None:
     for method, schema in {
         "mandate.list": Params,
+        "mandate.goals": Params,
+        "mandate.createGoal": CreateGoal,
+        "mandate.updateGoal": UpdateGoal,
         "mandate.opportunities": Params,
         "mandate.create": Create,
         "mandate.previewDelivery": Preview,

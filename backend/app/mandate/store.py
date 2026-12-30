@@ -31,10 +31,11 @@ _FRESH = timedelta(seconds=15)
 _LATE = timedelta(seconds=10)
 _HISTORY = """
 SELECT m.*, a.first_pending_at, a.channel, a.opened_at, a.handled_at,
-       a.observations, r.scope, r.observation
+       a.observations, r.scope, r.observation, gm.goal_id
 FROM mandate_checks m
 LEFT JOIN mandate_reviews r USING(id,version)
 LEFT JOIN mandate_activity a USING(id,version)
+LEFT JOIN mandate_goal_members gm ON gm.mandate_id=m.id
 """
 _INVALID_WINDOW = (
     ZoneInfoNotFoundError,
@@ -77,6 +78,7 @@ def _public(row: aiosqlite.Row) -> dict[str, Any]:
         "opened_at",
         "handled_at",
         "observations",
+        "goal_id",
     ):
         if result.get(key) is None:
             result.pop(key, None)
@@ -119,20 +121,25 @@ class MandateStore:
     async def list(self, *, opportunities: bool = False) -> list[dict[str, Any]]:
         async with aiosqlite.connect(self.store.database) as db:
             db.row_factory = aiosqlite.Row
-            if opportunities:
-                # 包含从未唤醒、约定之后才改约的旧版本。提前取消的约定不入分母。
-                rows = await db.execute_fetchall(
-                    _HISTORY + " WHERE due_at<=? AND "
-                    "(stopped_at IS NULL OR stopped_at>=due_at) ORDER BY due_at,m.id",
-                    (self.clock().isoformat(),),
-                )
-            else:
-                rows = await db.execute_fetchall(
-                    _HISTORY + " WHERE NOT EXISTS "
-                    "(SELECT 1 FROM mandate_checks n "
-                    "WHERE m.id=n.id AND m.version<n.version) ORDER BY due_at,m.id"
-                )
+            if not opportunities:
+                return await self.current(db)
+            # 包含从未唤醒、约定之后才改约的旧版本。提前取消的约定不入分母。
+            rows = await db.execute_fetchall(
+                _HISTORY + " WHERE due_at<=? AND "
+                "(stopped_at IS NULL OR stopped_at>=due_at) ORDER BY due_at,m.id",
+                (self.clock().isoformat(),),
+            )
             return [_public(row) for row in rows]
+
+    @staticmethod
+    async def current(db, goal_id=None):
+        rows = await db.execute_fetchall(
+            _HISTORY + " WHERE (? IS NULL OR gm.goal_id=?) AND NOT EXISTS "
+            "(SELECT 1 FROM mandate_checks n "
+            "WHERE m.id=n.id AND m.version<n.version) ORDER BY due_at,m.id",
+            (goal_id, goal_id),
+        )
+        return [_public(row) for row in rows]
 
     async def _insert(
         self, db, mid, version, gid, due_at, until, timezone, timing, *, scope=None
@@ -232,6 +239,16 @@ class MandateStore:
             row = await self._get(db, mid, version)
             if action == "revoke" and row["provider"] != "delivery":
                 raise ConnectorError("请从连接设置撤销该对象的授权。")
+            members = await db.execute_fetchall(
+                "SELECT goal_id FROM mandate_goal_members WHERE mandate_id=?", (mid,)
+            )
+            if members:
+                if action == "reschedule":
+                    raise ConnectorError("请先停止持续委托，再确认新的跟进时点。")
+                if action == "handled":
+                    await self._record(db, mid, version, "handled_at")
+                await self.finish_goal(db, members[0]["goal_id"], action)
+                return await self._detail(db, mid, version)
             if action == "handled":
                 await self._record(db, mid, version, "handled_at")
                 if row["stop_reason"] == "dispatched":
@@ -267,6 +284,16 @@ class MandateStore:
                     )
                 return updated
             return await self._detail(db, mid, version)
+
+    async def finish_goal(self, db, goal_id, action):
+        if action not in ("handled", "stop"):
+            raise ConnectorError("请选择已处理或停止。")
+        reason = "handled" if action == "handled" else "stopped"
+        await db.execute(
+            "UPDATE mandate_goals SET stop_reason=?,stopped_at=? "
+            "WHERE id=? AND stop_reason IS NULL",
+            (reason, self.clock().isoformat(), goal_id),
+        )
 
     async def invalidate(self, gid: str, event_id: str, object_version: int) -> bool:
         """事件是失效提示。查证仍从获准来源获取，事件本身不能给出业务结论。"""
