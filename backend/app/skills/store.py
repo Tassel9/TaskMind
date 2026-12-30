@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
@@ -202,13 +203,24 @@ class SkillStore:
             raise RuntimeError("updated skill could not be loaded")
         return updated
 
+    def check_package_target(self, name: str, scope: SkillScope) -> Path:
+        """按实际目标路径检查占用，包括停用、损坏和不可发现的目录。"""
+
+        root = self._root(scope)
+        name = validate_skill_name(name)
+        target = root / name
+        if os.path.lexists(target) or os.path.lexists(root / _DISABLED_DIR_NAME / name):
+            raise ValueError(f"skill '{name}' already exists")
+        return target
+
     async def install_package(
         self,
         *,
         files: Mapping[str, bytes],
         scope: SkillScope = SkillScope.PROJECT,
+        rollback: ExitStack | None = None,
     ) -> Skill:
-        """安装已下载的静态 Skill 包；不执行包内脚本。"""
+        """安装静态包，读回成功后将新目录的清理交给批量导入方。"""
 
         skill_document = files.get("SKILL.md")
         if not isinstance(skill_document, bytes):
@@ -238,11 +250,8 @@ class SkillStore:
         name = validate_skill_name(front["name"])
         parse_skill_document(text, expected_name=name)
 
-        root = self._root(scope)
-        target = root / name
-        disabled_target = root / _DISABLED_DIR_NAME / name
-        if target.exists() or disabled_target.exists():
-            raise ValueError(f"skill '{name}' already exists")
+        target = self.check_package_target(name, scope)
+        root = target.parent
 
         normalized_files: dict[PurePosixPath, bytes] = {}
         total_bytes = 0
@@ -250,7 +259,13 @@ class SkillStore:
             if not isinstance(relative, str) or not isinstance(content, bytes):
                 raise ValueError("Skill package files must be byte mappings")
             path = PurePosixPath(relative)
-            if path.is_absolute() or ".." in path.parts or "." in path.parts:
+            # ZIP 使用 POSIX 路径，Windows joinpath 还会解析反斜杠和驱动器号。
+            if (
+                path.is_absolute()
+                or ".." in path.parts
+                or "\\" in relative
+                or ":" in relative
+            ):
                 raise ValueError("Skill package contains an unsafe path")
             if path.as_posix() != "SKILL.md" and (
                 len(path.parts) < 2
@@ -264,8 +279,10 @@ class SkillStore:
 
         root.mkdir(parents=True, exist_ok=True)
         temporary = root / f".{name}.{uuid4().hex}.tmp"
-        try:
+        with ExitStack() as pending:
             temporary.mkdir()
+            identity = temporary.stat()
+            pending.callback(_remove_new_package, temporary, identity)
             for relative, content in normalized_files.items():
                 destination = temporary.joinpath(*relative.parts)
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -273,17 +290,19 @@ class SkillStore:
                     handle.write(content)
                     handle.flush()
                     os.fsync(handle.fileno())
+            self.check_package_target(name, scope)
+            # 重命名前后都按同一目录身份清理，避免误删并发创建的同名目录。
+            pending.callback(_remove_new_package, target, identity)
             os.replace(temporary, target)
-        finally:
-            if temporary.exists():
-                shutil.rmtree(temporary)
-
-        installed = await self.load(name)
-        if installed is None:
-            if target.exists():
-                shutil.rmtree(target)
-            raise RuntimeError("installed skill package could not be loaded")
-        return installed
+            # load(name) 会优先读取项目同名项，安装后必须核验实际写入的作用域。
+            metadata = self._read_metadata_at(target, scope)
+            installed = self._load_metadata(metadata) if metadata is not None else None
+            if installed is None:
+                raise RuntimeError("installed skill package could not be loaded")
+            if rollback is not None:
+                rollback.callback(_remove_new_package, target, identity)
+            pending.pop_all()
+            return installed
 
     async def set_enabled(
         self,
@@ -383,6 +402,17 @@ class SkillStore:
             references=_list_resource_dir(skill_dir, "references"),
             assets=_list_resource_dir(skill_dir, "assets"),
         )
+
+
+def _remove_new_package(target: Path, identity: os.stat_result) -> None:
+    """回滚时同名路径可能已被其他操作替换，只清理原目录。"""
+
+    try:
+        current = target.lstat()
+    except FileNotFoundError:
+        return
+    if os.path.samestat(current, identity):
+        shutil.rmtree(target)
 
 
 def _render_skill_document(

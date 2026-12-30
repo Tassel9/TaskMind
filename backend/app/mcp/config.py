@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
@@ -136,30 +137,64 @@ class MCPConfigurationStore:
 
         return await self.add_many((server,))
 
-    async def add_many(
+    async def check_add_many(
         self,
         servers: tuple[MCPServerConfig, ...],
     ) -> MCPSettings:
-        """原子添加多个 Server；任一重名时整批拒绝。"""
+        """校验合并后的配置，不写文件、授权或重启状态。"""
+
+        current = await self.load()
+        incoming_names = [server.name for server in servers]
+        if len(incoming_names) != len(set(incoming_names)):
+            raise ValueError("duplicate MCP Server names in import")
+        existing_names = {item.name for item in current.servers}
+        for name in incoming_names:
+            if name in existing_names:
+                raise ValueError(f"MCP Server '{name}' already exists")
+        return MCPSettings(servers=(*current.servers, *servers))
+
+    async def add_many(
+        self,
+        servers: tuple[MCPServerConfig, ...],
+        *,
+        on_commit: Callable[[], object] | None = None,
+    ) -> MCPSettings:
+        """原子添加服务，写入成功后在传递取消前同步提交同批变更。"""
 
         async with self._lock:
-            current = await self.load()
+            # 下载 Skill 期间配置可能发生变化，提交时在锁内重新读取并校验。
+            updated = await self.check_add_many(servers)
             incoming_names = [server.name for server in servers]
-            if len(incoming_names) != len(set(incoming_names)):
-                raise ValueError("duplicate MCP Server names in import")
-            existing_names = {item.name for item in current.servers}
-            duplicate = next(
-                (name for name in incoming_names if name in existing_names),
-                None,
-            )
-            if duplicate is not None:
-                raise ValueError(f"MCP Server '{duplicate}' already exists")
-            updated = MCPSettings(servers=(*current.servers, *servers))
             for name in incoming_names:
                 await asyncio.to_thread(self._set_trust, name, None)
-            await asyncio.to_thread(self._write, updated)
+            cancelled = await self._write_additions(updated)
             self._restart_required.update(incoming_names)
+            if on_commit is not None:
+                on_commit()
+            if cancelled is not None:
+                raise cancelled
             return updated
+
+    async def _write_additions(
+        self, updated: MCPSettings
+    ) -> asyncio.CancelledError | None:
+        """写线程提交后，持锁等待真实结果，包括等待期间多次收到取消的情况。"""
+
+        writer = asyncio.get_running_loop().run_in_executor(None, self._write, updated)
+        cancelled = None
+        while not writer.done():
+            try:
+                # 取消 wait 只中断等待，保留 writer 以便取回写入结果。
+                await asyncio.wait((writer,))
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+        try:
+            writer.result()
+        except Exception as exc:
+            if cancelled is not None:
+                raise cancelled from exc
+            raise
+        return cancelled
 
     async def set_enabled(self, name: str, *, enabled: bool) -> MCPServerConfig:
         """修改 Server enabled；写入后等待 Host 重启生效。"""
