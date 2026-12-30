@@ -221,6 +221,13 @@ class DeliverySession:
                     for op in operations
                 ):
                     raise ToolNotApplied("缺少与报告版本相符的本次写入凭证")
+        if not req.csv_sum:
+            if (
+                req.exact_content is None
+                or copy.sha256 != hashlib.sha256(req.exact_content.encode()).hexdigest()
+            ):
+                raise ToolNotApplied("发布内容与本次确认的文稿不符")
+            return
         checks = await asyncio.to_thread(check_sum, self.root, self.frozen, copy)
         for check in checks:
             if check.status != MET:

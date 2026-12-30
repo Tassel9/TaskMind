@@ -6,7 +6,8 @@ import hashlib
 import re
 
 from app.models.types import Message, MessageRole, ToolCall
-from app.verification import VerificationReport, VerificationStatus
+from app.tools.base import ToolNotApplied
+from app.verification import VerificationCheck, VerificationReport, VerificationStatus
 from app.verification.session import DeliverySession
 
 from .result import AgentResult
@@ -68,6 +69,20 @@ async def finalize_delivery(
     session: DeliverySession, result: AgentResult, history_count: int
 ) -> AgentResult:
     report = await session.verify()
+    if session.artifacts and session.artifacts.dependencies:
+        try:
+            await session.artifacts.dependencies.check_final(session)
+        except ToolNotApplied as exc:
+            check = VerificationCheck(
+                name="dependencies", status=VerificationStatus.UNKNOWN, detail=str(exc)
+            )
+            report = report.model_copy(update={
+                "status": (
+                    VerificationStatus.UNKNOWN
+                    if report.status is VerificationStatus.SATISFIED else report.status
+                ),
+                "checks": (*report.checks, check),
+            })
     computer = result.verification
     if computer:
         checks = (*report.checks, *computer.checks)

@@ -17,6 +17,8 @@ from uuid import uuid4
 from app.models.types import AgentMode, ToolDefinition
 
 from ..tools.base import BaseTool
+from ..tools.builtin.shell import ShellCommandTool
+from ..tools.builtin.write_file import WriteFileTool
 from ..tools.hooks import ToolExecutionContext
 from ..tools.registry import ToolRegistry
 from .models import (
@@ -30,6 +32,10 @@ from .models import (
 from .store import FileTaskStore
 
 _MAX_LIST_LIMIT = 100
+_HOST_FIELDS = {
+    "dependencies", "review_required", "delivery", "grant_id",
+    "verified_version", "verified_artifact_id", "verified_run_id",
+}
 
 
 class TaskCreateTool(BaseTool):
@@ -114,6 +120,8 @@ class TaskCreateTool(BaseTool):
         context: ToolExecutionContext | None,
     ) -> dict[str, Any]:
         conversation_id = _require_conversation_id(context)
+        if _HOST_FIELDS.intersection(arguments):
+            raise ValueError("任务授权与交付凭证只能由宿主管理")
         title = arguments.get("title")
         if not isinstance(title, str) or not title.strip():
             raise ValueError("'title' must be a non-empty string")
@@ -275,6 +283,8 @@ class TaskUpdateTool(BaseTool):
         *,
         context: ToolExecutionContext | None,
     ) -> dict[str, Any]:
+        if _HOST_FIELDS.intersection(arguments):
+            raise ValueError("任务授权与交付凭证只能由宿主管理")
         task_id = arguments.get("task_id")
         if not isinstance(task_id, str) or not task_id.strip():
             raise ValueError("'task_id' must be a non-empty string")
@@ -554,6 +564,11 @@ class TaskListTool(BaseTool):
 def register_task_tools(registry: ToolRegistry, store: FileTaskStore) -> None:
     """把任务管理工具注册进已有工具注册表。"""
 
+    for name in ("write_file", "run_shell_command"):
+        if name in registry.names():
+            writer = registry.get(name)
+            if isinstance(writer, (WriteFileTool, ShellCommandTool)):
+                writer.dependencies = store.dependencies
     registry.register(TaskCreateTool(store))
     registry.register(TaskUpdateTool(store))
     registry.register(TaskGetTool(store))
@@ -561,7 +576,7 @@ def register_task_tools(registry: ToolRegistry, store: FileTaskStore) -> None:
 
 
 def _task_full(task: Task) -> dict[str, Any]:
-    return task.model_dump(mode="json", exclude={"delivery"})
+    return task.model_dump(mode="json", exclude={"delivery", "dependencies"})
 
 
 async def _resolve_owned(

@@ -10,10 +10,11 @@ import asyncio
 import os
 import signal
 import subprocess
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.models.types import ToolDefinition, ToolPermission
 from app.sandbox import (
@@ -37,6 +38,9 @@ from ..base import BaseTool
 from ..hooks import ToolExecutionContext
 from ._workspace import resolve_workspace_path, workspace_root_path
 
+if TYPE_CHECKING:
+    from app.task.dependencies import TaskDependencies
+
 MAX_SHELL_TIMEOUT_SECONDS = 120.0
 
 
@@ -58,6 +62,7 @@ class ShellCommandTool(BaseTool):
     ) -> None:
         self._workspace_root = workspace_root_path(workspace_root)
         self._sandbox_supervisor = sandbox_supervisor
+        self.dependencies: TaskDependencies | None = None
 
     @property
     def definition(self) -> ToolDefinition:
@@ -117,7 +122,7 @@ class ShellCommandTool(BaseTool):
     async def execute_with_context(
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
-        return await self._run(arguments, context.metadata)
+        return await self._run(arguments, context.metadata, context=context)
 
     def execution_info(self, arguments: dict[str, Any]) -> ExecutionInfo:
         launch = self._prepare(arguments)
@@ -185,7 +190,8 @@ class ShellCommandTool(BaseTool):
         return _ShellLaunch(spec, config, cwd, timeout, output)
 
     async def _run(
-        self, arguments: dict[str, Any], metadata: dict[str, Any]
+        self, arguments: dict[str, Any], metadata: dict[str, Any],
+        *, context: ToolExecutionContext | None = None,
     ) -> dict[str, Any]:
         prepared = self._prepare(arguments)
         spec = prepared.spec
@@ -239,12 +245,19 @@ class ShellCommandTool(BaseTool):
                     await asyncio.gather(*readers, return_exceptions=True)
                     await process.communicate()
             if output and not timed_out and process.returncode == 0:
-                transferred = await collect_output(
-                    Path(launch.cwd) / "work",
-                    self._workspace_root,
-                    output,
-                    metadata,
+                guard = (
+                    self.dependencies.commit(
+                        output, context.run_id if context else None,
+                        context.conversation_id if context else None,
+                    ) if self.dependencies else nullcontext()
                 )
+                async with guard:
+                    transferred = await collect_output(
+                        Path(launch.cwd) / "work",
+                        self._workspace_root,
+                        output,
+                        metadata,
+                    )
 
         encoding = "mbcs" if os.name == "nt" else "utf-8"
         return {

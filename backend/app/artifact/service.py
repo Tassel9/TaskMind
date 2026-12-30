@@ -11,11 +11,11 @@ import re
 import stat
 import uuid
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 from urllib.parse import urlsplit
 
 from app.tools.builtin._workspace import (
@@ -25,6 +25,9 @@ from app.tools.builtin._workspace import (
 
 from .models import Artifact, ArtifactKind
 from .store import SQLiteArtifactStore
+
+if TYPE_CHECKING:
+    from app.task.dependencies import TaskDependencies
 
 logger = logging.getLogger("taskmind.artifact")
 
@@ -139,6 +142,7 @@ class ArtifactService:
             managed_dir = self.workspace_root.parent / "artifacts"
         self.managed_dir = Path(managed_dir).expanduser().resolve()
         self._broadcaster: Broadcaster | None = None
+        self.dependencies: TaskDependencies | None = None
 
     def set_broadcaster(self, broadcaster: Broadcaster) -> None:
         """注入通知广播器（Server 在 application.start() 后注入 hub.broadcast）。"""
@@ -224,9 +228,10 @@ class ArtifactService:
                 source_url=None,
                 created_at=datetime.now(UTC),
             )
-            candidate = await self.readback(
-                artifact, max_content_bytes=_CONTENT_LIMIT if validate_copy else 0
-            )
+            preview = _CONTENT_LIMIT if validate_copy else 0
+            if self.dependencies:
+                preview = max(preview, self.dependencies.preview_size(snapshot.path))
+            candidate = await self.readback(artifact, max_content_bytes=preview)
             if expected_version is not None:
                 current = await self.inspect_file(path, max_content_bytes=0)
                 if current.path != snapshot.path or current.version != expected_version:
@@ -236,8 +241,15 @@ class ArtifactService:
             if validate_copy:
                 await validate_copy(candidate)
             try:
-                await self.store.create(artifact)
-                stored = True
+                guard = (
+                    self.dependencies.commit(
+                        candidate.path, run_id, conversation_id, candidate=candidate
+                    )
+                    if self.dependencies else nullcontext()
+                )
+                async with guard:
+                    await self.store.create(artifact)
+                    stored = True
             except (Exception, asyncio.CancelledError):
                 # A lost acknowledgement may follow COMMIT. Keep the copy if
                 # the row exists or the database cannot resolve the outcome.

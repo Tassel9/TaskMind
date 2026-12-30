@@ -10,6 +10,7 @@ from . import (
     computer,
     connectors,
     conversations,
+    dependencies,
     extensions,
     mandates,
     memories,
@@ -33,6 +34,7 @@ def build_dispatcher() -> RpcDispatcher:
     approvals.register(dispatcher)
     artifacts.register(dispatcher)
     tasks.register(dispatcher)
+    dependencies.register(dispatcher)
     computer.register(dispatcher)
     connectors.register(dispatcher)
     mandates.register(dispatcher)

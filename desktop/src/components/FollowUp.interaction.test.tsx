@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { Grant } from '../api/connections'
 import { deliverReminders } from '../notifications/mandates'
 import { GrantMandates, MandateHistory } from './MandatePanel'
+import TaskDependencies from './TaskDependencies'
 
 const call = vi.hoisted(() => vi.fn())
 vi.mock('../rpc', () => ({ rpcClient: { call } }))
@@ -103,4 +104,34 @@ it('展示确认后补交回执，不重放提醒；展示失败保留未知', a
   call.mockResolvedValueOnce({ notifications: [note] })
   await deliverReminders(async () => false, pending, vi.fn())
   expect(call).toHaveBeenLastCalledWith('mandate.pull', {})
+})
+
+it('以两个会话的任务修订号授权，旧稿和正文不参与传输', async () => {
+  const target = {
+    id: 'dst', owner_conversation_id: 'b', revision: 2, title: '成稿', status: 'active',
+    delivery: { requirement: { path: 'weekly.md', exact_content: 'private' } },
+  }
+  const source = {
+    id: 'src', owner_conversation_id: 'a', revision: 5, title: '汇总', status: 'completed',
+    verified_version: 'v1', delivery: { requirement: { path: 'total.md' } },
+  }
+  call.mockImplementation(async (method: string, args: { conversation_id?: string }) => {
+    if (method === 'conversation.list') return { conversations: [{ id: 'a', title: '计算' }, { id: 'b', title: '报告' }] }
+    if (method === 'task.list') return { tasks: [args.conversation_id === 'a' ? source : target] }
+    return { task: target }
+  })
+  mount(<TaskDependencies />)
+  await screen.findByText(/报告 · b/)
+  set('交付会话', 'b')
+  await screen.findByText(/成稿 · 第/)
+  set('交付任务', 'dst')
+  set('来源会话', 'a')
+  await screen.findByText(/汇总 · 第/)
+  set('来源任务', 'src')
+  click('确认引用此版本')
+  await waitFor(() => expect(call).toHaveBeenCalledWith('task.dependencies.grant', {
+    confirmed: true,
+    consumer: { task_id: 'dst', conversation_id: 'b', expected_revision: 2 },
+    producer: { task_id: 'src', conversation_id: 'a', expected_revision: 5 },
+  }))
 })

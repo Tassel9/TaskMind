@@ -453,7 +453,7 @@ class Application:
         )
         register_artifact_tools(tool_registry, artifact_service)
 
-        task_store = FileTaskStore(self.tasks_dir)
+        task_store = FileTaskStore(self.tasks_dir, artifacts=artifact_service)
         await task_store.initialize()
         register_task_tools(tool_registry, task_store)
         register_history_tools(tool_registry, conversation_store)

@@ -199,6 +199,24 @@ export interface Task {
   updated_at: string
   completed_at: string | null
   revision: number
+  verified_version?: string | null
+  verified_run_id?: string | null
+  review_required?: boolean
+  delivery?: {
+    input_version?: string | null
+    requirement: {
+      path: string
+      csv_sum?: { path: string; column: string } | null
+      exact_content?: string | null
+      publish?: boolean | null
+    }
+  } | null
+  dependencies?: Array<{
+    grant_id: string
+    producer_id: string
+    version: string
+    revoked: boolean
+  }>
 }
 
 export interface AgentRunTrace {

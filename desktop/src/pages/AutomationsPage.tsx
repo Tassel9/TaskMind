@@ -11,6 +11,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog'
 import { EmptyState, ErrorState, LoadingState } from '../components/PageStates'
 import { Icon } from '../components/Icon'
 import { MandateHistory } from '../components/MandatePanel'
+import TaskDependencies from '../components/TaskDependencies'
 import { PageShell } from '../components/PageShell'
 import { toast } from '../stores/toasts'
 
@@ -54,7 +55,7 @@ function automationStatusLabel(status: string): string {
 export default function AutomationsPage(): React.JSX.Element {
   const queryClient = useQueryClient()
   const [cancelTarget, setCancelTarget] = useState<string | null>(null)
-  const [view, setView] = useState<'plans' | 'follow'>('plans')
+  const [view, setView] = useState<'plans' | 'follow' | 'dependencies'>('plans')
 
   const automationsQuery = useQuery({
     queryKey: ['automations'],
@@ -88,13 +89,14 @@ export default function AutomationsPage(): React.JSX.Element {
   return (
     <PageShell
       title="自动化"
-      subtitle="管理定时计划和条件提醒。"
+      subtitle="管理定时计划、条件提醒和任务间的交付依赖。"
     >
       <div className="follow-tabs" role="group" aria-label="自动化视图">
         <button aria-pressed={view === 'plans'} onClick={() => setView('plans')}>定时计划</button>
         <button aria-pressed={view === 'follow'} onClick={() => setView('follow')}>条件跟进</button>
+        <button aria-pressed={view === 'dependencies'} onClick={() => setView('dependencies')}>交付依赖</button>
       </div>
-      {view === 'follow' ? <MandateHistory /> : automationsQuery.isPending ? (
+      {view === 'follow' ? <MandateHistory /> : view === 'dependencies' ? <TaskDependencies /> : automationsQuery.isPending ? (
         <LoadingState label="正在加载自动化…" />
       ) : automationsQuery.isError ? (
         <ErrorState

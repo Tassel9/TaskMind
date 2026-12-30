@@ -112,6 +112,20 @@ class TaskStep(BaseModel):
         return self
 
 
+class ResultGrant(BaseModel):
+    """宿主批准给单个消费任务的结果引用，不含生产会话的消息或文件内容。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grant_id: str = Field(pattern=_TASK_ID_RE)
+    producer_id: str = Field(pattern=_TASK_ID_RE)
+    run_id: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    input_version: str | None = None
+    artifact_id: str | None = None
+    revoked: bool = False
+
+
 class Task(BaseModel):
     """一个可恢复、可查询的长任务。"""
 
@@ -142,6 +156,10 @@ class Task(BaseModel):
     verified_artifact_id: str | None = Field(
         default=None, exclude_if=lambda x: x is None
     )
+    dependencies: tuple[ResultGrant, ...] = Field(
+        default=(), max_length=100, exclude_if=lambda x: not x
+    )
+    review_required: bool = Field(default=False, exclude_if=lambda x: not x)
 
     @field_validator("title", "description", "goal", mode="before")
     @classmethod
@@ -357,6 +375,7 @@ def _normalize_entries(value: object) -> tuple[str, ...]:
 
 
 __all__ = [
+    "ResultGrant",
     "Task",
     "TASK_ID_LENGTH",
     "TaskPriority",

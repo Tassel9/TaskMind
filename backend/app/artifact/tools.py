@@ -90,6 +90,8 @@ class ArtifactPublishTool(BaseTool):
 
         session = current_delivery.get()
         validate_copy = None
+        if session and session.frozen.binding and url is not None:
+            raise ToolNotApplied("当前任务只允许发布确认的文件版本")
         if session and session.enforce:
             req = session.frozen.requirement
             if req.publish is False:
@@ -101,7 +103,9 @@ class ArtifactPublishTool(BaseTool):
                     or Path(path) != Path(req.path)
                 ):
                     raise ToolNotApplied("只可发布已确认的报告文件")
-                validate_copy = session.validate_copy
+                # 已授权引用的报告在提交锁内核验，避免重复求和。
+                if not session.frozen.binding or not self._service.dependencies:
+                    validate_copy = session.validate_copy
 
         if path is not None:
             artifact = await self._service.publish_file(

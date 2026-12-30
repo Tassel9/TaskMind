@@ -26,6 +26,9 @@ def test_reminder_lifecycle_without_model(make_app, tmp_path):  # noqa: F811
         with client.websocket_connect("/rpc") as ws:
             for method in ("list", "create", "update", "pull", "ack", "opportunities"):
                 assert "error" in _rpc_call(ws, 1, "mandate." + method)[0]
+            for action in ("grant", "review", "revise", "revoke"):
+                response, _ = _rpc_call(ws, 1, "task.dependencies." + action)
+                assert "桌面" in response["error"]["message"]
 
         with client.websocket_connect("/rpc", headers=HEADERS) as ws:
 

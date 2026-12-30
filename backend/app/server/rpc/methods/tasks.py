@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.task import Task
+
 from ..dispatcher import RpcContext, RpcDispatcher
 from ..protocol import (
     INVALID_STATE,
@@ -22,12 +24,26 @@ from ..protocol import (
 )
 
 
+def _visible_task(task: Task, ctx: RpcContext) -> Task:
+    """普通连接保留任务进度，跨会话授权和冻结输入只返回已验证的桌面。"""
+    socket = ctx.connection
+    session = getattr(socket, "desktop_session", None)
+    if (
+        isinstance(session, str)
+        and session.strip()
+        and getattr(socket, "is_closed", True) is False
+    ):
+        return task
+    # 可选字段为空时由 Task 排除。仅裁剪响应副本，原任务仍用于后续核验。
+    return task.model_copy(update={"delivery": None, "dependencies": ()})
+
+
 async def task_get(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
     task_id = _require_str(params, "task_id")
     task = await ctx.application.task_store.resolve(task_id)
     if task is None:
         raise JsonRpcError(RESOURCE_NOT_FOUND, "task not found")
-    return {"task": task}
+    return {"task": _visible_task(task, ctx)}
 
 
 async def task_list(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
@@ -46,7 +62,7 @@ async def task_list(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
         limit=raw_limit,
         owner_conversation_id=conversation_id,
     )
-    return {"tasks": tasks}
+    return {"tasks": tuple(_visible_task(task, ctx) for task in tasks)}
 
 
 async def task_plan_accept(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
@@ -57,7 +73,7 @@ async def task_plan_accept(params: dict[str, Any], ctx: RpcContext) -> dict[str,
         raise JsonRpcError(RESOURCE_NOT_FOUND, "task not found") from exc
     except ValueError as exc:
         raise JsonRpcError(INVALID_STATE, str(exc)) from exc
-    return {"task": task}
+    return {"task": _visible_task(task, ctx)}
 
 
 async def task_plan_reject(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
@@ -68,7 +84,7 @@ async def task_plan_reject(params: dict[str, Any], ctx: RpcContext) -> dict[str,
         raise JsonRpcError(RESOURCE_NOT_FOUND, "task not found") from exc
     except ValueError as exc:
         raise JsonRpcError(INVALID_STATE, str(exc)) from exc
-    return {"task": task}
+    return {"task": _visible_task(task, ctx)}
 
 
 def _require_str(params: dict[str, Any], key: str) -> str:

@@ -15,13 +15,16 @@ import logging
 import os
 import re
 from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from app.verification import TaskDecision, VerificationReport, VerificationStatus
 from app.verification.session import current_delivery
 
+from .dependencies import TaskDependencies
 from .models import (
     TASK_ID_LENGTH,
     Task,
@@ -31,6 +34,9 @@ from .models import (
     TaskStep,
     TaskStepStatus,
 )
+
+if TYPE_CHECKING:
+    from app.artifact import ArtifactService
 
 DEFAULT_TASKS_DIR = Path(__file__).resolve().parents[2] / ".taskmind" / "tasks"
 MAX_TASK_FILE_BYTES = 1_000_000
@@ -53,9 +59,16 @@ class LegacyTaskOwnershipError(ValueError):
 class FileTaskStore:
     """任务的 CRUD、状态推进与关联管理（本地 JSON 文件存储）。"""
 
-    def __init__(self, tasks_dir: str | Path = DEFAULT_TASKS_DIR) -> None:
+    def __init__(
+        self,
+        tasks_dir: str | Path = DEFAULT_TASKS_DIR,
+        *,
+        artifacts: ArtifactService | None = None,
+    ) -> None:
         self.tasks_dir = Path(tasks_dir).expanduser().resolve()
-        self._locks: dict[str, asyncio.Lock] = {}
+        # 跨任务授权、失效传播和文件提交在同一宿主内按顺序生效。
+        self._write_lock = asyncio.Lock()
+        self.dependencies = TaskDependencies(self, artifacts)
 
     async def initialize(self) -> None:
         """创建任务目录。"""
@@ -65,6 +78,7 @@ class FileTaskStore:
             parents=True,
             exist_ok=True,
         )
+        await self.dependencies.initialize()
 
     async def create(
         self,
@@ -185,13 +199,14 @@ class FileTaskStore:
         """删除任务文件并返回是否实际删除。"""
 
         normalized = _validate_task_id(task_id)
-        async with self._lock_for(normalized):
+        async with self._write_lock:
             path = self._path(normalized)
             if not await asyncio.to_thread(path.is_file):
                 return False
             if await asyncio.to_thread(path.is_symlink):
                 return False
             await asyncio.to_thread(path.unlink)
+            await self.dependencies.removed(normalized)
             return True
 
     async def delete_for_conversation(
@@ -236,7 +251,7 @@ class FileTaskStore:
         normalized = _validate_task_id(task_id)
         if not patch.has_changes:
             raise ValueError("task patch must contain at least one change")
-        async with self._lock_for(normalized):
+        async with self._write_lock:
             task = await self._require(normalized)
             if owner_conversation_id is not None:
                 owner = _normalize_required_entry(
@@ -262,6 +277,7 @@ class FileTaskStore:
                 raise ValueError("plan mode requires a pending plan without progress")
             updated = await self._check_delivery(task, updated)
             await self._write(updated)
+            await self.dependencies.changed(task, updated)
             return updated
 
     async def _check_delivery(self, old: Task | None, proposed: Task) -> Task:
@@ -270,6 +286,10 @@ class FileTaskStore:
         session = current_delivery.get()
         if session and proposed.owner_conversation_id != session.conversation_id:
             raise ValueError("delivery conversation mismatch")
+        if session and session.frozen.binding and (
+            not old or old.delivery != session.frozen
+        ):
+            raise ValueError("已绑定交付只允许更新原任务")
         if not session and not proposed.delivery:
             return proposed
         if session and proposed.delivery and proposed.delivery != session.frozen:
@@ -285,6 +305,11 @@ class FileTaskStore:
             (old.steps and not proposed.steps)
             or (old.goal and proposed.goal != old.goal)
         )
+        if old and old.delivery and old.delivery.binding:
+            if old.constraints != proposed.constraints or old.goal != proposed.goal:
+                raise ValueError("已绑定的交付要求须由用户确认修改")
+            if completion or session:
+                await self.dependencies.check_locked(old, session)
         if not session:
             if completion or erases_goal:
                 raise ValueError("task requires delivery verification")
@@ -308,6 +333,7 @@ class FileTaskStore:
                     "verified_run_id": session.run_id,
                     "verified_version": report.file_version,
                     "verified_artifact_id": report.artifact_id,
+                    "review_required": False,
                 })
         if session.enforce_tasks:
             proposed = proposed.model_copy(update={"delivery": session.frozen})
@@ -318,9 +344,9 @@ class FileTaskStore:
     ) -> bool:
         """同批后续写入、重复发布会使刚确认的版本失效。只处理本 Run 的凭证。"""
 
-        async with self._lock_for(task_id):
-            task = await self._require(task_id)
-            if task.verified_run_id != run_id:
+        async with self._write_lock:
+            task = await self.get(task_id)
+            if not task or task.verified_run_id != run_id:
                 return False
             if (
                 report.status == VerificationStatus.SATISFIED
@@ -339,7 +365,9 @@ class FileTaskStore:
             for step in data["steps"]:
                 if step["id"] in steps and step["status"] == TaskStepStatus.DONE:
                     step.update(status=TaskStepStatus.TODO, note=None)
-            await self._write(Task.model_validate(data))
+            updated = Task.model_validate(data)
+            await self._write(updated)
+            await self.dependencies.changed(task, updated)
             return True
 
     async def update_goal(self, task_id: str, goal: str | None) -> Task:
@@ -438,7 +466,7 @@ class FileTaskStore:
         """在任务锁内原子地做“仅 PENDING 可转换”的校验与写入。"""
 
         normalized = _validate_task_id(task_id)
-        async with self._lock_for(normalized):
+        async with self._write_lock:
             task = await self._require(normalized)
             if task.status is not TaskStatus.PENDING:
                 raise ValueError(
@@ -510,7 +538,14 @@ class FileTaskStore:
         path = self._path(task.id)
         if await asyncio.to_thread(path.is_symlink):
             raise ValueError("task path cannot be a symbolic link")
-        await asyncio.to_thread(_write_task, path, task)
+        # 取消等待方之前收回后台写入，避免旧线程在授权锁释放后覆盖新版。
+        writing = asyncio.create_task(asyncio.to_thread(_write_task, path, task))
+        try:
+            await asyncio.shield(writing)
+        except asyncio.CancelledError:
+            with suppress(Exception):
+                await writing
+            raise
 
     def _path(self, task_id: str) -> Path:
         normalized = _validate_task_id(task_id)
@@ -518,13 +553,6 @@ class FileTaskStore:
         if path.parent.resolve() != self.tasks_dir:
             raise ValueError("task path escapes tasks directory")
         return path
-
-    def _lock_for(self, task_id: str) -> asyncio.Lock:
-        lock = self._locks.get(task_id)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._locks[task_id] = lock
-        return lock
 
 
 def _scan_tasks(tasks_dir: Path) -> list[Task]:

@@ -102,6 +102,8 @@ class FrozenDelivery(_Frozen):
     initial: Literal["missing", "present", "unknown"]
     initial_version: str | None = None
     input_version: str | None = None
+    # 宿主修改要求、授权或撤销后换代。恢复旧检查点也不能复用新授权。
+    binding: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class VerificationStatus(StrEnum):

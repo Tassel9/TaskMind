@@ -57,6 +57,8 @@ class TaskContextProvider:
             name=TASK_CONTEXT_MESSAGE_NAME,
             content=render_task_context(
                 task,
+                include_results=await self._store.dependencies.approved_context(task)
+                if task.dependencies else False,
                 recent_done_steps=self._recent_done_steps,
                 max_entry_chars=self._max_entry_chars,
                 max_list_entries=self._max_list_entries,
@@ -126,6 +128,7 @@ class TaskContextProvider:
 def render_task_context(
     task: Task,
     *,
+    include_results: bool = False,
     recent_done_steps: int = 3,
     max_entry_chars: int = 500,
     max_list_entries: int = 12,
@@ -187,6 +190,14 @@ def render_task_context(
             for step in visible_steps
         ],
     }
+    if task.review_required:
+        payload["review_required"] = True
+    elif include_results and task.dependencies:
+        # 不注入生产会话、标题、输入路径、授权编号和正文。
+        payload["approved_results"] = [
+            {"version": ref.version, "artifact_id": ref.artifact_id}
+            for ref in task.dependencies[:max_list_entries] if not ref.revoked
+        ]
     serialized = json.dumps(
         payload,
         ensure_ascii=False,
