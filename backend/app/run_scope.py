@@ -13,6 +13,9 @@ class RunScope:
     parent: RunScope | None
     started: bool = False
     stopped: bool = False
+    run_id: str | None = None
+    committing: bool = False
+    pause_requested: bool = False
 
 
 current_run_scope: ContextVar[RunScope | None] = ContextVar(
@@ -27,3 +30,12 @@ def ensure_active() -> None:
         if scope.stopped:
             raise asyncio.CancelledError
         scope = scope.parent
+
+
+def begin_terminal_commit(run_id: str) -> None:
+    """Choose the terminal writer before the first checkpoint write can yield."""
+    scope = current_run_scope.get()
+    # Delegated runtimes can inherit the parent's context without owning it.
+    if scope is not None and scope.run_id == run_id:
+        ensure_active()
+        scope.committing = True

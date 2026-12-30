@@ -29,6 +29,7 @@ from app.models.types import (
     MessageRole,
     ModelProvider,
 )
+from app.run_scope import begin_terminal_commit
 from app.skills import (
     SkillContextProvider,
     SkillStore,
@@ -316,6 +317,7 @@ class AgentRuntime:
                     result = await finalize_delivery(delivery, result, len(history))
                 elif recovery_checkpoint and self._checkpoint_store:
                     result = await finalize_recovery(self._checkpoint_store, result)
+                begin_terminal_commit(run_id)
             except BaseException as exc:
                 if self._checkpoint_store is not None:
                     with suppress(Exception):

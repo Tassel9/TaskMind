@@ -1155,3 +1155,99 @@ async def test_interrupt_before_recovery_checkpoint_keeps_source_evidence(
     assert (await manager.wait(latest)).status is RunStatus.COMPLETED
     assert len(adapter.requests) == 1
     assert any("done-x" in (m.content or "") for m in adapter.requests[0].messages)
+
+
+@pytest.mark.parametrize("action", ["interrupt", "cancel"])
+@pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("stage", ["checkpoint", "committed", "run"])
+async def test_stop_during_terminal_commit(
+    manager_factory, monkeypatch, action, failure, stage
+):
+    """Hold the actual SQLite writes on either side of checkpoint commit."""
+    registry, _ = fake_registry([
+        RuntimeError("offline") if failure else model_response(content="完成")
+    ])
+    finalized = []
+    manager, runs, checkpoints = await manager_factory(
+        registry, run_finalizers=(finalized.append,)
+    )
+    here, release, joined = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    if stage == "run":
+        store, method = runs, "mark_failed" if failure else "mark_completed"
+    else:
+        store, method = checkpoints, "fail" if failure else "complete"
+    save = getattr(store, method)
+    stop = manager._stop_active
+
+    async def barrier(*args, **kwargs):
+        if stage == "committed":
+            result = await save(*args, **kwargs)
+        here.set()
+        await release.wait()
+        return result if stage == "committed" else await save(*args, **kwargs)
+
+    async def observe_stop(*args, **kwargs):
+        joined.set()
+        await stop(*args, **kwargs)
+
+    monkeypatch.setattr(store, method, barrier)
+    monkeypatch.setattr(manager, "_stop_active", observe_stop)
+    rid, task = await manager.start("测试终态", conversation_id="receipt")
+    await asyncio.wait_for(here.wait(), 5)
+    request = asyncio.create_task(getattr(manager, action)(rid))
+    try:
+        await asyncio.wait_for(joined.wait(), 5)
+    finally:
+        release.set()
+    final = await asyncio.wait_for(request, 5)
+    await task
+    expected = RunStatus.FAILED if failure else RunStatus.COMPLETED
+    assert final.status == (await runs.require(rid)).status == expected
+    assert (await checkpoints.get(rid)).status.value == expected.value
+    assert manager.result(rid).ok is not failure
+    assert finalized == [rid]
+    assert not manager.active_run_ids and not manager._scopes
+
+
+@pytest.mark.parametrize("first", ["interrupt", "cancel"])
+async def test_first_stop_request_selects_a_single_terminal_state(
+    manager_factory, monkeypatch, first
+):
+    registry, adapter = fake_registry([model_response(content="未执行")])
+    manager, runs, _ = await manager_factory(registry)
+    started = asyncio.Event()
+    stopping = asyncio.Event()
+    release = asyncio.Event()
+    both = asyncio.Event()
+    stop = manager._stop_active
+
+    async def blocked(request):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopping.set()
+            await release.wait()
+
+    async def observe_stop(*args, **kwargs):
+        if stopping.is_set():
+            both.set()
+        await stop(*args, **kwargs)
+
+    monkeypatch.setattr(adapter, "complete", blocked)
+    monkeypatch.setattr(manager, "_stop_active", observe_stop)
+    rid, _ = await manager.start("测试暂停", conversation_id="two-stops")
+    await asyncio.wait_for(started.wait(), 5)
+    second = "cancel" if first == "interrupt" else "interrupt"
+    one = asyncio.create_task(getattr(manager, first)(rid))
+    await asyncio.wait_for(stopping.wait(), 5)
+    two = asyncio.create_task(getattr(manager, second)(rid))
+    try:
+        await asyncio.wait_for(both.wait(), 5)
+    finally:
+        release.set()
+    a, b = await asyncio.wait_for(asyncio.gather(one, two), 5)
+    expected = RunStatus.INTERRUPTED if first == "interrupt" else RunStatus.CANCELLED
+    assert a.status == b.status == (await runs.require(rid)).status == expected
+    assert manager.result(rid) is None
+    assert not manager.active_run_ids

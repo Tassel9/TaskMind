@@ -160,20 +160,22 @@ async def test_stop_waits_for_registered_task_and_handles_terminal_race(tmp_path
     manager = RunManager(runs, None, Runtime())
     await manager.initialize()
     original_start = runs.mark_started
-    original_interrupt = runs.mark_interrupted
+    original_require = runs.require
 
     async def paused(run_id):
         await original_start(run_id)
         pause_start.set()
         await allow_registration.wait()
 
-    async def complete_first(run_id, **kwargs):
+    async def complete_first(run_id):
+        # Finish while interrupt still holds a stale RUNNING snapshot.
+        runs.require = original_require
+        observed = await original_require(run_id)
         finish.set()
         await task
-        return await original_interrupt(run_id, **kwargs)
+        return observed
 
     runs.mark_started = paused
-    runs.mark_interrupted = complete_first
     starting = asyncio.create_task(manager.start("test"))
     await asyncio.wait_for(pause_start.wait(), 5)
     stopping = asyncio.create_task(manager.stop_accepting())
@@ -185,6 +187,7 @@ async def test_stop_waits_for_registered_task_and_handles_terminal_race(tmp_path
     await asyncio.wait_for(stopping, 5)
     key, task = await starting
     assert key in manager.active_run_ids
+    runs.require = complete_first
     terminal = await manager.interrupt(key)
     assert terminal.status is RunStatus.COMPLETED
     assert not manager.active_run_ids
