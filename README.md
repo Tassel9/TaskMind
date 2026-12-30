@@ -271,7 +271,9 @@ npm run electron:dev
 
 **验证协作和多轮追问**
 
-点击「新建任务」，保持普通模式，发送[项目预览](#项目预览)中的请求。
+点击「新建任务」，保持普通模式。左上角可以切换工作区，输入框左下角的回形针可以添加附件。点击右下角的模型名可切换模型，支持推理设置的模型还可以调整思考深度。
+
+[项目预览](#项目预览)使用本机 Qwen4。若已在本机启动 Basalt，可在模型菜单选择「本机 Qwen4 · Basalt」。也可以直接用已配置的模型发送下面的请求。
 
 > 周六两个人去看展，帮我整理一份交通费用表，再独立检查一下计算结果。按两人往返总价从低到高排序，保留单程用时，只给表格。<br>
 > 高铁单程每人 80 元，车程 45 分钟。大巴单程每人 50 元，车程 90 分钟。
@@ -290,9 +292,13 @@ npm run electron:dev
 
 **可选练习 · 核验本地文件**
 
-[销售表任务](docs/runtime-verification.md#从销售表到已核对的报告)演示如何独立核对计算结果。在仓库根目录创建 `workspace/`（已有则沿用），确认没有同名的 `sales.csv` 和 `report.md`。用 UTF-8 新建 `sales.csv`，三行依次为 `amount`、`10`、`20`。
+[销售表任务](docs/runtime-verification.md#从销售表到已核对的报告)演示如何独立核对计算结果。默认工作区是仓库根目录下的 `workspace/`，若目录不存在，先创建它。点击左上角的工作区名称，选择「在资源管理器中打开」。确认当前目录没有同名的 `sales.csv` 和 `report.md`，用 UTF-8 新建 `sales.csv`，三行依次为 `amount`、`10`、`20`。
 
-在新会话[输入汇总要求](docs/images/taskmind-workspace.png)，选择「重算 CSV 单列整数合计」，[确认文件和列名](docs/images/taskmind-review.png)后点击「授权读取并发送」。`report.md` 应显示 `合计=30`。展开[交付卡片](docs/images/taskmind-delivery.png)可核对输入版本和本机副本。单次授权只对本次任务生效。
+在新会话[输入汇总要求](docs/images/taskmind-workspace.png)并点击「发送」。
+
+> 请汇总 sales.csv 的 amount 列，按“合计=整数”格式在根目录新建 report.md，并发布该文件。
+
+在「确认交付要求」中检查「内容核验」是否为「重算 CSV 单列整数合计」，[核对文件和列名](docs/images/taskmind-review.png)后点击「授权读取并发送」。单次授权只对本次任务生效。展开[交付卡片](docs/images/taskmind-delivery.png)可核对输入版本并下载已核实副本。工作区的 `report.md` 和下载的副本都应显示 `合计=30`。
 
 ### 4. 使用 CLI 独立运行
 
