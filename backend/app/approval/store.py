@@ -83,10 +83,15 @@ class SQLiteApprovalStore:
         reason: str = "",
         ui_scope: str = "sandbox",
         execution_info: ExecutionInfo | None = None,
+        approval_id: str | None = None,
     ) -> ApprovalRequest:
         """创建一个 PENDING ApprovalRequest 并返回完整记录。"""
 
-        approval_id = uuid4().hex
+        approval_id = (
+            uuid4().hex
+            if approval_id is None
+            else _required(approval_id, "approval_id")
+        )
         now = _now()
         arguments = arguments or {}
         if execution_info is not None or tool_name == "computer_type":

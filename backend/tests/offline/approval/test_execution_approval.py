@@ -41,6 +41,7 @@ from app.tools import (
     ToolRegistry,
     build_safe_rule,
 )
+from app.tools.approval import ApprovalRequest
 from app.tools.hooks import ToolExecutionContext, ToolHook
 
 
@@ -223,6 +224,69 @@ async def test_old_allow_cannot_authorize_process_and_deny_survives_restart(
         result = await call(runner, **args)
         assert not result.success and "stored permission rule" in result.error
     assert len(gate.requests) == len(tool.calls) == 1
+
+
+@pytest.mark.parametrize("action", ["approve", "deny"])
+async def test_decision_between_commit_and_create_return(tmp_path, monkeypatch, action):
+    store = SQLiteApprovalStore(tmp_path / "approvals.db")
+    await store.initialize()
+    notifications = []
+
+    async def broadcast(method, params):
+        notifications.append(method)
+
+    gate = DesktopApprovalGate(store, broadcaster=broadcast)
+    create = store.create
+    args = {"task": "preview", "headers": {"Authorization": "private key"}}
+    request = ApprovalRequest(
+        tool_name="mcp__probe__ping",
+        tool_call_id="early",
+        conversation_id="chat",
+        arguments=args,
+        execution_info=Process(tmp_path).execution_info(args),
+    )
+
+    async def early_decision(**kwargs):
+        record = await create(**kwargs)
+        (stored,) = await store.list()
+        assert stored.arguments == {}
+        preview = gate.with_preview(stored)
+        assert preview.arguments["task"] == "preview"
+        assert "private key" not in preview.model_dump_json()
+        if action == "approve":
+            await gate.approve(stored.id, scope=ApprovalScope.CONVERSATION)
+        else:
+            await gate.deny(stored.id)
+        return record  # Simulate a stale PENDING read before create() returns.
+
+    monkeypatch.setattr(store, "create", early_decision)
+    result = await asyncio.wait_for(gate.request_approval(request), timeout=5)
+    if action == "approve":
+        assert result.decision is ApprovalDecision.APPROVED
+        assert result.scope is ApprovalScope.CONVERSATION
+    else:
+        assert result.decision is ApprovalDecision.DENIED
+    assert gate.pending_count == 0
+    assert notifications == ["approval.resolved"]
+
+
+@pytest.mark.parametrize("error", [OSError, asyncio.CancelledError])
+async def test_create_failure_drops_waiter_and_preview(tmp_path, monkeypatch, error):
+    store = SQLiteApprovalStore(tmp_path / "approvals.db")
+    gate = DesktopApprovalGate(store)
+
+    async def fail(**kwargs):
+        assert gate.pending_count == 1
+        raise error()
+
+    monkeypatch.setattr(store, "create", fail)
+    request = ApprovalRequest(
+        tool_name="computer_type", tool_call_id="typing", arguments={"text": "private"}
+    )
+    with pytest.raises(error):
+        await gate.request_approval(request)
+    assert gate.pending_count == 0
+    assert not gate._previews
 
 
 async def test_desktop_approval_live_preview_durable_grant_and_policy_recovery(

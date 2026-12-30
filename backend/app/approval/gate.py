@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
+from uuid import uuid4
 
 from app.tools.approval import (
     ApprovalDecision,
@@ -61,12 +62,18 @@ class DesktopApprovalGate(ApprovalGate):
         self._broadcaster = broadcaster
         # approval_id → Future，表示“正在等待用户决定的审批”。
         self._pending: dict[str, asyncio.Future[ApprovalResponse]] = {}
-        self._previews: dict[str, ApprovalRecord] = {}
+        self._previews: dict[str, ApprovalSubmission] = {}
 
     def with_preview(self, record: ApprovalRecord) -> ApprovalRecord:
         """Reconnect a pending card to its live, non-persistent argument preview."""
-        if record.status is ApprovalRequestStatus.PENDING:
-            return self._previews.get(record.id, record)
+        preview = self._previews.get(record.id)
+        if record.status is ApprovalRequestStatus.PENDING and preview is not None:
+            return record.model_copy(
+                update={
+                    "arguments": preview.display_arguments,
+                    "reason": preview.description,
+                }
+            )
         return record
 
     def set_broadcaster(self, broadcaster: Broadcaster) -> None:
@@ -86,42 +93,39 @@ class DesktopApprovalGate(ApprovalGate):
     ) -> ApprovalResponse:
         """创建持久化 PENDING 审批并等待用户 approve / deny。
 
-        顺序保证：先创建记录 → 再创建并注册 Future → 最后广播 approval.required。
-        这样 Desktop 在收到 approval.required 后立刻 approve / deny 时，
-        Future 必然已注册，`_settle` 一定能唤醒等待中的 Run —— 不会出现
-        "数据库已 resolved 但 Run 没被唤醒" 的竞态。
+        SQLite 提交后，另一连接可在 create 返回前读到记录并作出决定。
+        在落库前登记等待者和临时预览，保留用户选择的授权范围。
         """
 
-        record = await self._store.create(
-            run_id=request.run_id,
-            conversation_id=request.conversation_id,
-            tool_name=request.tool_name,
-            tool_call_id=request.tool_call_id,
-            arguments=request.arguments,
-            reason=request.description,
-            ui_scope=request.ui_scope,
-            execution_info=request.execution_info,
-        )
+        approval_id = uuid4().hex
         loop = asyncio.get_running_loop()
         future: asyncio.Future[ApprovalResponse] = loop.create_future()
-        self._pending[record.id] = future
+        self._pending[approval_id] = future
         try:
             if (
                 request.execution_info is not None
                 or request.tool_name == "computer_type"
             ):
-                record = record.model_copy(
-                    update={
-                        "arguments": request.display_arguments,
-                        "reason": request.description,
-                    }
+                self._previews[approval_id] = request
+            record = await self._store.create(
+                approval_id=approval_id,
+                run_id=request.run_id,
+                conversation_id=request.conversation_id,
+                tool_name=request.tool_name,
+                tool_call_id=request.tool_call_id,
+                arguments=request.arguments,
+                reason=request.description,
+                ui_scope=request.ui_scope,
+                execution_info=request.execution_info,
+            )
+            if not future.done() and record.status is ApprovalRequestStatus.PENDING:
+                await self._notify(
+                    "approval.required", {"approval": self.with_preview(record)}
                 )
-                self._previews[record.id] = record
-            await self._notify("approval.required", {"approval": record})
             return await future
         finally:
-            self._pending.pop(record.id, None)
-            self._previews.pop(record.id, None)
+            self._pending.pop(approval_id, None)
+            self._previews.pop(approval_id, None)
 
     async def approve(
         self,
