@@ -40,6 +40,7 @@ docs/*
 !docs/evaluation-results.md
 !docs/workspace-guide.md
 !docs/sandbox.md
+!docs/personal-agent.md
 !docs/run-budget.md
 !docs/adaptive-harness.md
 !docs/context-budget.md

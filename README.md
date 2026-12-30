@@ -26,7 +26,7 @@ TaskMind 可以记住固定的做法，也能逐次核对交付结果。
 - 中断后查看已经完成的步骤和操作回执，从可用的检查点继续。
 - 在桌面端确认输入文件和求和列，让 TaskMind 独立重算整数合计，核对输入版本、输出文件和本机发布副本。
 
-当前版本支持工作区文件处理、日志排查、定时任务和桌面操作。
+当前版本支持工作区文件处理、日志排查、定时任务和桌面操作。在「设置 → 连接」中，可以为指定文件或 Gmail 来信[设置条件提醒](docs/personal-agent.md#设置一次条件提醒)。到点先核对，已查到对应回复就静默结束。
 
 ## 项目预览
 
@@ -104,7 +104,8 @@ sequenceDiagram
 - 执行模式 — 普通模式按权限调用工具。规划模式先做只读调查，生成待确认的计划。
 - 任务进度 — `Task` 记录跨轮次的目标和步骤，`Run` 记录一次执行。恢复任务时保留原运行记录。
 - 定时调度 — 支持单次、固定间隔和 Cron 计划，桌面端可以暂停、恢复或取消计划。按时触发需要本地后端保持运行。计划按保存的指令执行，桌面端单次确认的 CSV 读取授权不会随计划复用。
-- 重启与失败 — 后端启动时恢复所有启用的计划，保留固定间隔任务尚未到达的执行时间。周期任务投递失败后按下一周期继续。
+- 重启与失败 — 同一数据库由一个宿主负责恢复和调度。启动时检查全部遗留运行，按计划和时点认领工作。计划显示「已触发」后，可在执行记录里查看本轮结果。
+- 条件跟进 — 授予后台读取权限后，再确认核对时间和补查窗口。到期直接检查文件属性或邮件头，无需调用模型。桌面端的「自动化 → 条件跟进」显示核对依据与提醒回执。
 
 在[自动化页面](docs/workspace-guide.md#核对定时计划)查看下次执行时间。实现见[任务模型](backend/app/task/models.py)与[调度器](backend/app/automation/scheduler.py)。
 
@@ -116,6 +117,7 @@ sequenceDiagram
 - 操作查证 — 对已派发但缺少回执的写入，先核对工作区版本和托管记录。外部操作需要目标系统提供可查询记录或幂等键，证据不足时保留待核实状态。
 - 中文文件名 — 发送 `创建 文件清单.md` 时，系统按完整文件名核验。文件名容易与指令混淆时，可以用引号标明[目标路径](docs/runtime-verification.md#中文文件名与交付路径)。
 - 文件核验 — 按已确认的要求检查文件是否新建、内容是否匹配、指定列的整数合计是否正确，以及发布副本是否对应最终版本。
+- 交付依赖 — 在「自动化 → 交付依赖」选择任务，授权引用另一项任务的已核验版本。复核发现源表变化时，标记相关汇总和草稿待复核，保留历史副本。
 - 桌面输入 — 写入后回读目标控件。窗口或控件身份发生变化、无法回读时，保留待核实状态。
 
 核验条件与恢复流程见[交付核验说明](docs/runtime-verification.md)，中断后的操作入口见[工作区指南](docs/workspace-guide.md)。
@@ -159,9 +161,10 @@ sequenceDiagram
 
 - 操作审批 — 需要审批的调用会展示操作内容，用户可在独立审批窗口中决定是否放行。
 - 进程隔离 — Windows 受限 Shell 和隔离模式的本地 stdio MCP 使用 AppContainer 与 Job Object。显式信任的宿主模式使用当前用户权限。
+- 个人连接 — 在桌面主窗口指定文件或邮件并设置授权期限。文件连接读取属性，Gmail 申请邮箱级元数据权限，依据所选会话的邮件头核对回复。手动核对结果保留在本机。
 - 执行追踪 — 在「执行详情」中查看模型步骤、工具调用和上下文用量。CLI 可用 `/trace <Run ID>` 查看对应轨迹。
 
-会话和运行记录保存在本机。模型请求会将选入上下文的内容发送到配置的模型端点。向量检索和联网工具按各自配置访问外部服务。详见[沙箱范围](docs/sandbox.md)。
+会话和运行记录保存在本机。模型请求会将选入上下文的内容发送到配置的模型端点。向量检索和联网工具按各自配置访问外部服务。详见[沙箱范围](docs/sandbox.md)与[个人连接授权](docs/personal-agent.md#使用个人连接)。
 
 ## 组件职责
 
@@ -171,6 +174,8 @@ sequenceDiagram
 | [FastAPI Host](backend/app/server/) / [CLI](backend/app/models/chat.py) | 分别提供本机 WebSocket 接口和命令行入口 |
 | [ConversationService](backend/app/conversation/service.py) | 读取会话历史和摘要，接收手动输入与定时任务，保存本轮对话 |
 | [AutomationScheduler](backend/app/automation/scheduler.py) | 计算下次触发时间，到点向目标会话投递任务 |
+| [MandateService](backend/app/mandate/service.py) | 保存跟进约定、核对授权与事实、记录提醒和桌面回执 |
+| [TaskDependencies](backend/app/task/dependencies.py) | 校验任务间的版本引用，向受影响的下游传播复核要求 |
 | [RunManager](backend/app/run/manager.py) | 创建、查询、暂停、取消和恢复一次执行 |
 | [AgentRuntime / AgentLoop](backend/app/agent/) | 组装上下文、请求模型、调度工具调用并保存检查点 |
 | [ContextManager](backend/app/context/) / [MemoryManager](backend/app/memory/) | 管理请求预算、滚动摘要和跨会话记忆 |
@@ -181,9 +186,11 @@ sequenceDiagram
 
 ## 评测与证据边界
 
+[调度恢复、条件跟进与交付依赖](docs/evaluation-results.md#调度恢复条件跟进与交付依赖)覆盖同库竞争、进程中断、改约、撤权、丢回执与源表换版。Gmail 使用模拟接口。
+
 [调度、交付与导入回归](docs/evaluation-results.md#调度交付与导入回归)覆盖重启后恢复计划、投递失败后的下一次执行、中文路径回读和混合导入失败重试。
 
-[离线回归](backend/tests/README.md)使用临时工作区、固定模型响应和模拟服务，检查权限、任务状态与文件结果。[故障注入测试](https://github.com/Tassel9/TaskMind/issues/2)在操作生效后中断进程，恢复后核对写入和发布的实际次数。
+[离线回归](backend/tests/README.md)使用临时工作区、固定模型响应和模拟服务，检查权限、任务状态与文件结果。[故障注入测试](https://github.com/Tassel9/TaskMind/issues/2)在操作生效后中断进程，恢复后核对写入和发布的实际次数。Gmail 连接使用模拟 Google 接口验证，真实账号接入待验证。
 
 真实模型评测使用合成任务，按模型版本、输入材料和工具预算分别比较。[上下文预算](docs/context-budget.md)检查多次读取能否保留关键证据，[融合记忆](docs/memory-fusion-evaluation.md)分别检查并发写入和跨会话召回，[子 Agent 通信](docs/subagent-communication.md)区分已有接收会话与临时创建会话的开销。
 
@@ -277,7 +284,7 @@ amount
 
 ### 4. 使用 CLI 独立运行
 
-CLI 在进程内启动运行时，完成第 1 步后即可使用。在 `backend` 目录执行以下命令。
+CLI 在进程内启动运行时。完成第 1 步后，先停止使用同一数据库的 Host，再在 `backend` 目录执行以下命令。切回桌面端时先退出 CLI。
 
 ```powershell
 .\.venv\Scripts\python.exe -m app
@@ -296,6 +303,7 @@ TaskMind
 │   │   ├── memory/、skills/、mcp/         # 记忆、技能和扩展
 │   │   ├── tools/、approval/、sandbox/    # 工具、审批与隔离
 │   │   ├── automation/、delegation/       # 定时任务与子 Agent
+│   │   ├── mandate/、connectors/          # 条件跟进与授权核对
 │   │   ├── checkpoint/、trace/            # 断点、回执与执行记录
 │   │   ├── verification/、artifact/        # 交付核验与本机副本
 │   │   └── server/                        # FastAPI 与 WebSocket RPC
@@ -318,6 +326,7 @@ Push-Location backend
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest -q tests/offline/verification/test_csv_sum.py tests/offline/checkpoint/test_operation_recovery.py
 .\.venv\Scripts\python.exe -m pytest -q tests/offline/automation/test_automation.py tests/offline/verification/test_delivery_paths.py
+.\.venv\Scripts\python.exe -m pytest -q tests/offline/automation/test_claims.py tests/offline/run/test_ownership.py tests/offline/mandate tests/offline/server/test_mandate_integration.py tests/offline/task/test_dependencies.py
 .\.venv\Scripts\python.exe -m pytest -q tests/offline/extensions/test_extensions_rpc.py tests/offline/extensions/test_import_batch.py
 Pop-Location
 
