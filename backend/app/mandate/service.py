@@ -14,6 +14,7 @@ from app.connectors.store import ConnectorError, now
 
 from .delivery import DeliveryReviews
 from .goals import MandateGoals
+from .resources import CHECK_SLOTS, Budget
 from .store import SCAN_PERIOD, MandateStore
 
 if TYPE_CHECKING:
@@ -22,7 +23,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 _READ_ERRORS = (ConnectorError, GmailError, OSError)
 _POLL_SECONDS = SCAN_PERIOD.total_seconds()
-_MAX_CHECKS = 4
 
 
 class MandateService:
@@ -81,8 +81,11 @@ class MandateService:
         until: datetime,
         timezone: str,
         timing: dict | None = None,
+        budget: Budget | None = None,
     ) -> dict[str, Any]:
-        return await self.store.create(grant_id, due_at, until, timezone, timing)
+        return await self.store.create(
+            grant_id, due_at, until, timezone, timing, budget=budget
+        )
 
     async def update(
         self,
@@ -131,6 +134,10 @@ class MandateService:
             await self.store.check_active(db, claim)
 
         try:
+            await self.store.begin_read(claim)
+        except ConnectorError:
+            return
+        try:
             # 包含等待同一账号上的手动核对时间。总时限短于认领租约。
             async with asyncio.timeout(self.store.read_timeout(claim)):
                 fact = await self.connectors.observe(
@@ -173,7 +180,7 @@ class MandateService:
                     for src, until in deadlines.items():
                         if until <= stamp and not busy[src].cancelling():
                             busy[src].cancel()
-                while len(busy) < _MAX_CHECKS:
+                while len(busy) < CHECK_SLOTS:
                     for index, (mid, version, source, until) in enumerate(queue):
                         if source not in busy:
                             queue.pop(index)

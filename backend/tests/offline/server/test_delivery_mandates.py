@@ -96,6 +96,7 @@ def test_desktop_scoped_review_end_to_end(make_app, tmp_path, monkeypatch):  # n
                 confirmed=True,
                 allow_mark=True,
                 target=target,
+                budget=dict(priority=0, checks=1, rechecks=0, notifications=1),
                 approved_task_ids=ids,
                 scope_id=preview["scope_id"],
                 schedule=dict(
@@ -107,6 +108,7 @@ def test_desktop_scoped_review_end_to_end(make_app, tmp_path, monkeypatch):  # n
             for change in (
                 {"confirmed": 1},
                 {"allow_mark": False},
+                {"budget": {"priority": True}},
                 {"scope_id": "a" * 64},
                 {"approved_task_ids": ids[:1]},
                 {"approved_task_ids": ids + ids},
@@ -181,6 +183,12 @@ def test_desktop_scoped_review_end_to_end(make_app, tmp_path, monkeypatch):  # n
             assert history["opened_at"] < history["handled_at"]
             assert history["stop_reason"] == "dispatched"
             assert history["delivery"] == "acknowledged"
+            assert history["budget"]["priority"] == 0
+            assert (
+                history["budget"]["used"]
+                == rpc("resources")["used"]
+                == dict(checks=1, rechecks=0, notifications=1, model_calls=0)
+            )
             assert client.portal.call(env.tasks.get, env.other.id) == env.other
             assert not adapter.requests
 
@@ -432,6 +440,9 @@ async def test_crash_and_two_restarts(prepared, tmp_path, stage):
         assert row["stop_reason"] == "dispatched"
         assert row["status"] == "unsatisfied"
         assert row["observations"] == 1
+        assert row["budget"]["used"] == dict(
+            checks=1, rechecks=0, notifications=1, model_calls=0
+        )
         for original in (env.draft, env.total):
             current = await restored.tasks.get(original.id)
             assert current.review_required

@@ -13,6 +13,15 @@ import aiosqlite
 
 from app.connectors.store import ConnectorError, ConnectorStore
 
+from .resources import (
+    ACCOUNT_JOIN,
+    QUEUE_ORDER,
+    attach_budget,
+    bind_budget,
+    charge,
+    shared_budget,
+    urgent_at,
+)
 from .schema import SCHEMA
 
 _END = """
@@ -29,14 +38,20 @@ SCAN_PERIOD = timedelta(seconds=5)
 _LEASE = timedelta(seconds=60)
 _FRESH = timedelta(seconds=15)
 _LATE = timedelta(seconds=10)
-_HISTORY = """
-SELECT m.*, a.first_pending_at, a.channel, a.opened_at, a.handled_at,
+_HISTORY = (
+    """
+SELECT m.*, b.*, u.blocked, a.first_pending_at, a.channel, a.opened_at, a.handled_at,
        a.observations, r.scope, r.observation, gm.goal_id
 FROM mandate_checks m
+"""
+    + ACCOUNT_JOIN
+    + """
+LEFT JOIN mandate_usage u ON u.id=m.id AND u.version=m.version
 LEFT JOIN mandate_reviews r USING(id,version)
 LEFT JOIN mandate_activity a USING(id,version)
 LEFT JOIN mandate_goal_members gm ON gm.mandate_id=m.id
 """
+)
 _INVALID_WINDOW = (
     ZoneInfoNotFoundError,
     AttributeError,
@@ -48,6 +63,7 @@ _INVALID_WINDOW = (
 
 def _public(row: aiosqlite.Row) -> dict[str, Any]:
     result = dict(row)
+    attach_budget(result)
     del result["lease"], result["lease_until"]
     result["timing"] = json.loads(row["timing"]) if row["timing"] else None
     scope = result.pop("scope", None)
@@ -117,6 +133,11 @@ class MandateStore:
                 "UPDATE mandate_checks SET state='scheduled',lease=NULL,"
                 "lease_until=NULL WHERE state='checking'"
             )
+
+    async def resources(self) -> dict:
+        async with aiosqlite.connect(self.store.database) as db:
+            db.row_factory = aiosqlite.Row
+            return await shared_budget(db, self.clock())
 
     async def list(self, *, opportunities: bool = False) -> list[dict[str, Any]]:
         async with aiosqlite.connect(self.store.database) as db:
@@ -217,11 +238,13 @@ class MandateStore:
         return rows[0]
 
     async def create(
-        self, gid, due_at, until, timezone, timing, *, scope=None
+        self, gid, due_at, until, timezone, timing, *, scope=None, budget=None
     ) -> dict[str, Any]:
         async with self.store.transaction() as db:
+            mid = uuid4().hex
+            await bind_budget(db, mid, budget=budget)
             return await self._insert(
-                db, uuid4().hex, 1, gid, due_at, until, timezone, timing, scope=scope
+                db, mid, 1, gid, due_at, until, timezone, timing, scope=scope
             )
 
     async def update(
@@ -320,7 +343,8 @@ class MandateStore:
     async def due(self) -> list[tuple[str, int, str, str | None]]:
         """先查临近截止项。同一连接共用一个执行位，独立授权按授权区分。"""
         async with self.store.transaction() as db:
-            stamp = self.clock().isoformat()
+            now = self.clock()
+            stamp = now.isoformat()
             await db.execute(
                 _END + " WHERE state!='finished' AND until<=?",
                 ("missed", stamp, stamp),
@@ -328,11 +352,13 @@ class MandateStore:
             rows = await db.execute_fetchall(
                 "SELECT m.id,m.version,COALESCE(g.connection_id,m.grant_id) source,"
                 "CASE WHEN m.provider!='delivery' THEN m.until END read_until "
-                "FROM mandate_checks m LEFT JOIN connector_grants g "
-                "ON m.grant_id=g.id WHERE m.due_at<=? AND "
-                "(m.state='scheduled' OR (m.state='checking' AND m.lease_until<=?)) "
-                "ORDER BY m.until,m.due_at,m.id",
-                (stamp, stamp),
+                "FROM mandate_checks m "
+                + ACCOUNT_JOIN
+                + "LEFT JOIN connector_grants g "
+                "ON m.grant_id=g.id WHERE m.due_at<=:stamp AND "
+                "(m.state='scheduled' OR "
+                "(m.state='checking' AND m.lease_until<=:stamp)) " + QUEUE_ORDER,
+                {"stamp": stamp, "urgent": urgent_at(now)},
             )
             return [(r["id"], r["version"], r["source"], r["read_until"]) for r in rows]
 
@@ -363,7 +389,32 @@ class MandateStore:
         return None
 
     @staticmethod
-    async def _claim(db, row, now) -> dict[str, Any]:
+    async def _afford(db, row, now, kind, *, preview=False) -> bool:
+        blocked = await charge(db, row, now, kind, preview=preview)
+        if blocked == kind:
+            await db.execute(
+                _END + " WHERE id=? AND version=?",
+                ("budget_exhausted", now.isoformat(), row["id"], row["version"]),
+            )
+        elif blocked and row["state"] == "checking":
+            # 过期租约重试被日额度暂缓，状态恢复为等候检查。
+            await db.execute(
+                "UPDATE mandate_checks SET state='scheduled',lease=NULL,"
+                "lease_until=NULL WHERE id=? AND version=?",
+                (row["id"], row["version"]),
+            )
+        return not blocked
+
+    async def _claim(self, db, row, now) -> dict[str, Any] | None:
+        # 已登记的失效证据在局部恢复、改约与领取时只复用，不再读取文件。
+        staged = row["provider"] == "delivery" and await db.execute_fetchall(
+            "SELECT 1 FROM mandate_reviews WHERE id=? AND version=? "
+            "AND json_extract(observation,'$.status')='unsatisfied'",
+            (row["id"], row["version"]),
+        )
+        kind = "rechecks" if row["started_at"] else "checks"
+        if not staged and not await self._afford(db, row, now, kind):
+            return None
         lease = uuid4().hex
         await db.execute(
             "UPDATE mandate_checks SET state='checking',lease=?,lease_until=?,"
@@ -377,6 +428,18 @@ class MandateStore:
             ),
         )
         return dict(row, lease=lease)
+
+    async def begin_read(self, claim) -> None:
+        """跨越实际尝试边界后，下一次调用按重试计；旧租约不得消耗新认领。"""
+        async with self.store.transaction() as db:
+            await self.check_active(db, claim)
+            cursor = await db.execute(
+                "UPDATE mandate_usage SET funded=0 "
+                "WHERE id=? AND version=? AND funded=1",
+                (claim["id"], claim["version"]),
+            )
+            if not cursor.rowcount:
+                raise ConnectorError("跟进没有有效的读取额度。")
 
     async def claim(self, mid: str, version: int) -> dict[str, Any] | None:
         async with self.store.transaction() as db:
@@ -490,33 +553,43 @@ class MandateStore:
             )
             if dispatch and not satisfied:
                 updated = await self._get(db, row["id"], row["version"])
-                return await self._dispatch(db, updated, stamp)
+                return await self._dispatch(db, updated, datetime.fromisoformat(stamp))
 
     async def take(self, expected: str | None = None) -> dict[str, Any] | None:
         """返回一条待交付通知或一个重查认领。先提交送达未知，再向桌面返回。"""
         async with self.store.transaction() as db:
             # 一次轮询先清掉超窗项。到期早的待发项优先，重查只取原通知。
-            stamp = self.clock().isoformat()
+            now = self.clock()
+            stamp = now.isoformat()
             await db.execute(
                 _END + " WHERE state='pending' AND until<=?",
                 ("missed", stamp, stamp),
             )
             rows = await db.execute_fetchall(
-                "SELECT * FROM mandate_checks WHERE state='pending' AND due_at<=? "
-                "AND (? IS NULL OR notification_id=?) "
-                "ORDER BY until,due_at,id LIMIT 1",
-                (stamp, expected, expected),
+                "SELECT m.* FROM mandate_checks m "
+                + ACCOUNT_JOIN
+                + "WHERE m.state='pending' AND m.due_at<=:stamp "
+                "AND (:expected IS NULL OR m.notification_id=:expected) " + QUEUE_ORDER,
+                {"stamp": stamp, "urgent": urgent_at(now), "expected": expected},
             )
-            while rows:
-                row = rows[0]
+            for index, row in enumerate(rows):
+                if index:
+                    # 前一项耗尽可能同时停止同目标下其他成员。
+                    row = await self._get(db, row["id"], row["version"])
+                    if row["state"] != "pending":
+                        continue
                 now = self.clock()
                 stamp = now.isoformat()
                 grant = await self._allowed(db, row, stamp)
                 if not grant:
-                    return None
+                    continue
                 if row["provider"] == "delivery":
                     # 移出 SQLite 事务，在任务锁内复核授权，按原认领提交。
-                    return await self._claim(db, row, now)
+                    if await self._afford(db, row, now, "notifications", preview=True):
+                        claim = await self._claim(db, row, now)
+                        if claim:
+                            return claim
+                    continue
                 latest = json.loads(grant["latest"]) if grant["latest"] else {}
                 age = now - datetime.fromisoformat(row["checked_at"])
                 latest_at = latest.get("observed_at", "")
@@ -525,22 +598,33 @@ class MandateStore:
                     and latest["status"] != row["status"]
                 )
                 if timedelta() <= age < _FRESH and not changed:
-                    return await self._dispatch(db, row, stamp)
+                    sent = await self._dispatch(db, row, now)
+                    if sent:
+                        return sent
+                    continue
                 if expected:
                     return None
+                if not await self._afford(db, row, now, "notifications", preview=True):
+                    continue
                 # 有其他可领取的通知时将旧证据交还扫描器，保留原通知 ID。
                 # 已不足一次扫描周期或同一授权连续到点时，优先重查临期项。
-                if datetime.fromisoformat(row["until"]) - now <= SCAN_PERIOD:
-                    return await self._claim(db, row, now)
-                rows = await db.execute_fetchall(
-                    "SELECT * FROM mandate_checks WHERE state='pending' "
-                    "AND due_at<=? AND until>? AND grant_id!=? "
-                    "AND (provider='delivery' OR (checked_at>? AND checked_at<=?)) "
-                    "ORDER BY until,due_at,id LIMIT 1",
-                    (stamp, stamp, row["grant_id"], (now - _FRESH).isoformat(), stamp),
+                fresh = (now - _FRESH).isoformat()
+                other_ready = any(
+                    other["grant_id"] != row["grant_id"]
+                    and other["until"] > stamp
+                    and (
+                        other["provider"] == "delivery"
+                        or fresh < other["checked_at"] <= stamp
+                    )
+                    for other in rows[index + 1 :]
                 )
-                if not rows:
-                    return await self._claim(db, row, now)
+                if not other_ready or (
+                    datetime.fromisoformat(row["until"]) - now <= SCAN_PERIOD
+                ):
+                    claim = await self._claim(db, row, now)
+                    if claim:
+                        return claim
+                    continue
                 await db.execute(
                     "UPDATE mandate_checks SET state='scheduled' "
                     "WHERE id=? AND version=?",
@@ -548,8 +632,10 @@ class MandateStore:
                 )
             return None
 
-    @staticmethod
-    async def _dispatch(db, row, stamp):
+    async def _dispatch(self, db, row, now):
+        if not await self._afford(db, row, now, "notifications"):
+            return None
+        stamp = now.isoformat()
         await db.execute(
             "UPDATE mandate_checks SET state='finished',stop_reason='dispatched',"
             "delivery='unknown',stopped_at=?,dispatched_at=? "

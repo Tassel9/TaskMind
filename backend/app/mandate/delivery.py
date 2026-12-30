@@ -100,6 +100,7 @@ class DeliveryReviews:
             if staged:
                 fact = previous
             else:
+                await self.store.begin_read(claim)
                 try:
                     async with asyncio.timeout(self.store.read_timeout(claim)):
                         fact = await self.tasks.observe_review(scope, guard)
