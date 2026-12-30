@@ -50,6 +50,7 @@ export const RpcMethods = {
   computerRequestPermission: 'computer.request_permission',
   computerLatestObservation: 'computer.latest_observation',
   extensionList: 'extension.list',
+  extensionCommands: 'extension.commands',
   extensionImportPreview: 'extension.import.preview',
   extensionImportApply: 'extension.import.apply',
   skillInstall: 'skill.install',

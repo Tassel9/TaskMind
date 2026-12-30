@@ -1,6 +1,8 @@
 import { memo, type ReactNode } from 'react'
 import { Paperclip } from 'lucide-react'
 import { parseAttachments } from '../api/attachments'
+import { splitCapabilities } from '../agent/slash'
+import { CapabilityTags } from './SlashMenu'
 import type { Message, VerificationReport } from '../api/types'
 import { EmptyState } from './ui'
 import { AssistantContent } from './AssistantContent'
@@ -119,10 +121,12 @@ export default memo(function MessageList({
     <div className="tm-history">
       {thread.map((turn) => {
         if (turn.role === 'user') {
-          const { text, files } = parseAttachments(turn.content)
+          const { text: content, files } = parseAttachments(turn.content)
+          const { text, items } = splitCapabilities(content)
           return (
             <div key={turn.key} className="message-user">
               <div className="message-user__body">
+                <CapabilityTags items={items} />
                 {text}
                 {!!files.length && <div className="message-files">
                   {files.map(file => <span key={file} title={file}><Paperclip size={14} />{file.split('/').pop()}</span>)}

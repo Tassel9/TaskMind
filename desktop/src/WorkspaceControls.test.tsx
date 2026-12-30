@@ -37,6 +37,11 @@ beforeEach(async () => {
         return { switching: true, root }
       case 'model_settings.options':
         return params.model ? { ...choices, custom: { ...params, efforts: [] } } : choices
+      case 'extension.commands': return {
+        skills: [{ name: 'trip', description: '旅行规划', scope: 'project' }],
+        tools: [{ name: 'mcp__rail__search', server: 'rail', description: '查询车次', permission: 'allowed' }],
+        mcp_error: false,
+      }
       case 'conversation.create': return { conversation: { id: 'c1', title: '出行' } }
       case 'conversation.send': return new Promise(() => {})
       case 'conversation.get': return { conversation: { id: 'c1', title: '出行' }, messages: [] }
@@ -63,6 +68,30 @@ afterEach(() => {
   localStorage.clear()
   useEventsStore.setState({ connected: false, eventsByRun: {}, runStatuses: {} })
   useToastsStore.setState({ toasts: [] })
+})
+
+it('斜杠菜单打开已有文件和模型控件，切换模式保留草稿，扩展只跟随本轮发送', async () => {
+  const picker = vi.spyOn(screen.getByLabelText('选择附件'), 'click')
+  const choose = async (text: string, item: RegExp) => {
+    type(text)
+    fireEvent.click(await screen.findByRole('option', { name: item }))
+  }
+  await choose('比价 /file', /文件 file/)
+  expect(picker).toHaveBeenCalledOnce()
+  await choose('比价 /plan', /计划 plan/)
+  expect(draft().value).toBe('比价 ')
+  expect((screen.getByLabelText('执行模式') as HTMLSelectElement).value).toBe('plan')
+  await choose('比价 /计划', /退出规划模式/)
+  await choose('比价 /model', /模型 model/)
+  click(/本机 Qwen4/)
+  await choose('比价 /trip', /trip 项目/)
+  await choose('比价 /mcp search', /search rail/)
+  expect(call.mock.calls.some(([method]) => method === 'conversation.send')).toBe(false)
+  click('发送')
+  await waitFor(() => expect(call).toHaveBeenCalledWith('conversation.send', expect.objectContaining({
+    model_selection: local, content: '/skill trip /mcp mcp__rail__search 比价',
+  }), { timeoutMs: 0 }))
+  expect(screen.queryByLabelText('移除 trip')).toBeNull()
 })
 
 it('本机选择和思考深度随首条消息送往主 Agent，随后记在新会话', async () => {

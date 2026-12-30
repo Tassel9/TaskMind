@@ -268,8 +268,7 @@ class RuntimeContextSession:
     ) -> None:
         """把 skill_read 命中的 Skill 加入本 Run 的活动集合。"""
 
-        provider = self._skill_context_provider
-        if self._skill_store is None or provider is None:
+        if self._skill_store is None or self._skill_context_provider is None:
             return
         skill_name, found = skill_read_outcome(result.output)
         if not skill_name:
@@ -282,9 +281,29 @@ class RuntimeContextSession:
                 error="skill not found",
             )
             return
+        await self.activate_named_skill(skill_name, emitter=emitter, step=step)
+
+    async def activate_named_skill(
+        self,
+        skill_name: str,
+        *,
+        emitter: EventEmitter,
+        step: int,
+    ) -> str | None:
+        """显式选择与 skill_read 共用加载、预算和事件，失败时返回提示。"""
+
+        provider = self._skill_context_provider
+        if self._skill_store is None or provider is None:
+            return "本次任务无法加载技能。"
         if skill_name in self._active_skills:
-            return
-        skill = await self._skill_store.load(skill_name)
+            return None
+        try:
+            skill = await self._skill_store.load(skill_name)
+        except OSError:
+            await self._emit_activation_failed(
+                emitter, step=step, skill_name=skill_name, error="skill read failed",
+            )
+            return f"无法读取技能 {skill_name}，请检查技能目录的访问权限。"
         if skill is None:
             await self._emit_activation_failed(
                 emitter,
@@ -292,7 +311,7 @@ class RuntimeContextSession:
                 skill_name=skill_name,
                 error="skill not found",
             )
-            return
+            return f"技能 {skill_name} 不存在或已停用，请从 / 菜单重新选择。"
         if provider.would_exceed_budget(
             tuple(self._active_skills.values()),
             skill,
@@ -303,7 +322,7 @@ class RuntimeContextSession:
                 skill_name=skill_name,
                 error="active skill context budget exceeded",
             )
-            return
+            return f"加载 {skill_name} 将超出技能数量或上下文预算，请减少选用的技能。"
         self._active_skills[skill.metadata.name] = skill
         await emitter.emit(
             AgentEventType.SKILL_ACTIVATED,
@@ -315,6 +334,7 @@ class RuntimeContextSession:
                 tuple(self._active_skills.values())
             ),
         )
+        return None
 
     @staticmethod
     async def _emit_activation_failed(

@@ -1,0 +1,97 @@
+.slash-menu {
+  position: fixed;
+  z-index: 60;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  container-type: inline-size;
+  user-select: none;
+}
+.slash-menu .slash-group {
+  padding: 4px 9px 5px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+}
+.slash-menu > div + div .slash-group { margin-top: 5px; }
+.slash-menu button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 39px;
+  padding: 7px 12px 7px 10px;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 21px;
+  text-align: left;
+  border: none;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 10px;
+}
+.slash-menu button[aria-selected=true] { background: var(--surface-hover); }
+.slash-menu button > svg { flex: none; color: var(--text-secondary); }
+.slash-menu button > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.slash-name { flex: none; font-weight: 500; max-width: 43%; }
+.slash-alias { max-width: 25%; color: var(--text-tertiary); font-size: 13px; }
+.slash-description {
+  color: var(--text-secondary);
+  margin-left: auto;
+  max-width: 52%;
+  font-size: 13px;
+}
+.slash-approval { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 12px; }
+.slash-status { font-size: 13px; padding: 10px; color: var(--text-secondary); }
+@container (width < 405px) {
+  .slash-description { display: none; }
+  .slash-name { max-width: 55%; }
+  .slash-alias { max-width: none; }
+}
+.capability-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+.capability-tag {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.capability-tag span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capability-tag svg, .capability-tag button { flex: none; }
+.capability-tag button {
+  border: none;
+  display: grid;
+  place-items: center;
+  color: inherit;
+  padding: 3px;
+  margin-right: -3px;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.capability-tag button:hover { background: var(--surface-hover); }
+.message-user .capability-tags { margin-bottom: 5px; }

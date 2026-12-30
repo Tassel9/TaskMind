@@ -19,6 +19,7 @@ const providers: Record<string, string> = {
 const providerName = (provider: string) => providers[provider] ?? provider
 
 export function useChatModel(id: string | null, root: string) {
+  const [menu, setMenu] = useState<'model' | 'depth' | 'custom'>()
   const connected = useEventsStore(s => s.connected)
   const key = modelKey(id, root)
   const [selection, setSelection] = useState(() => window.taskmind ? readModel(key) : undefined)
@@ -49,7 +50,7 @@ export function useChatModel(id: string | null, root: string) {
   }
   const all = custom ?? extra.data?.custom
   return {
-    current, selection, selected, choose, choices: data,
+    current, selection, selected, choose, choices: data, menu, setMenu,
     options: all && !options.some(row => sameModel(row, all)) ? [...options, all] : options,
     error: extra.isError || choices.isError,
   }
@@ -61,8 +62,7 @@ export function ChatModelPicker({ state, disabled, running, openSettings }: {
   running: boolean
   openSettings: () => void
 }) {
-  const { current, selected, choose, options, choices, error } = state
-  const [menu, setMenu] = useState<'model' | 'depth' | 'custom'>()
+  const { current, selected, choose, options, choices, error, menu, setMenu } = state
   const modelButton = useRef<HTMLButtonElement>(null)
   const depthButton = useRef<HTMLButtonElement>(null)
   const [provider, setProvider] = useState('')

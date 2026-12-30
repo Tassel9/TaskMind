@@ -12,7 +12,7 @@ import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { HighlighterCore, LanguageRegistration } from 'shiki/core'
 
-const THEME = 'github-dark'
+const THEME = 'github-light'
 
 /** 支持高亮的语言子路径 bundle（shiki 按需加载 grammar），含常用别名。 */
 const LANG_BUNDLES: Record<string, () => Promise<{ default: LanguageRegistration[] }>> = {
@@ -46,7 +46,7 @@ function getHighlighter(): Promise<HighlighterCore> {
     highlighterPromise = Promise.all([
       import('shiki/core'),
       import('@shikijs/engine-javascript'),
-      import('@shikijs/themes/github-dark'),
+      import('@shikijs/themes/github-light'),
     ]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }, theme]) =>
       createHighlighterCore({ themes: [theme.default], engine: createJavaScriptRegexEngine() }),
     )

@@ -26,7 +26,7 @@ import ComputerPage from './pages/ComputerPage'
 import MemoryPage from './pages/MemoryPage'
 import RunDetailPage from './pages/RunDetailPage'
 import RunsPage from './pages/RunsPage'
-import SettingsPage from './pages/SettingsPage'
+import SettingsPage, { type SettingsSection } from './pages/SettingsPage'
 import './navigation.css'
 
 export type PageKey =
@@ -52,7 +52,7 @@ export default function App(): React.JSX.Element {
 function WorkspacePage(): React.JSX.Element {
   const queryClient = useQueryClient()
   const [page, setPage] = useState<PageKey>('chat')
-  const [modelsFirst, setModelsFirst] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
   const [followup, setFollowup] = useState<ReminderLink>()
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null)
@@ -141,7 +141,7 @@ function WorkspacePage(): React.JSX.Element {
   const pendingApprovalCount = pendingApprovalsQuery.data?.length ?? 0
 
   const navigate = (next: PageKey): void => {
-    setModelsFirst(false)
+    setSettingsSection('general')
     setFollowup(undefined)
     setPage(next)
     setSelectedRunId(null)
@@ -256,7 +256,7 @@ function WorkspacePage(): React.JSX.Element {
         ) : null}
         {page === 'chat' && (
           <ChatPage
-            onModelSettings={() => { navigate('settings'); setModelsFirst(true) }}
+            onSettings={section => { navigate('settings'); setSettingsSection(section) }}
             onNavigate={navigate}
             onOpenRun={openRun}
             selectedId={selectedConversationId}
@@ -284,7 +284,7 @@ function WorkspacePage(): React.JSX.Element {
         {page === 'artifacts' && <ArtifactsPage onOpenRun={openRun} />}
         {page === 'computer' && <ComputerPage />}
         {page === 'memory' && <MemoryPage />}
-        {page === 'settings' && <SettingsPage modelsFirst={modelsFirst} />}
+        {page === 'settings' && <SettingsPage initialSection={settingsSection} />}
       </div>
       <ToastViewport />
     </div>

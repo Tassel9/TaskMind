@@ -147,7 +147,7 @@ summary:focus-visible {
 }
 
 .message-assistant__body {
-  color: var(--border);
+  color: var(--text);
   font-size: 13.5px;
   line-height: 1.72;
   overflow-wrap: anywhere;
@@ -190,8 +190,9 @@ summary:focus-visible {
 .message-assistant__body code {
   padding: 1px 4px;
   border-radius: 4px;
-  background: var(--bg-surface-raised);
-  color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
   font-size: 0.91em;
 }
 
@@ -202,17 +203,20 @@ summary:focus-visible {
   overflow-x: auto;
   border: 1px solid var(--border-subtle);
   border-radius: 9px;
-  background: var(--text);
-  color: var(--border);
+  background: var(--surface);
+  color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.55;
 }
 
 .message-assistant__body pre code {
   padding: 0;
+  border: 0;
   background: transparent;
+  color: inherit;
   font-size: inherit;
+  font-variant-ligatures: none;
 }
 
 /* ---- GFM 扩展（react-markdown + remark-gfm）---- */
@@ -302,39 +306,10 @@ summary:focus-visible {
   accent-color: var(--accent);
 }
 
-/* ---- Shiki 代码块（TextMate 高亮，视觉接近 VS Code）---- */
-.assistant-code {
-  margin: 13px 0;
-  padding: 14px 15px;
-  overflow-x: auto;
-  border: 1px solid var(--border-subtle);
-  border-radius: 9px;
-  background: var(--text);
-  color: var(--border);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.55;
-}
+/* Shiki 在原有 pre 外多一层容器，正文间距跟随外层。 */
+div.assistant-code { margin: 13px 0; }
+.message-assistant__body .assistant-code > pre { margin: 0; }
 
-.assistant-code > pre {
-  filter: grayscale(1);
-  margin: 0;
-  padding: 0;
-  background: transparent !important;
-  color: inherit;
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-}
-
-.assistant-code code {
-  padding: 0;
-  background: transparent;
-  font-family: inherit;
-  font-size: inherit;
-  color: inherit;
-  font-variant-ligatures: none;
-}
 .assistant-reasoning {
   display: contents;
 }

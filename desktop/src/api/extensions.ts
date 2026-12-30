@@ -159,6 +159,16 @@ export async function listExtensions(): Promise<ExtensionsOverview> {
   return rpcClient.call<ExtensionsOverview>(RpcMethods.extensionList, {})
 }
 
+export interface ExtensionCommands {
+  skills: Pick<InstalledSkill, 'name' | 'description' | 'scope'>[]
+  tools: { name: string; server: string; description: string; permission: Exclude<MCPPermission, 'forbidden'> }[]
+  mcp_error: boolean
+}
+
+export function listExtensionCommands(): Promise<ExtensionCommands> {
+  return rpcClient.call<ExtensionCommands>(RpcMethods.extensionCommands, {})
+}
+
 export async function previewExtensionImport(
   input: ExtensionImportInput,
 ): Promise<ExtensionImportPlan> {

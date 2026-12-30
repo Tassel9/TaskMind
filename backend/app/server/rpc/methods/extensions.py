@@ -23,6 +23,7 @@ from app.mcp import (
     MCPServerConfig,
     MCPServerStatus,
 )
+from app.mcp.commands import available_mcp_tools
 from app.mcp.trust import host_execution
 from app.sandbox import SandboxFilesystemMode, SandboxNetworkMode, SandboxSupervisor
 from app.sandbox.authorization import digest
@@ -31,6 +32,43 @@ from app.skills import SkillScope
 
 from ..dispatcher import RpcContext, RpcDispatcher
 from ..protocol import JsonRpcError, RpcErrorCode
+
+
+async def extension_commands(
+    params: dict[str, Any],
+    ctx: RpcContext,
+) -> dict[str, Any]:
+    """输入框只需可用能力的名称和说明。查询不启动服务，也不执行安装预检。"""
+
+    del params
+    app = ctx.application
+    catalog = await app.skill_store.catalog() if app.skill_store is not None else ()
+    skills = [
+        {"name": item.name, "description": item.description, "scope": item.scope.value}
+        for item in catalog
+    ]
+    try:
+        tools = await available_mcp_tools(
+            app.mcp_config_store, app.mcp_manager, app.tool_registry
+        )
+    except (MCPConfigurationError, OSError, UnicodeError):
+        return {"skills": skills, "tools": [], "mcp_error": True}
+
+    entries = []
+    for name, tool in tools.items():
+        # 远端说明长度不受限，菜单只取摘要，不携带工具参数或服务器配置。
+        description = tool.definition.description.removeprefix(
+            f"[MCP: {tool.server_name}] "
+        )
+        entries.append(
+            {
+                "name": name,
+                "server": tool.server_name,
+                "description": " ".join(description[:500].split()),
+                "permission": tool.definition.permission.value,
+            }
+        )
+    return {"skills": skills, "tools": entries, "mcp_error": bool(app.mcp_error)}
 
 
 async def extension_list(
@@ -483,6 +521,7 @@ def _server_dict(
 
 
 def register(dispatcher: RpcDispatcher) -> None:
+    dispatcher.register("extension.commands", extension_commands)
     dispatcher.register("extension.list", extension_list)
     dispatcher.register("extension.import.preview", extension_import_preview)
     dispatcher.register("extension.import.apply", extension_import_apply)
@@ -498,6 +537,7 @@ def register(dispatcher: RpcDispatcher) -> None:
 
 
 __all__ = [
+    "extension_commands",
     "extension_list",
     "extension_import_apply",
     "extension_import_preview",

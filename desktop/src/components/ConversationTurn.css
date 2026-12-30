@@ -91,11 +91,6 @@
 }
 :is(.tm-history, .tm-turn) .message-assistant__body > :first-child { margin-top: 0; }
 :is(.tm-history, .tm-turn) .message-assistant__body > :last-child { margin-bottom: 0; }
-:is(.tm-history, .tm-turn) .message-assistant__body :not(pre) > code {
-  color: var(--text);
-  background: var(--surface-hover);
-}
-:is(.tm-history, .tm-turn) .assistant-code { filter: grayscale(1); }
 .tm-history:has(+ .tm-turn) .message-assistant:last-child { margin-bottom: 12px; }
 .tm-response .stream-cursor { display: inline-block; }
 

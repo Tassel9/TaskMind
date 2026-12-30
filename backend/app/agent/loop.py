@@ -81,6 +81,13 @@ from .runtime_helpers import (
     run_budget_event_fields,
     without_legacy_fixed_date,
 )
+from .slash_commands import (
+    MANUAL_SELECTION,
+    MCPToolLookup,
+    SlashCommandError,
+    activate_selections,
+    selections,
+)
 from .tool_hooks import AgentEventHook
 from .tool_round_executor import ToolRoundExecutor
 from .turn_input import TurnInput
@@ -176,6 +183,7 @@ class AgentLoop:
         skill_context_provider: SkillContextProvider | None,
         prefix_reuse_enabled: bool,
         harness_policy: Policy = Policy.BASELINE,
+        mcp_lookup: MCPToolLookup | None = None,
     ) -> None:
         self._harness_policy = harness_policy
         self._model_registry = model_registry
@@ -193,6 +201,7 @@ class AgentLoop:
         self._memory_manager = memory_manager
         self._skill_store = skill_store
         self._skill_context_provider = skill_context_provider
+        self._mcp_lookup = mcp_lookup
         self._prefix_reuse_enabled = prefix_reuse_enabled
         self._tool_round_executor = ToolRoundExecutor(
             registry=tool_registry,
@@ -260,6 +269,15 @@ class AgentLoop:
         # 原始消息用于 AgentResult 和数据库持久化，始终保留完整工具协议。
         historical_message_count = len(history)
         messages = [*history, *initial, user_message]
+        # 只有手动会话的主 Run 绑定输入通道。恢复时用该 Run 的原始首句
+        # 重新校验，不能从其他轮的历史、程序生成的消息或工具结果推断选择。
+        pending_selections = selections(initial)
+        if channel and (
+            recovery_checkpoint is None
+            or recovery_checkpoint.user_message.name == MANUAL_SELECTION
+        ):
+            pending_selections.extend(selections((user_message,)))
+        explicit = bool(pending_selections)
         transformed_history = tuple(
             without_legacy_fixed_date(message) for message in history
         )
@@ -365,7 +383,7 @@ class AgentLoop:
         team = (
             current_team(conversation_id)
             if mode is AgentMode.NORMAL and budget_scope.parent is None
-            and not (profile or delivery)
+            and not (profile or delivery or explicit)
             else None
         )
         reports = None
@@ -483,7 +501,7 @@ class AgentLoop:
                     )
             if (
                 step == 1 and not steered and closed and neutral and neutral.direct
-                and not reports
+                and not reports and not explicit
                 and neutral.plan.literal and not budget_forces_final
                 and not (preference and preference.managed)
                 and not await self._has_unwritten_task_progress(conversation_id)
@@ -517,6 +535,7 @@ class AgentLoop:
             )
             if channel and (batch := await channel.take(before)):
                 messages.extend(batch)
+                pending_selections.extend(selections(batch))
                 steered = True
                 if draft_only:
                     # 首句的成稿要求追加在请求末尾，复用旧前缀会把它带回来。
@@ -595,6 +614,22 @@ class AgentLoop:
                 # Only reversible chat answers can consume inferred habits.
                 # No implicit external actions, including deferred tools.
                 skill_tool_scope = frozenset()
+            if pending_selections:
+                try:
+                    skill_tool_scope = await activate_selections(
+                        pending_selections, mode=mode,
+                        closing=force_final_answer or closing_can_deliver,
+                        scope=skill_tool_scope, registry=self._tool_registry,
+                        session=context_session, activated_tools=activated_tools,
+                        mcp_lookup=self._mcp_lookup,
+                        emitter=emitter, step=step,
+                    )
+                except SlashCommandError as exc:
+                    return await stop_with_error(
+                        exc, AgentStopReason.CONTEXT_ERROR, step=step - 1,
+                    )
+                pending_selections.clear()
+                explicit = True
             if closing_can_deliver:
                 request_tools = self._tool_registry.closing_definitions_for_mode(
                     mode,
@@ -636,6 +671,16 @@ class AgentLoop:
                 # 易变事实通过按需工具获取；Run 级缓存与 Skill 状态由
                 # RuntimeContextSession 管理，Task 仍在每个 Step 重新读取。
                 trailing_system_messages: list[Message] = []
+                if explicit:
+                    trailing_system_messages.append(Message(
+                        role=MessageRole.SYSTEM,
+                        name="taskmind_slash_commands",
+                        content=(
+                            "本轮消息开头 /skill 指定的技能已加载，无需重复读取。"
+                            "/mcp 指定了用户要使用的工具，请按要求调用并复用已有结果。"
+                            "缺少必要信息时先询问用户。"
+                        ),
+                    ))
                 if reports:
                     trailing_system_messages.append(reports.message)
                 if profile:
@@ -1629,7 +1674,8 @@ class AgentLoop:
     def _error_message(error: AgentRuntimeError) -> Message:
         return Message(
             role=MessageRole.ASSISTANT,
-            content=f"Agent stopped: {error}",
+            content=str(error) if isinstance(error, SlashCommandError)
+            else f"Agent stopped: {error}",
         )
 
     async def _has_unwritten_task_progress(

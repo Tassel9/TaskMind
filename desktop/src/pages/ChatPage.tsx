@@ -42,7 +42,7 @@ interface ChatProps {
   onOpenRun: (id: string) => void
   drafts: Drafts
   setDrafts: Dispatch<SetStateAction<Drafts>>
-  onModelSettings?: () => void
+  onSettings?: (section: 'models' | 'extensions') => void
 }
 
 export default function ChatPage(props: ChatProps): React.JSX.Element {
@@ -53,7 +53,7 @@ export default function ChatPage(props: ChatProps): React.JSX.Element {
 
 function ConversationPane({
   selectedId: id, submission, drafts, setDrafts, onNewConversation, onOpenRun,
-  onNavigate, conversationSidebarOpen, onToggleConversationSidebar, onModelSettings,
+  onNavigate, conversationSidebarOpen, onToggleConversationSidebar, onSettings,
 }: ChatProps & { submission: ReturnType<typeof useChatSubmission> }): React.JSX.Element {
   const client = useQueryClient()
   const connected = useEventsStore(state => state.connected)
@@ -78,7 +78,7 @@ function ConversationPane({
     ...prev, [draftKey]: { ...(prev[draftKey] ?? draft), files, retryInbox: undefined, retryInput: undefined, retryAfter: undefined },
   }))
   const setMode = (mode: AgentMode) => setDrafts(prev => ({
-    ...prev, [draftKey]: { ...draft, mode, retryInput: undefined, retryInbox: undefined, skipPreferenceOnce: false },
+    ...prev, [draftKey]: { ...(prev[draftKey] ?? draft), mode, retryInput: undefined, retryInbox: undefined, skipPreferenceOnce: false },
   }))
   const skipOnce = (skipPreferenceOnce: boolean) => {
     setDrafts(prev => ({ ...prev, [draftKey]: { ...draft, skipPreferenceOnce, retryInput: undefined } }))
@@ -366,9 +366,11 @@ function ConversationPane({
                 await queue.enqueue(...args)
               } : undefined}
               mode={mode} onModeChange={setMode} commands={commands}
+              onOpenModel={models.choices ? () => models.setMenu('model') : undefined}
+              onOpenExtensions={() => onSettings ? onSettings('extensions') : onNavigate('settings')}
               workspaceRoot={workspace?.current.root} files={draft.files} onFilesChange={setFiles}
               modelPicker={<ChatModelPicker state={models} disabled={queue.busy || loading}
-                running={running} openSettings={onModelSettings ?? (() => onNavigate('settings'))} />}
+                running={running} openSettings={() => onSettings ? onSettings('models') : onNavigate('settings')} />}
               value={draft.text} onValueChange={text => { queue.clearError(); setDraft(text) }} retryDraft={draft.review}
               onSend={async (content, delivery, review) => {
                 setPlanNotice('')

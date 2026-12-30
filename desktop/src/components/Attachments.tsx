@@ -98,6 +98,7 @@ export function useAttachments(
     }
   }
 
+  const pick = () => { if (!locked) picker.current?.click() }
   const button = <>
     <input ref={picker} type="file" multiple hidden disabled={locked} aria-label="选择附件"
       onChange={event => {
@@ -107,7 +108,7 @@ export function useAttachments(
       }} />
     <button type="button" className="attachment-button" aria-label="添加附件"
       title="选择、拖入或粘贴附件（最多 8 个，共 8 MiB）。支持文本、PDF 和 Office 文字提取，在 Windows 上可识别图片文字。"
-      disabled={locked} onClick={() => picker.current?.click()}>
+      disabled={locked} onClick={pick}>
       <Paperclip size={18} aria-hidden="true" />
     </button>
   </>
@@ -134,5 +135,5 @@ export function useAttachments(
     </div>
   ) : null
 
-  return { button, tray, handlers, busy, prepare }
+  return { button, tray, handlers, busy, prepare, pick }
 }

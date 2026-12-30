@@ -86,6 +86,7 @@ from app.mcp import (
     MCPConfigurationStore,
     MCPStatusTool,
 )
+from app.mcp.commands import available_mcp_tools
 from app.memory import (
     DEFAULT_DEFERRED_MEMORY_TOOL_NAMES,
     DEFAULT_MEMORY_DIR,
@@ -716,6 +717,9 @@ class Application:
             memory_maintenance_reflector=memory_maintenance_reflector,
             skill_store=skill_store,
             skill_context_provider=skill_context_provider,
+            mcp_lookup=lambda: available_mcp_tools(
+                self.mcp_config_store, mcp_manager, tool_registry,
+            ),
             tool_hooks=computer_hooks,
             post_run_submit=self.post_run_processor.submit,
             run_budget_config=self._run_budget_config,

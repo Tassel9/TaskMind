@@ -6,11 +6,13 @@ import { ArrowUp, ChevronDown, ClipboardCheck, ListPlus, Pause, Play, SlidersHor
 
 import { suggestDelivery, type DeliveryDraft } from '../agent/deliveryDraft'
 import { profileEdit, type ProfileEdit } from '../agent/profileEdit'
+import { splitCapabilities, withCapabilities } from '../agent/slash'
 import { useBusyEnter } from '../stores/busyEnter'
 import CommandPalette, { type ComposerCommand } from './CommandPalette'
 import { useAttachments } from './Attachments'
 import DeliveryDialog from './DeliveryDialog'
 import SaveDetailsDialog from './SaveDetailsDialog'
+import { CapabilityTags, useSlashMenu } from './SlashMenu'
 import './Composer.css'
 
 export type { ComposerCommand }
@@ -36,6 +38,8 @@ export interface ComposerProps {
   files?: File[]
   onFilesChange?: (files: File[]) => void
   modelPicker?: ReactNode
+  onOpenModel?: () => void
+  onOpenExtensions?: () => void
   /** 轻量 Command palette 项（CtrlK）。 */
   commands?: ComposerCommand[]
 }
@@ -60,6 +64,8 @@ export default function Composer({
   files = [],
   onFilesChange,
   modelPicker,
+  onOpenModel,
+  onOpenExtensions,
   commands,
 }: ComposerProps): React.JSX.Element {
   const [internalValue, setInternalValue] = useState('')
@@ -70,6 +76,7 @@ export default function Composer({
   const retry = useRef<{ content: string; draft: DeliveryDraft } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const draft = value ?? internalValue
+  const { items, text } = splitCapabilities(draft, true)
   const submitting = useRef(false)
   const preferred = useBusyEnter(state => state.primary)
   const primary = running ? preferred : 'followup'
@@ -80,13 +87,15 @@ export default function Composer({
   const attachments = useAttachments(files, next => onFilesChange?.(next), locked || queueBusy, workspaceRoot)
   const busy = locked || attachments.busy
   const empty = !draft.trim() && !files.length
-  const canSend = !empty && !busy && !queueBusy && (!running || !!onEnqueue)
+  const modeConflict = mode === 'plan' && items.length > 0
+  const canSend = !empty && !busy && !queueBusy && !modeConflict && (!running || !!onEnqueue)
   const resume = !running && empty && !!onResumeQueue
   const sendLabel = resume ? '继续发送队列' : queueBusy || busy && sending ? '正在发送'
     : onEnqueue && !empty ? labels[primary] : '发送'
-  const placeholder = home ? '直接说说你想做什么…'
+  const placeholder = items.length ? '补充任务要求，或输入 / 继续添加…'
+    : home ? '直接说说你想做什么，输入 / 选择技能或工具…'
     : onSteerQueue ? `${shortcut} 插话发送全部排队消息`
-    : running && onEnqueue ? `Enter ${labels[primary]}，${shortcut} ${labels[alternative]}` : '继续对话…'
+    : running && onEnqueue ? `Enter ${labels[primary]}，${shortcut} ${labels[alternative]}` : '继续对话，输入 / 选择技能或工具…'
   const fileTask = /保存为|输出到|写入|(?:新建|生成|导出|发布|交付|核对|核验).{0,14}(?:工作区|文件|报告|表格|文档)|(?:新建|生成|保存|创建|发布|导出|交付|核对|核验|create|save|write|publish).{0,260}\.[a-z][a-z0-9]{0,11}\b/i.test(draft)
   const actions = canSend && mode === 'normal' ? [
     ...(commands ?? []),
@@ -110,6 +119,20 @@ export default function Composer({
     onValueChange?.(next)
   }
 
+  const slash = useSlashMenu({
+    input: textareaRef, text, items,
+    change: next => { retry.current = null; setDraft(next) },
+    disabled: busy || queueBusy || commandOpen || !!review || !!edit,
+    planning: mode === 'plan',
+    pickFile: workspaceRoot ? attachments.pick : undefined,
+    togglePlan: !running && (!items.length || mode === 'plan') && onModeChange
+      ? () => onModeChange(mode === 'plan' ? 'normal' : 'plan') : undefined,
+    openModel: onOpenModel,
+    openExtensions: onOpenExtensions,
+    newChat: commands?.find(cmd => cmd.id === 'new' && !cmd.disabled)?.onSelect,
+    artifacts: commands?.find(cmd => cmd.id === 'artifacts' && !cmd.disabled)?.onSelect,
+  })
+
   useEffect(() => {
     const textarea = textareaRef.current
     if (!textarea) return
@@ -122,7 +145,7 @@ export default function Composer({
     const saved = retryDraft ? { content, draft: retryDraft } : retry.current
     const suggestion = saved?.content === content
       ? { prompt: true, draft: saved.draft }
-      : suggestDelivery(content)
+      : suggestDelivery(text.trim())
     if (!manual && !suggestion.prompt) return false
     setReview(suggestion.draft)
     return true
@@ -131,7 +154,8 @@ export default function Composer({
   const submit = async (target: InboxDelivery = primary, confirmed?: DeliveryDraft,
     delivery?: DeliveryRequirement, ordinary = false): Promise<void> => {
     if (!canSend || (!onEnqueue && submitting.current)) return
-    const local = !ordinary && !files.length && profileEdit(draft.trim())
+    slash.close()
+    const local = !ordinary && !files.length && profileEdit(text.trim())
     if (local) {
       setReview(null)
       setEdit(local)
@@ -165,18 +189,33 @@ export default function Composer({
 
   return (
     <div className="composer-dock" data-home={home}>
+      {slash.menu}
+      {modeConflict && <div className="composer__notice" role="status">切换到普通模式或移除已选扩展后再发送。</div>}
       {notice && <div className="composer__notice" role="status">{notice}</div>}
       <div className={`composer ${busy ? 'composer--busy' : ''}`} {...attachments.handlers}>
         {attachments.tray}
+        <CapabilityTags items={items} remove={slash.remove} />
         <textarea
           ref={textareaRef}
           className="composer__input"
-          value={draft}
+          value={text}
+          {...slash.controls}
+          onBlur={slash.close}
+          onClick={event => slash.inspect(event.currentTarget)}
+          onCompositionStart={slash.close}
+          onCompositionEnd={event => slash.inspect(event.currentTarget)}
           onChange={(event) => {
             retry.current = null
-            setDraft(event.target.value)
+            setDraft(withCapabilities(items, event.target.value))
+            if (!(event.nativeEvent as InputEvent).isComposing) slash.inspect(event.currentTarget)
+          }}
+          onKeyUp={event => {
+            if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) && !event.nativeEvent.isComposing) {
+              slash.inspect(event.currentTarget)
+            }
           }}
           onKeyDown={(event) => {
+            if (slash.keyDown(event)) return
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
               event.preventDefault()
               if (event.repeat || busy || queueBusy) return

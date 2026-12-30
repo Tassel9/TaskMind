@@ -129,10 +129,9 @@ class MCPClientManager:
         sandbox_supervisor: SandboxSupervisor | None = None,
         host_confirmed: Callable[[str, str], bool] | None = None,
     ) -> None:
-        names = [config.name for config in configs]
-        if len(names) != len(set(names)):
+        self._configs = {config.name: config for config in configs}
+        if len(self._configs) != len(configs):
             raise MCPConfigurationError("MCP Server 名称不能重复")
-        self._configs = tuple(configs)
         self._supervisor = sandbox_supervisor
         self._client_factory = client_factory or (
             lambda config: StdioMCPClient(
@@ -148,13 +147,13 @@ class MCPClientManager:
                 name=config.name,
                 state=MCPServerState.STOPPED,
             )
-            for config in self._configs
+            for config in self._configs.values()
         }
 
     async def start(self, registry: ToolRegistry) -> tuple[MCPServerStatus, ...]:
         """启动全部启用服务器并将发现的工具注册到现有 Registry。"""
 
-        for config in self._configs:
+        for config in self._configs.values():
             if not config.enabled:
                 continue
             await self._start_server(config, registry)
@@ -274,7 +273,15 @@ class MCPClientManager:
     def statuses(self) -> tuple[MCPServerStatus, ...]:
         """按配置顺序返回不可变状态快照。"""
 
-        return tuple(self._states[config.name] for config in self._configs)
+        return tuple(self._states[name] for name in self._configs)
+
+    def current_tool_names(self, server: MCPServerConfig) -> tuple[str, ...]:
+        """仅在连接运行中且磁盘配置仍与启动配置一致时返回工具名。"""
+
+        if self._configs.get(server.name) != server:
+            return ()
+        status = self._states[server.name]
+        return status.tool_names if status.state is MCPServerState.RUNNING else ()
 
     def _record_call(self, name: str, success: bool) -> None:
         current = self._states[name]

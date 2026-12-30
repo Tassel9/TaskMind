@@ -79,6 +79,7 @@ from .recovery import finalize_recovery
 from .result import (
     AgentResult,
 )
+from .slash_commands import MANUAL_SELECTION, MCPToolLookup, selections
 from .turn_input import current_input
 
 
@@ -109,6 +110,7 @@ class AgentRuntime:
         memory_maintenance_reflector: MemoryMaintenanceReflector | None = None,
         skill_store: SkillStore | None = None,
         skill_context_provider: SkillContextProvider | None = None,
+        mcp_lookup: MCPToolLookup | None = None,
         tool_output_recorder: ToolOutputRecorder | None = None,
         post_run_submit: Callable[..., PostRunSubmitResult] | None = None,
         run_budget_config: RunBudgetConfig | None = None,
@@ -190,6 +192,7 @@ class AgentRuntime:
             memory_manager=memory_manager,
             skill_store=skill_store,
             skill_context_provider=skill_context_provider,
+            mcp_lookup=mcp_lookup,
             prefix_reuse_enabled=prefix_reuse_enabled,
         )
 
@@ -273,15 +276,18 @@ class AgentRuntime:
                 enforce_tasks=self._verify_tasks,
             )
             if self._checkpoint_store is not None:
+                # 恢复通道也能接收插话，不能据此推断原始输入来自手动会话。
+                opening = Message(role=MessageRole.USER, content=user_input)
+                if recovery_checkpoint:
+                    opening.name = recovery_checkpoint.user_message.name
+                elif channel and selections((opening,)):
+                    opening.name = MANUAL_SELECTION
                 await self._checkpoint_store.start(
                     run_id,
                     recovery_run_id=recovery_run_id,
                     delivery=delivery.frozen if delivery else None,
                     conversation_id=conversation_id,
-                    user_message=Message(
-                        role=MessageRole.USER,
-                        content=user_input,
-                    ),
+                    user_message=opening,
                 )
             token = current_delivery.set(delivery)
             try:

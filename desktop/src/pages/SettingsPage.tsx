@@ -13,8 +13,10 @@ import { ErrorState } from '../components/PageStates'
 import { PageShell } from '../components/PageShell'
 import { useBusyEnter } from '../stores/busyEnter'
 
-export default function SettingsPage({ modelsFirst = false }: { modelsFirst?: boolean }): React.JSX.Element {
-  const [section, setSection] = useState<'general' | 'models' | 'connections' | 'extensions' | 'advanced'>(modelsFirst ? 'models' : 'general')
+export type SettingsSection = 'general' | 'models' | 'connections' | 'extensions' | 'advanced'
+
+export default function SettingsPage({ initialSection = 'general' }: { initialSection?: SettingsSection }): React.JSX.Element {
+  const [section, setSection] = useState<SettingsSection>(initialSection)
 
   const infoQuery = useQuery({
     queryKey: ['system-info'],
