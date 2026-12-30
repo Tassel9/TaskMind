@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import ChatPage from './ChatPage'
 import type { AgentEvent } from '../api/types'
 import type { Drafts } from './useChatSubmission'
+import { RpcError, RpcErrorCode } from '../rpc/errors'
 import { useEventsStore } from '../stores/events'
 
 const call = vi.hoisted(() => vi.fn())
@@ -32,6 +33,7 @@ const savedRun = {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   call.mockReset()
   useEventsStore.setState({ connected: false, runStatuses: {}, verifications: {}, eventsByRun: {} })
 })
@@ -87,6 +89,132 @@ async function openChat(
   await waitFor(() => expect((screen.getByLabelText('消息输入框') as HTMLTextAreaElement).disabled).toBe(false))
   return (id) => rerender(<TestPage initial={id} />)
 }
+
+describe('普通对话的输入关联', () => {
+  const reply = { role: 'assistant', content: '可选蓝色和橙色。' }
+  const history = { conversation, messages: [reply], preference_result_id: 'r1' }
+  const usage = [{ id: 'it1', scope: '插画', field: '颜色', value: '橙色', support: 3, revision: 7 }]
+
+  async function withUsage(data: object = history, conflict = false) {
+    vi.stubGlobal('taskmind', { platform: 'win32' })
+    await openChat(true, undefined, 'c1', method => {
+      if (method === 'run.list') return { runs: [{ ...savedRun, verification: null }] }
+      if (method === 'conversation.get') return { ...data, preference_usage: usage }
+      if (method === 'preference.change') {
+        if (conflict) throw new Error('原始错误不可见')
+        return { enabled: true, auto_apply: true, items: [], revision: 8 }
+      }
+    })
+    await screen.findByText('运行结束 · 未启用核验')
+  }
+
+  it('回复外说明依据和任务数，点击暂停携带这次的版本且不重发消息', async () => {
+    await withUsage()
+    const summary = await screen.findByText(/查看依据/)
+    expect(summary.closest('.message-assistant__body')).toBeNull()
+    fireEvent.click(summary)
+    expect(screen.getByText('插画 · 颜色 · 橙色')).toBeTruthy()
+    expect(screen.getByText('来自 3 个独立任务')).toBeTruthy()
+    fireEvent.click(button('暂停使用'))
+    await screen.findByText(/已暂停使用这项习惯/)
+    expect(call).toHaveBeenCalledWith('preference.change', { expected_revision: 7, action: 'pause_auto', item_id: 'it1' })
+    expect(sent()).toHaveLength(0)
+  })
+
+  it('过期暂停不重试，不展示旧依据和服务错误', async () => {
+    await withUsage(history, true)
+    fireEvent.click(await screen.findByText(/查看依据/))
+    fireEvent.click(button('暂停使用'))
+    await screen.findByText(/无法确认更改/)
+    expect(screen.queryByText(/可见|查看依据/)).toBeNull()
+    expect(call.mock.calls.filter(([key]) => key === 'preference.change')).toHaveLength(1)
+    expect(sent()).toHaveLength(0)
+  })
+
+  it('单次跳过只在用户按发送后生效，下一次恢复，未绑定旧回复', async () => {
+    await withUsage()
+    fireEvent.click(await screen.findByText(/查看依据/))
+    fireEvent.click(button('下条消息不用日常偏好'))
+    expect(sent()).toHaveLength(0)
+    fireEvent.click(button('取消跳过'))
+    fireEvent.keyDown(window, { ctrlKey: true, key: 'k' })
+    fireEvent.click(screen.getByRole('option', { name: /本次不用日常偏好/ }))
+    change('消息输入框', '再给一个选项')
+    fireEvent.click(button('发送'))
+    await waitFor(() => expect(sent()).toHaveLength(1))
+    expect(sent()[0][1]).toMatchObject({ skip_preference_once: true, content: '再给一个选项' })
+    expect(sent()[0][1]).not.toHaveProperty('reply_to_result_id')
+    await waitFor(() => expect(screen.queryByText('取消跳过')).toBeNull())
+    change('消息输入框', '继续')
+    fireEvent.click(button('发送'))
+    await waitFor(() => expect(sent()).toHaveLength(2))
+    expect(sent()[1][1]).not.toHaveProperty('skip_preference_once')
+  })
+
+  it.each([
+    { ...history, preference_result_id: 'expired' },
+    { ...history, messages: [{ role: 'user', name: 'taskmind_profile_0', content: '资料草稿' },
+      { role: 'assistant', content: '{{姓名}}' }] },
+  ])('无法对应或涉及资料的回复隐藏说明 %#', async data => {
+    await withUsage(data)
+    expect(screen.queryByText(/查看依据/)).toBeNull()
+    expect(screen.queryByText('插画 · 颜色 · 橙色')).toBeNull()
+  })
+
+  it('桌面提交携带当前已展示正文的版本，断线原样重试沿用输入标识，编辑后换号', async () => {
+    vi.stubGlobal('taskmind', { platform: 'win32' })
+    await openChat(true, undefined, 'c1', method => {
+      if (method === 'run.list') return { runs: [{ ...savedRun, verification: null }] }
+      if (method === 'conversation.get') return history
+      if (method === 'conversation.send') throw new RpcError(RpcErrorCode.NotConnected, '连接已断开')
+    })
+    await screen.findByText(reply.content)
+    await screen.findByText('运行结束 · 未启用核验')
+    change('消息输入框', '选第一个')
+    fireEvent.click(button('发送'))
+    await screen.findByText('连接已断开')
+    await waitFor(() => expect(button('发送').disabled).toBe(false))
+    const params = sent()[0][1] as Record<string, string>
+    expect(params.reply_to_result_id).toBe('r1')
+    expect(params.input_id).toMatch(/^[0-9a-f-]{36}$/)
+    fireEvent.click(button('发送'))
+    await waitFor(() => expect(sent()).toHaveLength(2))
+    await waitFor(() => expect(button('发送').disabled).toBe(false))
+    expect(sent()[1][1]).toEqual(params)
+    change('消息输入框', '选第二个')
+    fireEvent.click(button('发送'))
+    await waitFor(() => expect(sent()).toHaveLength(3))
+    expect(sent()[2][1]).not.toMatchObject({ input_id: params.input_id })
+  })
+
+  it.each([
+    { ...history, preference_result_id: 'stale' },
+    { ...history, messages: [{ role: 'user', content: '上一条消息' }] },
+    { ...history, messages: [{ ...reply, tool_calls: [{ name: 'read_file' }] }] },
+  ])('缺少对应可见结果不绑定旧回复 %#', async data => {
+    vi.stubGlobal('taskmind', { platform: 'win32' })
+    await openChat(true, undefined, 'c1', method => {
+      if (method === 'run.list') return { runs: [{ ...savedRun, verification: null }] }
+      if (method === 'conversation.get') return data
+    })
+    await screen.findByText('运行结束 · 未启用核验')
+    change('消息输入框', '继续')
+    fireEvent.click(button('发送'))
+    await waitFor(() => expect(sent()).toHaveLength(1))
+    expect(sent()[0][1]).toHaveProperty('input_id')
+    expect(sent()[0][1]).not.toHaveProperty('reply_to_result_id')
+  })
+
+  it('核验失败不关联偏好反馈', async () => {
+    vi.stubGlobal('taskmind', { platform: 'win32' })
+    await openChat(true, undefined, 'c1', method => method === 'conversation.get' ? history : undefined)
+    await screen.findByText('报告与重算结果不符')
+    change('消息输入框', '选第二个')
+    fireEvent.click(button('发送'))
+    await waitFor(() => expect(sent()).toHaveLength(1))
+    expect(sent()[0][1]).not.toHaveProperty('reply_to_result_id')
+  })
+})
 
 describe('交付要求与回执', () => {
   it('复合指令先确认再发送，展示各项核验与回执', async () => {

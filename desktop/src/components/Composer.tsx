@@ -4,8 +4,10 @@ import type { AgentMode, DeliveryRequirement } from '../api/types'
 import { ArrowUp, ChevronDown, ClipboardCheck, Pause, SlidersHorizontal } from 'lucide-react'
 
 import { suggestDelivery, type DeliveryDraft } from '../agent/deliveryDraft'
+import { profileEdit, type ProfileEdit } from '../agent/profileEdit'
 import CommandPalette, { type ComposerCommand } from './CommandPalette'
 import DeliveryDialog from './DeliveryDialog'
+import SaveDetailsDialog from './SaveDetailsDialog'
 import './Composer.css'
 
 export type { ComposerCommand }
@@ -44,6 +46,8 @@ export default function Composer({
   const [internalValue, setInternalValue] = useState('')
   const [commandOpen, setCommandOpen] = useState(false)
   const [review, setReview] = useState<DeliveryDraft | null>(null)
+  const [edit, setEdit] = useState<ProfileEdit | null>(null)
+  const [notice, setNotice] = useState('')
   const retry = useRef<{ content: string; draft: DeliveryDraft } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const draft = value ?? internalValue
@@ -63,6 +67,7 @@ export default function Composer({
   }, [review])
 
   const setDraft = (next: string): void => {
+    setNotice('')
     if (value === undefined) setInternalValue(next)
     onValueChange?.(next)
   }
@@ -85,9 +90,15 @@ export default function Composer({
     return true
   }
 
-  const submit = async (confirmed?: DeliveryDraft, delivery?: DeliveryRequirement): Promise<void> => {
+  const submit = async (confirmed?: DeliveryDraft, delivery?: DeliveryRequirement, ordinary = false): Promise<void> => {
     const content = draft.trim()
     if (!canSend || submitting.current) return
+    const local = !ordinary && profileEdit(content)
+    if (local) {
+      setReview(null)
+      setEdit(local)
+      return
+    }
     if (mode === 'normal' && !confirmed && openReview(false)) return
     submitting.current = true
     retry.current = null
@@ -108,6 +119,7 @@ export default function Composer({
 
   return (
     <div className="composer-dock" data-home={home}>
+      {notice && <div className="composer__notice" role="status">{notice}</div>}
       <div className={`composer ${busy ? 'composer--busy' : ''}`}>
         <textarea
           ref={textareaRef}
@@ -174,6 +186,9 @@ export default function Composer({
           )}
         </div>
       </div>
+      {edit && <SaveDetailsDialog changes={edit} onCancel={() => setEdit(null)}
+        onChat={() => { setEdit(null); void submit(undefined, undefined, true) }}
+        onSaved={message => { setEdit(null); setDraft(''); setNotice(message) }} />}
       {review && canSend && mode === 'normal' ? (
         <DeliveryDialog
           initial={review}

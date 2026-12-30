@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateActio
 import { approveApproval, denyApproval, listApprovals } from '../api/approvals'
 import { listArtifacts } from '../api/artifacts'
 import { getConversation } from '../api/conversations'
+import type { PreferenceUsage } from '../api/preferences'
 import { cancelRun, interruptRun, listRuns, recoverRun } from '../api/runs'
 import { getTask, listTasks, planAccept, planReject } from '../api/tasks'
 import type { AgentMode, ApprovalScope, Message, Run } from '../api/types'
@@ -18,6 +19,7 @@ import DeliveryEvidence from '../components/DeliveryEvidence'
 import LiveAgentTurn from '../components/LiveAgentTurn'
 import MessageList from '../components/MessageList'
 import PlanCard from '../components/PlanCard'
+import PreferenceReceipt from '../components/PreferenceReceipt'
 import RunActivity from '../components/RunActivity'
 import { useEventsStore } from '../stores/events'
 import type { PageKey } from '../App'
@@ -53,6 +55,7 @@ function ConversationPane({
   const [inspecting, setInspecting] = useState(false)
   const [error, setError] = useState('')
   const [planNotice, setPlanNotice] = useState('')
+  const [usage, setUsage] = useState<{ resultId: string; items: PreferenceUsage[] }>()
   const root = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const following = useRef(true)
@@ -60,12 +63,28 @@ function ConversationPane({
   const draftKey = id ?? ''
   const draft = drafts[draftKey] ?? { text: '', mode: 'normal' }
   const mode = draft.mode
-  const setDraft = (text: string) => setDrafts(prev => ({ ...prev, [draftKey]: { text, mode } }))
-  const setMode = (mode: AgentMode) => setDrafts(prev => ({ ...prev, [draftKey]: { ...draft, mode } }))
+  const setDraft = (text: string) => setDrafts(prev => ({
+    ...prev, [draftKey]: { text, mode, skipPreferenceOnce: !!text && draft.skipPreferenceOnce },
+  }))
+  const setMode = (mode: AgentMode) => setDrafts(prev => ({
+    ...prev, [draftKey]: { ...draft, mode, retryInput: undefined, skipPreferenceOnce: false },
+  }))
+  const skipOnce = (skipPreferenceOnce: boolean) => {
+    setDrafts(prev => ({ ...prev, [draftKey]: { ...draft, skipPreferenceOnce, retryInput: undefined } }))
+    root.current?.querySelector('textarea')?.focus()
+  }
 
   const history = useQuery({
     queryKey: ['conversation', id],
-    queryFn: () => getConversation(id!),
+    queryFn: async ({ signal }) => {
+      // 只让当前会话持有这一版回复的说明，偏好明细不进入共享的聊天缓存。
+      const { preference_usage, ...data } = await getConversation(id!)
+      if (!signal.aborted) {
+        setUsage(data.preference_result_id && preference_usage?.length
+          ? { resultId: data.preference_result_id, items: preference_usage } : undefined)
+      }
+      return data
+    },
     enabled: !!id,
   })
   const latest = useQuery({
@@ -178,6 +197,10 @@ function ConversationPane({
 
   const commands: ComposerCommand[] = [
     { id: 'new', label: '新建任务', icon: 'plus', onSelect: onNewConversation },
+    ...(typeof window !== 'undefined' && window.taskmind && mode === 'normal' ? [{
+      id: 'skip-preference', label: draft.skipPreferenceOnce ? '取消本次跳过' : '本次不用日常偏好',
+      icon: 'memory' as const, disabled: sending || running, onSelect: () => skipOnce(!draft.skipPreferenceOnce),
+    }] : []),
     { id: 'plan', label: mode === 'plan' ? '切换到普通模式' : '切换到规划模式', icon: 'check',
       disabled: sending || running, onSelect: () => setMode(mode === 'plan' ? 'normal' : 'plan') },
     { id: 'runs', label: '查看当前运行', icon: 'runs', disabled: !activeId, onSelect: () => activeId && onOpenRun(activeId) },
@@ -204,6 +227,10 @@ function ConversationPane({
       onRecover={() => act('recover')} />
   ) : <CurrentTaskPanel tasks={tasks} />
   const inlineTurn = hasReply && !showLive && status === 'completed'
+  // 只关联本窗口画出的最终正文。宿主仍会验证连接、会话与版本，流式事件和旧缓存都不能单独作凭据。
+  const replyTo = inlineTurn && !pending && history.data?.preference_result_id === activeId &&
+    messages.at(-1)?.content?.trim() && (!report || report.status === 'satisfied') &&
+    !last?.recovered_from_run_id ? activeId : null
   useEffect(() => {
     if (!inspector) return
     const box = root.current
@@ -246,7 +273,10 @@ function ConversationPane({
               <div className="chat-body">
                 {loading && <div role="status">正在加载会话…</div>}
                 {history.isError && <p role="alert">无法读取会话。<button className="btn" onClick={() => void history.refetch()}>重试</button></p>}
-                {messages.length > 0 && <MessageList messages={messages} beforeLastReply={inlineTurn ? turn : null} />}
+                {messages.length > 0 && <MessageList messages={messages} beforeLastReply={inlineTurn ? turn : null}
+                  afterLastReply={replyTo && usage?.resultId === replyTo && !history.isError ?
+                    <PreferenceReceipt key={'preference-' + replyTo} items={usage.items}
+                      onSkip={mode === 'normal' && !draft.skipPreferenceOnce ? () => skipOnce(true) : undefined} /> : null} />}
                 {!inlineTurn && turn}
                 <DeliveryEvidence key={`proof-${activeId}`} report={report} artifacts={artifacts.data} />
                 {pendingPlan && !planNotice && <PlanCard task={pendingPlan} busy={resolvePlan.isPending}
@@ -264,6 +294,10 @@ function ConversationPane({
             root.current?.querySelector('textarea')?.focus()
           }}>
             {problem && <div role="alert" className="chat-problem">{problem}</div>}
+            {draft.skipPreferenceOnce && <div className="preference-skip" role="status">
+              本次不学习也不使用日常偏好
+              <button type="button" onClick={() => skipOnce(false)}>取消跳过</button>
+            </div>}
             <Composer disabled={loading || history.isError || runAction.isPending}
               home={home} sending={sending} running={running} onStop={() => void act('pause')}
               mode={mode} onModeChange={setMode} commands={commands}
@@ -273,7 +307,12 @@ function ConversationPane({
                 setError('')
                 following.current = true
                 setInspecting(false)
-                await submission.submit({ content, mode, delivery, review, previousRun: activeId, previousCount: stored.length })
+                const input = window.taskmind && mode === 'normal' && !delivery && crypto.randomUUID
+                  ? draft.retryInput ?? {
+                    input_id: crypto.randomUUID(),
+                    ...(draft.skipPreferenceOnce ? { skip_preference_once: true } : replyTo ? { reply_to_result_id: replyTo } : {}),
+                  } : undefined
+                await submission.submit({ content, mode, delivery, review, input, previousRun: activeId, previousCount: stored.length })
               }} />
           </ChatEmptyState>
         </main>

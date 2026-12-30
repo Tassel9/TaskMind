@@ -11,8 +11,15 @@ from app.context.cost import FlashCostWindow
 from app.context.elastic import BudgetMode
 from app.harness.policy import Policy, fingerprint, hint, select
 from app.harness.preview_v2 import bind_preview
-from app.harness.strategies import Strategy, active, current_query, mark
+from app.harness.strategies import (
+    Strategy,
+    active,
+    current_query,
+    mark,
+)
 from app.memory import MemoryManager, MemoryRecallQueryInputs, recent_user_message_texts
+from app.memory.preferences.diagnostics import note
+from app.memory.preferences.service import current_turn
 from app.models.prefix import PrefixTracker
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import (
@@ -38,6 +45,7 @@ from .budget_feedback import BudgetFeedback
 from .budget_scope import BudgetScope
 from .computer_guard import ComputerStagnationGuard
 from .context_session import RuntimeContextSession
+from .decision_context import current as current_neutral
 from .delivery import public_call
 from .errors import (
     AgentRuntimeError,
@@ -50,6 +58,8 @@ from .errors import (
 from .event_stream import EventEmitter
 from .events import AgentEventType
 from .input_verification import ComputerInputChecks, public_input
+from .preference_delivery import verify as verify_preference_delivery
+from .profile_context import current_profile
 from .result import (
     AgentError,
     AgentResult,
@@ -209,7 +219,28 @@ class AgentLoop:
         hold_drafts = bool(delivery and delivery.enforce) or (
             recovery_checkpoint is not None
         )
-        user_message = Message(role=MessageRole.USER, content=user_input)
+        profile = current_profile(conversation_id)
+        neutral = (
+            current_neutral(conversation_id, user_input)
+            if not (profile or recovery_checkpoint or delivery or budget_scope.parent)
+            and mode is AgentMode.NORMAL else None
+        )
+        preference = (
+            None if profile or recovery_checkpoint else current_turn(conversation_id)
+        )
+        if preference and preference.managed:
+            hold_drafts = True
+        if neutral and neutral.checks_format:
+            hold_drafts = True
+        closed = bool(neutral and neutral.isolated and neutral.restrict)
+        without_memory = bool(
+            closed or (neutral and neutral.guard_memory)
+            or (preference and preference.routing and preference.selected)
+        )
+        user_message = Message(
+            role=MessageRole.USER, content=user_input,
+            name=profile.marker(user_input) if profile else None,
+        )
         # 原始消息用于 AgentResult 和数据库持久化，始终保留完整工具协议。
         historical_message_count = len(history)
         messages = [*history, user_message]
@@ -237,10 +268,10 @@ class AgentLoop:
         usage = ModelUsage()
         current_summary_state = summary_state
         context_session = RuntimeContextSession(
-            memory_manager=self._memory_manager,
-            skill_store=self._skill_store,
-            skill_context_provider=self._skill_context_provider,
-            task_context_provider=self._task_context_provider,
+            memory_manager=None if profile or without_memory else self._memory_manager,
+            skill_store=None if profile else self._skill_store,
+            skill_context_provider=None if profile else self._skill_context_provider,
+            task_context_provider=None if profile else self._task_context_provider,
             # Memory 自动召回的确定性 Query 输入：当前用户消息 + 近期用户
             # 消息 + 会话摘要目标（活动 Task 字段由 Session 首次构建时补齐）。
             recall_query=(
@@ -254,7 +285,8 @@ class AgentLoop:
                         else None
                     ),
                 )
-                if self._memory_manager is not None
+                if (self._memory_manager is not None
+                    and not profile and not without_memory)
                 else None
             ),
         )
@@ -410,6 +442,31 @@ class AgentLoop:
                         step=step,
                         **run_budget_event_fields(budget_decision, budget_config),
                     )
+            if (
+                step == 1 and closed and neutral and neutral.direct
+                and neutral.plan.literal and not budget_forces_final
+                and not (preference and preference.managed)
+                and not await self._has_unwritten_task_progress(conversation_id)
+            ):
+                # The source is this user's complete closed enumeration.
+                # Preserve normal completion, trace, receipt and cancellation.
+                final = Message(
+                    role=MessageRole.ASSISTANT, content=neutral.plan.literal
+                )
+                messages.append(final)
+                note("neutral_delivery", "local", count=len(neutral.plan.choices))
+                return self._result(
+                    computer_input=computer_input,
+                    run_id=run_id,
+                    final_message=final,
+                    messages=messages,
+                    steps=0,
+                    stop_reason=AgentStopReason.FINAL_ANSWER,
+                    tool_rounds=tool_rounds,
+                    tool_calls=tool_calls,
+                    usage=usage,
+                    summary_state=current_summary_state,
+                )
             if self._checkpoint_store is not None:
                 await self._checkpoint_store.before_model(run_id, step=step)
             tool_round_limit_reached = (
@@ -449,6 +506,30 @@ class AgentLoop:
             # Active Skill 的 allowed-tools 只能收窄当前 Run 的工具集合；
             # 未声明的 Skill 不约束（兼容旧格式）。
             skill_tool_scope = context_session.active_skill_tool_scope
+            if preference and preference.protects_feedback:
+                # A scoped preference cannot be promoted into global memory.
+                skill_tool_scope = self._tool_registry.allowed_names_for_mode(
+                    mode, allowed_tools=skill_tool_scope,
+                ) - {"core_memory_update", "core_memory_remove"}
+            if neutral and neutral.restrict:
+                # Closed, self-contained text task. Can only narrow the scope.
+                skill_tool_scope = frozenset()
+            elif neutral and neutral.guard_memory:
+                names = self._tool_registry.allowed_names_for_mode(
+                    mode, allowed_tools=skill_tool_scope,
+                )
+                skill_tool_scope = frozenset(
+                    n for n in names
+                    if not n.startswith(("memory_", "core_memory_", "history_"))
+                )
+            if profile or (
+                preference and (
+                    preference.inferred or preference.mandate and preference.selected
+                )
+            ):
+                # Only reversible chat answers can consume inferred habits.
+                # No implicit external actions, including deferred tools.
+                skill_tool_scope = frozenset()
             if closing_can_deliver:
                 request_tools = self._tool_registry.closing_definitions_for_mode(
                     mode,
@@ -490,6 +571,21 @@ class AgentLoop:
                 # 易变事实通过按需工具获取；Run 级缓存与 Skill 状态由
                 # RuntimeContextSession 管理，Task 仍在每个 Step 重新读取。
                 trailing_system_messages: list[Message] = []
+                if profile:
+                    trailing_system_messages.append(profile.instruction(user_input))
+                elif preference and (pref_hint := await preference.hint()):
+                    trailing_system_messages.append(pref_hint)
+                    if neutral and neutral.instruct and preference.routing:
+                        trailing_system_messages.append(Message(
+                            role=MessageRole.USER, name="taskmind_neutral",
+                            content=neutral.plan.instruction,
+                        ))
+                elif neutral and neutral.instruct:
+                    trailing_system_messages.append(Message(
+                        role=MessageRole.USER,
+                        name="taskmind_neutral",
+                        content=neutral.plan.instruction,
+                    ))
                 if delivery and delivery.send_requirement:
                     # 用户提供的约束保持用户级别，不提升为系统指令。
                     trailing_system_messages.append(Message(
@@ -1005,6 +1101,17 @@ class AgentLoop:
                         AgentStopReason.RUN_BUDGET,
                         step=max(0, step - 1),
                     )
+                if (
+                    preference and preference.work and preference.managed
+                    and not await preference.valid()
+                ):
+                    # Reservation and context assembly can yield after hint().
+                    # Strip the standalone hint before dispatch. Keep the
+                    # narrower tool permissions and use the same budget slot.
+                    preference.invalidate()
+                    request_messages = tuple(
+                        m for m in request_messages if m.name != "taskmind_preference"
+                    )
                 if preview and not preview_counted and preview.visible(
                     request_messages
                 ):
@@ -1017,6 +1124,8 @@ class AgentLoop:
                     max_output_tokens=effective_max_output_tokens,
                 )
                 with prefix_tracker.track(request):
+                    if preference and preference.work:
+                        preference.work.sent(request.messages, preference.selected)
                     response = await adapter.complete_stream(
                         request,
                         on_text_delta=emit_text_delta,
@@ -1033,6 +1142,10 @@ class AgentLoop:
                 )
 
             usage = add_usage(usage, response.usage)
+            if preference and preference.managed and not await preference.valid():
+                # No streamed token or tool call from an obsolete decision.
+                preference.invalidate()
+                continue
             assistant_message = response.message.model_copy(
                 update={"reasoning": None}
             )
@@ -1183,6 +1296,7 @@ class AgentLoop:
                     continue
                 if (
                     not task_writeback_reminded
+                    and not profile
                     and not force_final_answer
                     and mode is not AgentMode.PLAN
                     and await self._has_unwritten_task_progress(conversation_id)
@@ -1200,6 +1314,54 @@ class AgentLoop:
                     )
                     continue
                 final_message = assistant_message
+                final_step = step
+                if (
+                    neutral and neutral.checks_format
+                    and not tool_rounds
+                    and not tool_calls and not (preference and preference.managed)
+                ):
+                    draft = assistant_message.content or ""
+                    clean = neutral.clean(draft)
+                    if clean:
+                        final_message = Message(
+                            role=MessageRole.ASSISTANT, content=clean
+                        )
+                        messages[-1] = final_message
+                        note("neutral_delivery", "decorations")
+                if (
+                    preference and preference.verifies_delivery
+                    and mode is AgentMode.NORMAL and hold_drafts
+                    and not tool_rounds and not tool_calls
+                    and not (delivery and delivery.enforce)
+                ):
+                    reviewed = await verify_preference_delivery(
+                        preference, user_input, assistant_message,
+                        request=request, step=step,
+                        can_retry=step < self._max_steps and not force_final_answer
+                        and not budget_forces_final,
+                        adapter=adapter, budget=budget_scope, emitter=emitter,
+                        context=self._context_manager, decision=context_decision,
+                        tracker=prefix_tracker,
+                    )
+                    final_step += int(reviewed.spent)
+                    if reviewed.usage is not None:
+                        usage = add_usage(usage, reviewed.usage)
+                    if not await preference.valid():
+                        preference.invalidate()
+                        messages.pop()
+                        request_prefix_state = None
+                        if reviewed.spent:
+                            # A second step has already been consumed. No
+                            # obsolete draft or further dispatch is allowed.
+                            return await stop_with_error(
+                                ModelInvocationError(
+                                    "preference changed during review"
+                                ),
+                                AgentStopReason.MODEL_ERROR, step=final_step,
+                            )
+                        continue
+                    final_message = reviewed.message
+                    messages[-1] = final_message
                 if mode is AgentMode.PLAN:
                     # Plan Mode 完成条件：不仅要 task_create/task_update 成功，
                     # 还要最终重新读取 Task 并确认是有效的 PENDING 计划
@@ -1232,7 +1394,7 @@ class AgentLoop:
                     run_id=run_id,
                     final_message=final_message,
                     messages=messages,
-                    steps=step,
+                    steps=final_step,
                     stop_reason=AgentStopReason.FINAL_ANSWER,
                     tool_rounds=tool_rounds,
                     tool_calls=tool_calls,

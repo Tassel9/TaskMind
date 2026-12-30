@@ -20,6 +20,7 @@ from app.memory import (
     MemoryManager,
     PostRunMemoryReflector,
 )
+from app.memory.preferences.service import current_turn
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import (
     AgentMode,
@@ -49,6 +50,7 @@ from .budget import (
     RunBudgetConfig,
 )
 from .budget_scope import BudgetScope
+from .decision_context import current as current_neutral
 from .delivery import finalize_delivery
 from .event_stream import (
     STREAM_FINISHED as _STREAM_FINISHED,
@@ -69,6 +71,7 @@ from .events import (
 from .loop import AgentLoop
 from .memory_post_run import PostRunMemoryCoordinator
 from .post_run_processor import PostRunSubmitResult
+from .profile_context import current_profile
 from .recovery import finalize_recovery
 from .result import (
     AgentResult,
@@ -229,7 +232,10 @@ class AgentRuntime:
         )
         try:
             # 同一 Runtime 可并发运行多个任务。快照跟随本次调用及其后台闭包。
-            fusion_snapshot = await self._post_run.fusion_snapshot()
+            profile = current_profile(conversation_id)
+            fusion_snapshot = (
+                None if profile else await self._post_run.fusion_snapshot()
+            )
             recovery_checkpoint: RunCheckpoint | None = None
             if recovery_run_id is not None:
                 if self._checkpoint_store is None:
@@ -362,6 +368,15 @@ class AgentRuntime:
                 result=result,
                 verification=result.verification,
             )
+            preference = current_turn(conversation_id)
+            task = current_neutral(conversation_id, user_input)
+            if task and task.isolated and (task.restrict or task.guard_memory):
+                # A transcription contains alternatives, not a personal choice.
+                return result
+            if profile or (preference and preference.protects_feedback):
+                # Neither a template nor an applied/observed preference should
+                # be copied to ordinary memory or fed back as new evidence.
+                return result
             await self._post_run.schedule(
                 result,
                 user_input=user_input,

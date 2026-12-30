@@ -1,8 +1,9 @@
 import { useIsMutating, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
 
-import { createConversation, sendMessage } from '../api/conversations'
+import { createConversation, sendMessage, type ChatInput } from '../api/conversations'
 import type { AgentMode, DeliveryRequirement, Run, VerificationReport } from '../api/types'
+import { RpcError, RpcErrorCode } from '../rpc/errors'
 import { useEventsStore } from '../stores/events'
 import type { DeliveryDraft } from '../agent/deliveryDraft'
 
@@ -11,6 +12,8 @@ export type Drafts = Record<string, {
   mode: AgentMode
   review?: DeliveryDraft
   error?: string
+  retryInput?: ChatInput
+  skipPreferenceOnce?: boolean
 }>
 interface Submission {
   id: string
@@ -20,6 +23,7 @@ interface Submission {
   review?: DeliveryDraft
   previousRun: string | null
   previousCount: number
+  input?: ChatInput
 }
 
 // 恢复会生成新的运行 ID，同一运行的终态不能被迟到的进行中快照覆盖。
@@ -59,9 +63,14 @@ export function useChatSubmission(
     select: mutation => mutation.state.variables as Submission,
   }).find(item => item.id === selectedId)
 
-  function failed(id: string, { content, mode, review }: Omit<Submission, 'id'>, cause: unknown): void {
+  function failed(id: string, { content, mode, review, input }: Omit<Submission, 'id'>, cause: unknown): void {
     const error = cause instanceof Error ? cause.message : String(cause)
-    setDrafts(prev => prev[id]?.text ? prev : { ...prev, [id]: { text: content, mode, review, error } })
+    // 断线时宿主可能已接收原请求。原样重发沿用输入与原回复的关联，编辑后重新分配。
+    const retryInput = cause instanceof RpcError &&
+      (cause.code === RpcErrorCode.NotConnected || cause.code === RpcErrorCode.RequestTimeout) ? input : undefined
+    setDrafts(prev => prev[id]?.text ? prev : {
+      ...prev, [id]: { text: content, mode, review, error, retryInput, skipPreferenceOnce: input?.skip_preference_once },
+    })
   }
 
   const create = useMutation({ mutationKey: createKey, mutationFn: createConversation, retry: false })
@@ -69,7 +78,7 @@ export function useChatSubmission(
     mutationKey: sendKey,
     retry: false,
     gcTime: 0,
-    mutationFn: ({ id, content, mode, delivery }: Submission) => sendMessage(id, content, mode, delivery),
+    mutationFn: ({ id, content, mode, delivery, input }: Submission) => sendMessage(id, content, mode, delivery, input),
     onSuccess: (data, { id }) => {
       rememberRuns([data.run])
       // 旧的 run.list 快照可能仍在路上，不能覆盖刚返回的运行。

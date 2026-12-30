@@ -6,15 +6,52 @@ load → Run → 写回），RPC 层禁止自己复制执行链。
 
 from __future__ import annotations
 
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, nullcontext
 from typing import Any
+from uuid import UUID
+from weakref import WeakValueDictionary
 
+from app.agent.profile_context import profile_request, requested_fields
 from app.application import title_from_content
 from app.conversation import ConversationSource, TriggerContext
+from app.memory.preferences.service import (
+    DuplicateInput,
+    PreferenceTurn,
+    preference_request,
+)
+from app.memory.preferences.store import PreferenceError
+from app.memory.profile import ProfileError
 from app.models.types import AgentMode
 from app.verification import DeliveryRequirement
 
 from ..dispatcher import RpcContext, RpcDispatcher
-from ..protocol import RESOURCE_NOT_FOUND, JsonRpcError, RpcErrorCode
+from ..protocol import INVALID_STATE, RESOURCE_NOT_FOUND, JsonRpcError, RpcErrorCode
+from .profile import _session, require_profile_desktop
+
+# Dispatch already serializes a single conversation. A resend can land in
+# another conversation, so serialize only matching authenticated V5 inputs
+# around that existing dispatch. Owners and waiters hold the only strong refs.
+_deliveries: WeakValueDictionary[
+    tuple[asyncio.AbstractEventLoop, str, str], asyncio.Lock
+] = WeakValueDictionary()
+
+
+@asynccontextmanager
+async def _one_delivery(turn: PreferenceTurn) -> AsyncIterator[None]:
+    try:
+        owner = turn.service.store.partition
+    except PreferenceError:
+        # Preserve ordinary chat when local personalization is unavailable.
+        yield
+        return
+    key = (asyncio.get_running_loop(), owner, turn.input_id)
+    async with _deliveries.setdefault(key, asyncio.Lock()):
+        if not turn.connected():
+            raise JsonRpcError(INVALID_STATE, "桌面连接已变更，请重试。")
+        yield
 
 
 async def conversation_list(
@@ -35,7 +72,47 @@ async def conversation_get(
     conversation = await application.conversation_store.get(conversation_id)
     if conversation is None:
         raise JsonRpcError(RESOURCE_NOT_FOUND, "conversation not found")
-    messages = await application.conversation_store.load_messages(conversation_id)
+    store = getattr(application, "preference_store", None)
+    session = _session(ctx) if store else None
+    owner = None
+    if store and session:
+        try:
+            snapshot = await store.snapshot()
+            if snapshot["enabled"]:
+                owner = store.partition
+        except PreferenceError:
+            pass
+    if owner:
+        messages, reply = await application.conversation_store.load_with_reply(
+            conversation_id, owner,
+        )
+        if reply and _session(ctx) == session:
+            usage = []
+            if reply["usage_refs"] and snapshot["auto_apply"]:
+                try:
+                    latest = await store.snapshot()
+                    refs = json.loads(reply["usage_refs"])
+                    if latest["auto_apply"] and isinstance(refs, dict):
+                        usage = [
+                            {key: row[key] for key in (
+                                "id", "scope", "field", "value", "support",
+                            )} | {"revision": latest["revision"]}
+                            for row in latest["items"]
+                            if row["source"] == "inferred" and not row["auto_paused"]
+                            and row["state"] == "active"
+                            and refs.get(row["id"]) == row["revision"]
+                        ]
+                except (PreferenceError, ValueError):
+                    pass
+            if _session(ctx) != session:
+                return {"conversation": conversation, "messages": messages}
+            return {
+                "conversation": conversation, "messages": messages,
+                "preference_result_id": reply["result_id"],
+                **({"preference_usage": usage} if usage else {}),
+            }
+    else:
+        messages = await application.conversation_store.load_messages(conversation_id)
     return {"conversation": conversation, "messages": messages}
 
 
@@ -89,13 +166,73 @@ async def conversation_send(
             raise JsonRpcError(
                 RpcErrorCode.INVALID_PARAMS, "invalid delivery_requirement"
             ) from exc
-    dispatch = await application.conversation_service.dispatch(
-        conversation_id=conversation_id,
-        content=content,
-        trigger=TriggerContext(source=ConversationSource.MANUAL),
-        mode=mode,
-        **({"delivery_requirement": delivery} if delivery else {}),
-    )
+    scope = nullcontext()
+    turn = None
+    skip = params.get("skip_preference_once", False)
+    if type(skip) is not bool:
+        raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "无效的单次偏好设置。")
+    v5 = getattr(getattr(application, "preference_store", None), "v5", False)
+    if (
+        mode == AgentMode.NORMAL
+        and not delivery
+        and getattr(ctx.connection, "desktop_session", None)
+        and (requested := requested_fields(content, v5=v5))
+    ):
+        session = require_profile_desktop(ctx)
+        store = getattr(application, "profile_store", None)
+        if store is not None:
+            try:
+                _, saved = await store.list_fields()
+            except ProfileError:
+                raise JsonRpcError(INVALID_STATE, "无法核对本机个人资料。") from None
+            if session != require_profile_desktop(ctx):
+                raise JsonRpcError(INVALID_STATE, "桌面连接已变更，请重试。")
+            selected = tuple(k for k in requested if k in saved)
+            scope = profile_request(
+                selected, conversation_id, requested=requested if v5 else None
+            )
+    elif (
+        mode == AgentMode.NORMAL
+        and not delivery
+        and not skip
+        and params.get("input_id")
+        and (preferences := getattr(application, "preferences", None))
+        and (session := _session(ctx))
+    ):
+        reply_to = params.get("reply_to_result_id")
+        try:
+            input_id = UUID(params["input_id"]).hex
+            if reply_to is not None and (
+                not isinstance(reply_to, str) or len(reply_to) > 128
+            ):
+                raise ValueError
+        except (ValueError, AttributeError, TypeError):
+            raise JsonRpcError(
+                RpcErrorCode.INVALID_PARAMS, "无效的聊天输入标识。"
+            ) from None
+        turn = PreferenceTurn(
+            preferences,
+            conversation_id,
+            input_id,
+            reply_to,
+            connected=lambda: _session(ctx) == session,
+        )
+        scope = preference_request(turn)
+    try:
+        gate = _one_delivery(turn) if v5 and turn else nullcontext()
+        async with gate:
+            with scope:
+                dispatch = await application.conversation_service.dispatch(
+                    conversation_id=conversation_id,
+                    content=content,
+                    trigger=TriggerContext(source=ConversationSource.MANUAL),
+                    mode=mode,
+                    **({"delivery_requirement": delivery} if delivery else {}),
+                )
+    except DuplicateInput:
+        raise JsonRpcError(
+            INVALID_STATE, "本次输入已处理，请刷新会话查看结果。"
+        ) from None
     # 新会话第一次手动发送 → 复用现有标题生成逻辑。
     if conversation.title == "新会话":
         await application.conversation_store.rename(
@@ -107,6 +244,14 @@ async def conversation_send(
         "run": dispatch.run,
         "result": dispatch.result,
         "content": dispatch.result.content,
+        **(
+            {
+                "preference_result_id": turn.result_id,
+                "preference_decision": turn.decision,
+            }
+            if turn and turn.connected()
+            else {}
+        ),
         # Plan Mode：本轮创建 / 更新的 PENDING Task ID（normal 为 null）。
         "plan_task_id": dispatch.result.plan_task_id,
     }
