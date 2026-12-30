@@ -119,20 +119,26 @@ export interface ExtensionImportInput {
   mcp_permission: MCPPermission
 }
 
-export interface ExtensionImportPlanItem {
-  kind: 'skill' | 'mcp'
+export type ExtensionImportPlanItem = {
   name: string
   source: string
   summary: string
-  scope?: 'user' | 'project'
+} & ({
+  kind: 'skill'
+  scope: 'user' | 'project'
+} | {
+  kind: 'mcp'
   command?: string
   argument_count?: number
   preflight?: MCPPreflight
   sandbox?: MCPSandboxConfig
   cwd?: string | null
   env_names?: string[]
-  permission?: MCPPermission
-}
+  permission: MCPPermission
+  permission_source: 'json' | 'default'
+  default_permission: MCPPermission
+  permission_differs_from_default: boolean
+})
 
 export interface ExtensionImportPlan {
   fingerprint: string

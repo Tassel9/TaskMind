@@ -251,6 +251,7 @@ export function UnifiedImportForm({
         <div className="extension-import__options">
           <label><span>技能安装范围</span><select value={scope} onChange={(event) => { setScope(event.target.value as 'user' | 'project'); resetPreview() }}><option value="project">当前项目</option><option value="user">用户全局</option></select></label>
           <label><span>MCP 默认权限</span><select value={permission} onChange={(event) => { setPermission(event.target.value as MCPPermission); resetPreview() }}><option value="human_approval">需要审批（推荐）</option><option value="allowed">自动允许</option><option value="forbidden">禁止调用</option></select></label>
+          <p>JSON 中指定的 <code>permission</code> 优先，未指定的服务使用默认权限。</p>
         </div>
       </div>
 
@@ -287,8 +288,21 @@ function ImportPlanPreview({ plan }: { plan: ExtensionImportPlan }): React.JSX.E
             <span className={`extension-import__kind extension-import__kind--${item.kind}`}>{item.kind === 'skill' ? '技能' : 'MCP'}</span>
             <div>
               <strong>{item.name}</strong><p>{item.summary}</p><small>{item.source}</small>
-              {item.preflight && <PolicyReport report={item.preflight} />}
-              {item.preflight?.filesystem === 'host' && <HostWarning />}
+              {item.kind === 'mcp' && <>
+                {item.permission && (
+                  <div className="mcp-permission" data-override={item.permission_differs_from_default}>
+                    <strong>工具权限 · {permissionLabel(item.permission)}</strong>
+                    {item.permission_source === 'default' && <span>使用默认权限</span>}
+                    {item.permission_source === 'json' && (
+                      <span>{item.permission_differs_from_default
+                        ? `JSON 指定，覆盖默认权限「${permissionLabel(item.default_permission)}」`
+                        : 'JSON 指定，与默认权限一致'}</span>
+                    )}
+                  </div>
+                )}
+                {item.preflight && <PolicyReport report={item.preflight} />}
+                {item.preflight?.filesystem === 'host' && <HostWarning />}
+              </>}
             </div>
           </article>
         ))}

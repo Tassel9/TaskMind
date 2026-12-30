@@ -14,6 +14,7 @@ import re
 import shlex
 import stat
 import zipfile
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -69,6 +70,8 @@ class ExtensionImportPlan:
     raw_input: str
     skill_sources: tuple[GitHubSkillSource, ...]
     mcp_servers: tuple[MCPServerConfig, ...]
+    default_permission: str
+    explicit_permission_names: frozenset[str]
     warnings: tuple[str, ...]
 
     def public_dict(self) -> dict[str, Any]:
@@ -106,6 +109,15 @@ class ExtensionImportPlan:
                     "cwd": server.cwd,
                     "env_names": sorted(server.env),
                     "permission": server.permission.value,
+                    "permission_source": (
+                        "json"
+                        if server.name in self.explicit_permission_names
+                        else "default"
+                    ),
+                    "default_permission": self.default_permission,
+                    "permission_differs_from_default": (
+                        server.permission.value != self.default_permission
+                    ),
                     "sandbox": server.sandbox.model_dump(mode="json"),
                 }
             )
@@ -136,6 +148,7 @@ def parse_import_plan(
 
     skill_sources: list[GitHubSkillSource] = []
     mcp_servers: list[MCPServerConfig] = []
+    explicit_permission_names: set[str] = set()
     warnings: list[str] = []
     payload = _try_json(cleaned)
     if payload is None:
@@ -152,6 +165,9 @@ def parse_import_plan(
                 )
                 continue
             normalized_name = _normalize_mcp_name(external_name)
+            # 显式值与默认值相同时，仍须标明权限来自 JSON。
+            if "permission" in raw_server:
+                explicit_permission_names.add(normalized_name)
             if normalized_name != external_name:
                 warnings.append(
                     f"MCP 名称 {external_name!r} 已转换为 {normalized_name!r}"
@@ -198,6 +214,8 @@ def parse_import_plan(
         raw_input=cleaned,
         skill_sources=tuple(skill_sources),
         mcp_servers=tuple(mcp_servers),
+        default_permission=mcp_permission,
+        explicit_permission_names=frozenset(explicit_permission_names),
         warnings=tuple(dict.fromkeys(warnings)),
     )
 
@@ -210,7 +228,11 @@ async def apply_import_plan(
 ) -> dict[str, Any]:
     """执行已确认计划；只下载静态 Skill 归档并写入正式 Store。"""
 
+    if plan.skill_sources and plan.mcp_servers:
+        await mcp_store.check_add_many(plan.mcp_servers)
+
     packages: list[tuple[GitHubSkillSource, dict[str, bytes]]] = []
+    targets = set()
     for source in plan.skill_sources:
         archive = await _download_github_archive(source)
         discovered = _skill_packages_from_archive(archive)
@@ -218,24 +240,34 @@ async def apply_import_plan(
             raise ExtensionImportError(
                 f"{source.slug} 中没有找到可由 TaskMind 加载的 SKILL.md"
             )
-        packages.extend((source, package) for package in discovered)
+        for name, package in discovered:
+            target = skill_store.check_package_target(name, source.scope)
+            if target in targets:
+                raise ExtensionImportError(f"导入内容包含重复的 Skill '{name}'")
+            targets.add(target)
+            packages.append((source, package))
 
     installed_skills: list[dict[str, str]] = []
-    for source, package in packages:
-        skill = await skill_store.install_package(
-            files=package,
-            scope=source.scope,
-        )
-        installed_skills.append(
-            {
-                "name": skill.metadata.name,
-                "scope": skill.metadata.scope.value,
-                "source": source.url,
-            }
-        )
-
-    if plan.mcp_servers:
-        await mcp_store.add_many(plan.mcp_servers)
+    # 只登记已落盘的新目录。最后一次性写入 MCP，成功后整批提交。
+    with ExitStack() as rollback:
+        for source, package in packages:
+            skill = await skill_store.install_package(
+                files=package,
+                scope=source.scope,
+                rollback=rollback,
+            )
+            installed_skills.append(
+                {
+                    "name": skill.metadata.name,
+                    "scope": skill.metadata.scope.value,
+                    "source": source.url,
+                }
+            )
+        if plan.mcp_servers:
+            # 写线程成功后即使上层已取消，也须同步保留同批 Skill。
+            await mcp_store.add_many(plan.mcp_servers, on_commit=rollback.pop_all)
+        else:
+            rollback.pop_all()
 
     return {
         "skills": installed_skills,
@@ -417,7 +449,7 @@ async def _download_github_archive(source: GitHubSkillSource) -> bytes:
     return bytes(chunks)
 
 
-def _skill_packages_from_archive(archive: bytes) -> list[dict[str, bytes]]:
+def _skill_packages_from_archive(archive: bytes) -> list[tuple[str, dict[str, bytes]]]:
     try:
         bundle = zipfile.ZipFile(io.BytesIO(archive))
     except (OSError, zipfile.BadZipFile) as exc:
@@ -437,9 +469,11 @@ def _skill_packages_from_archive(archive: bytes) -> list[dict[str, bytes]]:
         total += info.file_size
         if total > _MAX_SKILL_PACKAGE_BYTES:
             raise ExtensionImportError("Skill 文件超过 10MB 安全限制")
+        if path.name == "SKILL.md" and path in files:
+            raise ExtensionImportError(f"归档中存在重复的 Skill '{path.parent.name}'")
         files[path] = bundle.read(info)
 
-    packages: list[dict[str, bytes]] = []
+    packages: list[tuple[str, dict[str, bytes]]] = []
     for path, content in files.items():
         if path.name != "SKILL.md":
             continue
@@ -457,7 +491,7 @@ def _skill_packages_from_archive(archive: bytes) -> list[dict[str, bytes]]:
                 continue
             if len(relative.parts) >= 2 and relative.parts[0] in _RESOURCE_DIRS:
                 package[relative.as_posix()] = candidate_content
-        packages.append(package)
+        packages.append((skill_name, package))
     return packages
 
 
