@@ -41,6 +41,7 @@ docs/*
 !docs/workspace-guide.md
 !docs/sandbox.md
 !docs/personal-agent.md
+!docs/daily-preferences.md
 !docs/run-budget.md
 !docs/adaptive-harness.md
 !docs/context-budget.md

@@ -1,0 +1,61 @@
+name: Windows personal agent
+
+on:
+  push:
+    paths: &personal_paths
+      - ".github/workflows/windows-personal-agent.yml"
+      - "backend/app/mandate/**"
+      - "backend/app/memory/preferences/**"
+      - "backend/app/memory/profile.py"
+      - "backend/app/server/rpc/methods/mandates.py"
+      - "backend/app/server/rpc/methods/preferences.py"
+      - "backend/tests/offline/mandate/**"
+      - "backend/tests/offline/server/test_*mandate*.py"
+      - "backend/tests/offline/server/test_goal_rpc.py"
+      - "backend/tests/offline/server/test_preference_integration.py"
+      - "backend/tests/offline/memory/test_v5_store.py"
+  pull_request:
+    paths: *personal_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows authorizations, restart and DPAPI
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Verify persistent grants, budgets and preference settings
+        run: >-
+          python -m pytest -v --tb=short
+          tests/offline/mandate
+          tests/offline/server/test_mandate_continuity.py
+          tests/offline/server/test_goal_rpc.py
+          tests/offline/server/test_mandate_integration.py
+          tests/offline/server/test_delivery_mandates.py
+          tests/offline/server/test_preference_integration.py
+          tests/offline/memory/test_v5_store.py
+          tests/offline/task/test_delivery_review.py
+      - name: Check symlink handling on a Windows runner
+        run: >-
+          python -m pytest -v --tb=short
+          tests/offline/skills/test_skills.py::test_safe_skill_dir_rejects_escape_and_symlink
+          tests/offline/skills/test_skills.py::test_safe_skill_file_rejects_symlink
+          tests/offline/skills/test_skills.py::test_safe_skill_resource_rejects_symlink_and_directory
+          tests/offline/task/test_task_store.py::test_rejects_symlinked_task_file
