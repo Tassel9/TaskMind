@@ -22,8 +22,6 @@ cd backend
 .venv/bin/python -m pytest tests/offline/computer
 ```
 
-Windows x64 上运行受限 Shell 或隔离 MCP 测试前，先在 `backend` 目录执行 `.\.venv\Scripts\python.exe -m app.sandbox.install_arapuca`。原生测试程序的编译与执行步骤见[沙箱验收](../../docs/sandbox.md#实现与验收)。测试执行期间不会下载引擎。
-
 ## fixtures
 
 `fixtures/` 只保存可重复、无副作用的测试夹具，例如 Fake MCP Server 和 Fake Computer

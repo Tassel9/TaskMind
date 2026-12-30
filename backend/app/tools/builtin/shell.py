@@ -24,7 +24,6 @@ from app.sandbox import (
     SandboxSupervisor,
     SandboxUnavailableError,
 )
-from app.sandbox.arapuca import NETWORK_NOTICE
 from app.sandbox.authorization import ExecutionInfo, describe_execution, verify_launch
 from app.sandbox.windows import (
     BACKEND,
@@ -247,8 +246,6 @@ class ShellCommandTool(BaseTool):
                     metadata,
                 )
 
-        if spec.backend == BACKEND:
-            stderr = stderr.removeprefix(NETWORK_NOTICE)
         encoding = "mbcs" if os.name == "nt" else "utf-8"
         return {
             "command": arguments["command"],

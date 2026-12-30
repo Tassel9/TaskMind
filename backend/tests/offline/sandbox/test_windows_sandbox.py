@@ -203,3 +203,25 @@ async def test_real_stdio_session_restart(tmp_path, probe):
             assert await client.call_tool("ping", {}) == "pong"
         finally:
             await client.close()
+
+
+async def test_quotes_chinese_and_space_in_approved_input_and_output(tmp_path, tool):
+    source, dest = "销售 数据.txt", "任务 结果.txt"
+    (tmp_path / source).write_bytes(b"example\r\n")
+    result = await tool.execute(
+        {
+            "command": f'type "{source}" > "{dest}"',
+            "input_files": [source],
+            "output_file": dest,
+        }
+    )
+    assert result["exit_code"] == 0 and result["stderr"] == ""
+    assert (tmp_path / dest).read_bytes() == b"example\r\n"
+
+
+async def test_shell_failure_keeps_diagnostics_and_no_import(tmp_path, tool):
+    result = await tool.execute(
+        {"command": "echo staged>out.txt & type missing.txt", "output_file": "out.txt"}
+    )
+    assert result["exit_code"] != 0 and result["stderr"]
+    assert not (tmp_path / "out.txt").exists()

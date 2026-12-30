@@ -158,7 +158,7 @@ sequenceDiagram
 每次调用都遵循当前任务的权限规则。历史偏好用于理解任务，涉及文件读写、桌面输入和外部服务时，分别检查本次授权。
 
 - 操作审批 — 需要审批的调用会展示操作内容，用户可在独立审批窗口中决定是否放行。
-- 进程隔离 — Windows 受限 Shell 和隔离模式的本地 stdio MCP 通过 [Arapuca](docs/sandbox.md#安装隔离引擎) 启动。引擎缺失或校验失败时，隔离调用会停止。显式信任的宿主模式使用当前用户权限。
+- 进程隔离 — Windows 受限 Shell 和隔离模式的本地 stdio MCP 使用 AppContainer 与 Job Object。显式信任的宿主模式使用当前用户权限。
 - 执行追踪 — 在「执行详情」中查看模型步骤、工具调用和上下文用量。CLI 可用 `/trace <Run ID>` 查看对应轨迹。
 
 会话和运行记录保存在本机。模型请求会将选入上下文的内容发送到配置的模型端点。向量检索和联网工具按各自配置访问外部服务。详见[沙箱范围](docs/sandbox.md)。
@@ -198,7 +198,7 @@ sequenceDiagram
 | Agent 执行 | AgentLoop、Skills、MCP | 执行任务、加载操作规范、调用本地和外部工具 |
 | 存储与检索 | SQLite、FTS5、向量检索、RRF | 会话与检查点持久化、记忆检索与排序 |
 | 定时任务 | APScheduler | 单次和周期任务调度 |
-| Windows 集成 | Arapuca、UI Automation | 限制子进程、操作桌面控件和回读输入 |
+| Windows 集成 | AppContainer、Job Object、UI Automation | 限制子进程、操作桌面控件和回读输入 |
 | 桌面端 | Electron、React、TypeScript、Vite | 本地工作区、独立审批窗口和交付物预览 |
 
 <a name="快速开始"></a>
@@ -222,12 +222,8 @@ sequenceDiagram
 Set-Location backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-# Windows x64 使用受限 Shell 或隔离 MCP 时，首次运行前执行一次
-.\.venv\Scripts\python.exe -m app.sandbox.install_arapuca
 .\.venv\Scripts\python.exe -m app --setup
 ```
-
-安装成功会显示 `Arapuca 0.2.9 SHA-256 OK`。离线安装和迁移记录见[进程执行边界](docs/sandbox.md#安装隔离引擎)。
 
 选择提供商，确认模型名称和 API 地址，输入密钥并保存。以 DeepSeek 为例，默认模型名为 `deepseek-flash`。向导将密钥保存在 Windows 凭据管理器中。
 

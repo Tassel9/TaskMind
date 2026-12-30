@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   windows:
-    name: Arapuca and native MCP
+    name: TaskMind AppContainer and stdio MCP
     runs-on: windows-2025
     timeout-minutes: 12
     defaults:
@@ -40,8 +40,6 @@ jobs:
             backend/requirements-dev.txt
       - name: Install test dependencies
         run: python -m pip install -r requirements-dev.txt
-      - name: Install and verify pinned Windows engine
-        run: python -m app.sandbox.install_arapuca
       - name: Compile native probe
         shell: cmd
         run: |
@@ -51,8 +49,7 @@ jobs:
       - name: Exercise restricted shell, stdio MCP, approval and import
         run: |
           $env:TASKMIND_TEST_PROBE = (Resolve-Path "$env:RUNNER_TEMP\taskmind-sandbox-probe.exe").Path
-          python -m pytest -q -rs -s tests/offline/sandbox/test_arapuca.py `
-            tests/offline/sandbox/test_windows_sandbox.py `
+          python -m pytest -q -rs -s tests/offline/sandbox/test_windows_sandbox.py `
             tests/offline/sandbox/test_windows_sessions.py `
             tests/offline/extensions/test_isolated_mcp.py `
             tests/offline/extensions/test_mcp_desktop_roundtrip.py `

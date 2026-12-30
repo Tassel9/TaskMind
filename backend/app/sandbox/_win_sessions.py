@@ -15,7 +15,6 @@ import pywintypes
 import win32crypt
 
 from . import _win_launch as native
-from .arapuca import BINARY_SHA256
 from .errors import SandboxPolicyError
 
 log = logging.getLogger(__name__)
@@ -64,18 +63,7 @@ def _owner(home: Path) -> dict:
         verified != (_DESCRIPTION, _digest(owner))
         or owner.get("session") != home.name
         or owner.get("directory") != identity
-        or (
-            owner.get("engine") is None
-            and owner.get("profile") != "TaskMind." + home.name
-        )
-        or (
-            owner.get("engine") is not None
-            and (
-                owner.get("engine") != BINARY_SHA256
-                or owner.get("profile") is not None
-                or owner.get("sid") is not None
-            )
-        )
+        or owner.get("profile") != "TaskMind." + home.name
         or "sid" not in owner
         or "host" not in owner
         or "operation_id" not in owner
@@ -96,8 +84,7 @@ def session(operation_id: str | None):
         "directory": _directory_id(home),
         "host": native.process_id(native.P(-1)),
         "operation_id": operation_id,
-        "engine": BINARY_SHA256,
-        "profile": None,
+        "profile": "TaskMind." + home.name,
         "sid": None,
     }
     (home / "lease").touch(exist_ok=False)
@@ -107,6 +94,21 @@ def session(operation_id: str | None):
             yield home
     finally:
         _reap(home, own=True)
+
+
+def provision(home: Path, *, writable: bool) -> str:
+    owner = _owner(home)
+    # A crash inside CreateAppContainerProfile leaves ownership uncertain.
+    owner["sid"] = "pending"
+    _write_owner(home, owner)
+    sid = native.profile_sid(owner["profile"], create=True)
+    owner["sid"] = sid
+    _write_owner(home, owner)
+    native.grant(home / "work", sid, "M" if writable else "RX")
+    native.grant(home / "tmp", sid, "M")
+    if (home / "bin").exists():
+        native.grant(home / "bin", sid, "RX")
+    return owner["profile"]
 
 
 def require_completed(work: Path, operation_id: str | None) -> None:
@@ -122,8 +124,7 @@ def require_completed(work: Path, operation_id: str | None) -> None:
                     and result.get("session") == home.name
                     and owner["host"] == native.process_id(native.P(-1))
                     and owner["operation_id"] == operation_id
-                    and owner.get("engine") == BINARY_SHA256
-                    and result.get("engine") == BINARY_SHA256
+                    and owner["sid"] == native.profile_sid(owner["profile"])
                     and native.exited(launcher)
                     and result.get("status") == "exited"
                     and result.get("active") == 0
@@ -183,29 +184,10 @@ def _cleanup(home: Path, owner: dict) -> None:
             raise ValueError("job shutdown was not confirmed")
     sid = owner["sid"]
     if sid is not None:
-        if sid != native.legacy_profile_sid(owner["profile"]):
+        if sid != native.profile_sid(owner["profile"]):
             raise ValueError("unverified AppContainer identity")
         native.delete_profile(owner["profile"])
-    if (
-        owner.get("engine") == BINARY_SHA256
-        and result is not None
-        and result.get("engine") == BINARY_SHA256
-        and "child" in result
-        and result.get("status") in {"running", "host_exited", "cancelled"}
-    ):
-        _remove_interrupted_profile(home.name, result["child"][0])
     shutil.rmtree(home)
-
-
-def _remove_interrupted_profile(task_id: str, pid: int) -> None:
-    # Arapuca 0.2.9 normally deletes its profile on exit. A hard stop
-    # skips its cleanup. Derive the unique name from this verified session
-    # and its engine PID, never accepting a profile name from the receipt.
-    # Upstream src/platform/windows.rs::container_name (FNV-1a).
-    value = 0xCBF29CE484222325
-    for byte in f"{task_id}-{pid}".encode("ascii"):
-        value = ((value ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
-    native.delete_profile(f"arapuca-{value:016x}", missing_ok=True)
 
 
 def recover() -> dict[str, int]:
