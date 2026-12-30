@@ -196,12 +196,17 @@ async def test_interruption_after_output_does_not_publish(tmp_path, mode, monkey
         )
     )
     async with asyncio.timeout(10):
-        while not (paths := list(sessions._root().glob("*/work/out"))):
+        while True:
             if task.done():
                 pytest.fail(f"shell exited early: {task.result()}")
+            # The child can write out before the launcher publishes its PID.
+            if paths := list(sessions._root().glob("*/work/out")):
+                home = paths[0].parent.parent
+                record = native.read_state(home / "launcher.json")
+                if record["status"] != "starting":
+                    assert record["status"] == "running", record
+                    break
             await asyncio.sleep(0.01)
-    home = paths[0].parent.parent
-    record = native.read_state(home / "launcher.json")
     with native.open_process(record["child"]) as child:
         assert not native.exited(child)
         if mode != "timeout":

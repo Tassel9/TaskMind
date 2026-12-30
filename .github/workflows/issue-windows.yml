@@ -2,7 +2,12 @@ name: Windows issue verification
 
 on:
   push:
-    branches: [verify/windows-receipts-7-15]
+    branches: [main, verify/windows-receipts-7-15]
+    paths:
+      - ".github/workflows/issue-windows.yml"
+      - "backend/tests/eval/issue7_recovery.py"
+      - "backend/tests/eval/windows_receipt_check.py"
+  workflow_dispatch:
 
 permissions:
   contents: read
