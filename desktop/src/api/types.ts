@@ -161,6 +161,7 @@ export interface AgentResult {
 
 export interface SendMessageResponse {
   conversation_id: string
+  preference_result_id?: string | null
   content: string | null
   run: Run
   result: AgentResult

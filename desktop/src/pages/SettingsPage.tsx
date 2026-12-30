@@ -4,13 +4,14 @@ import { useState } from 'react'
 import { getComputerStatus } from '../api/computer'
 import { getSystemInfo } from '../api/system'
 import ComputerStatusView from '../components/ComputerStatusView'
+import ConnectionsSettings from '../components/ConnectionsSettings'
 import ExtensionsSettings from '../components/ExtensionsSettings'
 import ModelSettingsPanel from '../components/ModelSettingsPanel'
 import { ErrorState } from '../components/PageStates'
 import { PageShell } from '../components/PageShell'
 
 export default function SettingsPage(): React.JSX.Element {
-  const [section, setSection] = useState<'general' | 'models' | 'extensions'>('general')
+  const [section, setSection] = useState<'general' | 'models' | 'connections' | 'extensions'>('general')
 
   const infoQuery = useQuery({
     queryKey: ['system-info'],
@@ -31,11 +32,11 @@ export default function SettingsPage(): React.JSX.Element {
   return (
     <PageShell
       title="设置"
-      subtitle="管理 TaskMind 的运行环境与扩展能力。"
+      subtitle="管理运行环境、模型、个人连接与扩展能力。"
     >
       <div className="settings-layout">
         <div className="settings-sections" role="group" aria-label="设置分类">
-          {([['general', '通用'], ['models', '模型'], ['extensions', '扩展能力']] as const).map(([id, label]) => (
+          {([['general', '通用'], ['models', '模型'], ['connections', '连接'], ['extensions', '扩展能力']] as const).map(([id, label]) => (
             <button key={id} type="button" aria-pressed={section === id} onClick={() => setSection(id)}>
               {label}
             </button>
@@ -43,7 +44,10 @@ export default function SettingsPage(): React.JSX.Element {
         </div>
 
         <main className="settings-content">
-          {section === 'extensions' ? <ExtensionsSettings /> : section === 'models' ? <ModelSettingsPanel /> : (
+          {section === 'connections' ? <ConnectionsSettings /> : null}
+          {section === 'extensions' ? <ExtensionsSettings /> : null}
+          {section === 'models' ? <ModelSettingsPanel /> : null}
+          {section === 'general' ? (
             <div className="settings-general">
               <section className="settings-group">
                 <header className="settings-group__header">
@@ -90,7 +94,7 @@ export default function SettingsPage(): React.JSX.Element {
                 </dl>
               </section>
             </div>
-          )}
+          ) : null}
         </main>
       </div>
     </PageShell>
