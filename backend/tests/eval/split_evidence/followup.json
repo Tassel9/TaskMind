@@ -1,0 +1,37 @@
+{
+  "description": "Post-hoc old-case follow-up, independent of primary score",
+  "source": "115e33581ad5044ee8b8bc18236f56983d769efcb6e3bb1141aa914f8a89ea84",
+  "primary_plan": "ec11af97210a04fde81ebf597e916a40913db00aeb6e435c7000a3f43eb83947",
+  "primary_receipts": "6f028ce0a0c11583cbf5aa3ffc9a8440a88eed5ffd8348eed7f47d2ab7e3c7c7",
+  "transformation": "Strip a single complete JSON code fence for diagnosis only",
+  "schedule": [
+    {
+      "case": "split-holdout-02",
+      "repeat": 1,
+      "arm": "baseline",
+      "size": 3742,
+      "expect_split": false
+    },
+    {
+      "case": "split-holdout-02",
+      "repeat": 1,
+      "arm": "isolated_evidence_v1",
+      "size": 3742,
+      "expect_split": true
+    },
+    {
+      "case": "split-holdout-02",
+      "repeat": 2,
+      "arm": "isolated_evidence_v1",
+      "size": 3742,
+      "expect_split": true
+    },
+    {
+      "case": "split-holdout-02",
+      "repeat": 2,
+      "arm": "baseline",
+      "size": 3742,
+      "expect_split": false
+    }
+  ]
+}
