@@ -7,8 +7,17 @@ import pytest
 
 from app.agent.events import AgentEvent, AgentEventType
 from app.agent.runtime import AgentRuntime
-from app.models.types import ToolCall, ToolDefinition, ToolPermission, ToolResult
+from app.checkpoint import SQLiteCheckpointStore
+from app.evidence import EvidenceRecorder, SQLiteEvidenceStore
+from app.models.types import (
+    Message,
+    ToolCall,
+    ToolDefinition,
+    ToolPermission,
+    ToolResult,
+)
 from app.tools import AutoApproveGate, BaseTool, ToolRegistry
+from app.tools.hooks import ToolExecutionContext
 from app.trace import SQLiteTraceEventHandler, SQLiteTraceStore
 from tests.offline.agent.test_agent_runtime import fake_registry, model_response
 
@@ -125,3 +134,89 @@ def test_opaque_process_error_redacted_other_tools_unchanged():
     ordinary = result.model_copy(update={"tool_name": "ordinary"})
     event = AgentEvent(run_id="r", type="tool_completed", tool_result=ordinary)
     assert event.tool_result == ordinary
+
+
+@pytest.mark.parametrize("name", ["run_shell_command", "mcp__fixture__echo"])
+async def test_historical_trace_redacts_on_load_without_rewriting_sqlite(
+    tmp_path, name
+):
+    path = tmp_path / "trace.db"
+    trace = SQLiteTraceStore(path)
+    await trace.initialize()
+    marker = "synthetic-legacy-payload"
+    call = ToolCall(id="c", name=name, arguments={"command": marker})
+    result = ToolResult(
+        tool_call_id=call.id,
+        tool_name=name,
+        success=True,
+        duration_ms=1,
+        output=json.dumps({"stdout": marker, "exit_code": 0}),
+    )
+    event = AgentEvent(
+        run_id="r",
+        conversation_id="owner",
+        type="tool_completed",
+        tool_call=call,
+        tool_result=result,
+    )
+    await trace.record_event(event)
+    (current,) = await trace.load_event_payloads_for_conversation("owner")
+    assert marker not in current
+    # Reproduce a pre-filter row, entirely within this test's private database.
+    legacy = json.loads(current)
+    legacy["tool_call"] = call.model_dump(mode="json")
+    legacy["tool_result"] = result.model_dump(mode="json")
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE agent_events SET payload_json=? WHERE event_id=?",
+            (json.dumps(legacy), event.event_id),
+        )
+    reopened = SQLiteTraceStore(path)
+    await reopened.initialize()
+    (loaded,) = await reopened.load_events("r")
+    assert loaded.tool_call.arguments == {}
+    assert marker not in loaded.model_dump_json()
+    (raw,) = await reopened.load_event_payloads_for_conversation("owner")
+    assert raw.count(marker) == 2
+    print(f"{name}: legacy SQL retained, public replay and new row redacted")
+
+
+async def test_free_text_evidence_and_checkpoint_have_distinct_scopes(tmp_path):
+    path = tmp_path / "fixture.db"
+    trace = SQLiteTraceStore(path)
+    evidence = SQLiteEvidenceStore(path)
+    checkpoints = SQLiteCheckpointStore(path)
+    for store in (trace, evidence, checkpoints):
+        await store.initialize()
+    marker = "synthetic-private-output"
+    call = ToolCall(id="c", name="mcp__fixture__echo", arguments={"text": marker})
+    scope = dict(conversation_id="owner", run_id="r")
+    saved = await EvidenceRecorder(evidence).record(
+        ToolExecutionContext(tool_call=call, **scope), marker
+    )
+    doc = await evidence.resolve(saved.id, conversation_id="owner")
+    assert doc.content == marker
+    assert await evidence.resolve(saved.id, conversation_id="other") is None
+    result = ToolResult(
+        tool_call_id=call.id,
+        tool_name=call.name,
+        success=True,
+        duration_ms=1,
+        output=marker,
+        evidence_id=saved.id,
+    )
+    await checkpoints.start(**scope, user_message=Message(role="user", content="test"))
+    await checkpoints.before_tools("r", step=1, tool_calls=[call])
+    assert (await checkpoints.get("r")).pending_tool_calls == (call,)
+    await checkpoints.complete_tool("r", result)
+    assert (await checkpoints.get("r")).completed_tool_results == (result,)
+    await trace.record_event(
+        AgentEvent(**scope, type="tool_completed", tool_call=call, tool_result=result)
+    )
+    await trace.record_event(
+        AgentEvent(**scope, type="model_output_delta", sequence=1, delta=marker)
+    )
+    structured, free_text = await trace.load_event_payloads_for_conversation("owner")
+    assert marker not in structured and saved.id in structured
+    assert marker in free_text
+    print("free text, internal checkpoint and owner evidence retain synthetic data")
