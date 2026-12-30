@@ -1,0 +1,27 @@
+.preference-receipt, .preference-skip {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.preference-receipt { margin-top: 12px; }
+.preference-receipt[role=alert] { color: var(--danger); }
+.preference-receipt summary { cursor: pointer; width: fit-content; }
+.preference-usage, .preference-skip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-block: 7px;
+}
+.preference-usage span:first-child { color: var(--text); }
+.preference-receipt button, .preference-skip button {
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.preference-receipt button:hover, .preference-skip button:hover { color: var(--text); }

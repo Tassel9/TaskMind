@@ -1,0 +1,65 @@
+.profile-settings .section-heading p,
+.profile-hint {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 6px 0 0;
+}
+.profile-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(350px, 100%), 1fr));
+  column-gap: 36px;
+  border-top: 1px solid var(--border);
+  margin-top: 20px;
+}
+.profile-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  min-height: 60px;
+  border-bottom: 1px solid var(--border);
+}
+.profile-field > span:first-child { flex: 0 0 42px; font-weight: 550; }
+.profile-field .input,
+.profile-saved {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+}
+.profile-saved { color: var(--text-secondary); font-size: 13px; }
+.profile-field .btn-ghost { background: transparent; border-color: transparent; }
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+.profile-actions span {
+  margin-right: auto;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.profile-actions [role=alert] { color: var(--danger); }
+.profile-fill { margin-top: 14px; }
+.profile-fill > button { white-space: normal; text-align: left; padding-block: 6px; }
+.profile-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.7;
+  user-select: text;
+}
+dialog.dialog-overlay.profile-preview { width: min(570px, 92vw); max-height: 90vh; }
+.profile-preview h3 { margin: 0; font-size: 16px; }
+.profile-preview .profile-text {
+  max-height: 50vh;
+  overflow-y: auto;
+  margin: 16px 0 0;
+  padding: 14px;
+  border-radius: var(--radius-control);
+  background: var(--surface-hover);
+  font-size: 14px;
+}

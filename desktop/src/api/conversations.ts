@@ -2,6 +2,7 @@
 
 import { rpcClient } from '../rpc'
 import { RpcMethods } from '../rpc/methods'
+import type { PreferenceUsage } from './preferences'
 import type {
   AgentMode,
   Conversation,
@@ -20,7 +21,12 @@ export async function listConversations(limit = 50): Promise<Conversation[]> {
 
 export async function getConversation(
   conversationId: string,
-): Promise<{ conversation: Conversation; messages: Message[] }> {
+): Promise<{
+  conversation: Conversation
+  messages: Message[]
+  preference_result_id?: string | null
+  preference_usage?: PreferenceUsage[]
+}> {
   return rpcClient.call(RpcMethods.conversationGet, {
     conversation_id: conversationId,
   })
@@ -53,11 +59,18 @@ export async function deleteConversation(conversationId: string): Promise<boolea
   return data.deleted
 }
 
+export interface ChatInput {
+  input_id: string
+  reply_to_result_id?: string
+  skip_preference_once?: boolean
+}
+
 export async function sendMessage(
   conversationId: string,
   content: string,
   mode: AgentMode = 'normal',
   delivery?: DeliveryRequirement,
+  input?: ChatInput,
 ): Promise<SendMessageResponse> {
   // conversation.send 可能长时间运行（Agent 多步 / 等待审批），不设客户端
   // 固定超时（timeoutMs: 0 = 无客户端超时；WebSocket 断线仍会 reject）。
@@ -68,6 +81,7 @@ export async function sendMessage(
       content,
       mode,
       ...(delivery ? { delivery_requirement: delivery } : {}),
+      ...input,
     },
     { timeoutMs: 0 },
   )

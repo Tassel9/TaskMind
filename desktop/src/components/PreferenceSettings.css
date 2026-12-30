@@ -1,0 +1,55 @@
+.preference-settings .section-heading {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.preference-settings .section-heading > div { flex: 1 1 400px; }
+.preference-settings .preference-mode {
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+  margin-top: 18px;
+}
+.preference-settings .preference-mode h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.preference-settings .section-heading p,
+.preference-settings [role=status] {
+  color: var(--text-secondary);
+  font-size: 13px;
+  margin: 6px 0 0;
+  line-height: 1.65;
+}
+.preference-list {
+  list-style: none;
+  padding: 0;
+  margin: 22px 0 0;
+  border-top: 1px solid var(--border);
+}
+.preference-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border);
+}
+.preference-summary {
+  display: grid;
+  gap: 7px;
+  flex: 1 1 300px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.preference-summary > div,
+.preference-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.preference-summary > div,
+.preference-summary small { font-size: 13px; color: var(--text-secondary); }
+.preference-summary strong { font-size: 15px; font-weight: 600; }
+.preference-actions [role=alert] { font-size: 13px; color: var(--danger); }

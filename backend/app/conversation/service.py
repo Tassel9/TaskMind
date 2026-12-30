@@ -21,13 +21,19 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from app.agent import decision_context
 from app.agent.event_stream import EventEmitter
 from app.agent.events import (
     AgentEventHandler,
     AgentEventType,
     CompositeEventHandler,
 )
+from app.agent.profile_context import current_profile
 from app.agent.result import AgentResult, AgentStopReason
+from app.decision import assess
+from app.memory.preferences import mandate
+from app.memory.preferences.diagnostics import note
+from app.memory.preferences.service import current_turn
 from app.models.types import AgentMode, Message, MessageRole
 from app.run.models import RunStatus
 from app.trace import SQLiteTraceEventHandler, SQLiteTraceStore
@@ -71,11 +77,13 @@ class ConversationService:
         summary_store: SQLiteConversationSummaryStore | None = None,
         shared_event_handler: AgentEventHandler | None = None,
         operation_coordinator: ConversationOperationCoordinator | None = None,
+        decision_policy: decision_context.Policy = "off",
     ) -> None:
         self._conversation_store = conversation_store
         self._run_manager = run_manager
         self._trace_store = trace_store
         self._summary_store = summary_store
+        self.decision_policy = decision_policy
         # 全局共享观察者（如 Desktop WebSocket 广播）：始终与 Trace 一起组合，
         # 手动 / Automation 触发的 Run 最终都进入同一条 broadcast path。
         self._shared_event_handler = shared_event_handler
@@ -143,6 +151,67 @@ class ConversationService:
             else None
         )
 
+        task = None
+        turn = current_turn(conversation_id)
+        if (
+            self.decision_policy != "off"
+            and trigger.source is ConversationSource.MANUAL
+            and mode is AgentMode.NORMAL
+            and delivery_requirement is None
+            and not current_profile(conversation_id)
+            # Routing can restrict tools or invoke an extra model request. A
+            # missing, skipped or disabled desktop turn must bypass it entirely.
+            and (self.decision_policy != "d4" or (turn and await turn.enabled()))
+        ):
+            assessment = assess(content)
+            strict_list = False
+            if (
+                self.decision_policy == "semantic" and turn is not None
+                and not turn.reply_to and turn.connected()
+            ):
+                from app.agent.neutral_delivery import plan_closed
+                from app.memory.preferences import intent
+
+                closed = (
+                    plan_closed(content, assessment.mode)
+                    if assessment.neutral else None
+                )
+                if (
+                    not (closed and (closed.literal or closed.no_tools))
+                    and not assessment.personal
+                    and intent.eligible(content, assessment)
+                ):
+                    extra = await intent.infer(turn.service, content, assessment)
+                    assessment, strict_list = extra.decision, extra.strict_list
+            if self.decision_policy == "d4":
+                from app.agent.choice_route import route
+
+                routing = route(content, assessment)
+                if routing.check_required:
+                    from app.agent.feasibility import review
+
+                    routing = await review(turn, content, routing)
+                assessment = routing.decision
+                task = decision_context.routed(conversation_id, content, routing)
+                if turn is not None:
+                    turn.routing = routing
+            else:
+                task = decision_context.describe(
+                    self.decision_policy, conversation_id, content,
+                    assessment=assessment,
+                    strict_list=strict_list,
+                )
+            if turn is not None and self.decision_policy in ("d3", "semantic", "d4"):
+                turn.mandate = mandate.bind(assessment, content)
+        if turn is not None:
+            await turn.prepare(self._conversation_store, history, content)
+            # A compound memory control always takes precedence over rendering.
+            if task and turn.managed and (
+                not turn.routing or turn.event or turn.routing.reason != "delegated"
+            ):
+                note("neutral", "managed_conflict")
+                task = task.guard_only()
+
         # 2) 统一注入 Trace handler（+ 全局共享观察者 + 本次额外观察者）。
         trace_handler = SQLiteTraceEventHandler(self._trace_store)
         handlers: list[AgentEventHandler] = [trace_handler]
@@ -157,22 +226,24 @@ class ConversationService:
         )
 
         # 3) 启动 Run（携带 provenance + mode）并等待完成。
-        run_id, _ = await self._run_manager.start(
-            content,
-            conversation_id=conversation_id,
-            history=history,
-            summary_state=summary_state,
-            event_handler=handler,
-            source=trigger.source.value,
-            source_id=trigger.automation_id,
-            scheduled_for=trigger.scheduled_for,
-            triggered_at=trigger.triggered_at,
-            mode=mode,
-            **(
-                {"delivery_requirement": delivery_requirement}
-                if delivery_requirement else {}
-            ),
-        )
+        # The run task inherits this binding. Reset it before other callbacks.
+        with decision_context.bind(task):
+            run_id, _ = await self._run_manager.start(
+                content,
+                conversation_id=conversation_id,
+                history=history,
+                summary_state=summary_state,
+                event_handler=handler,
+                source=trigger.source.value,
+                source_id=trigger.automation_id,
+                scheduled_for=trigger.scheduled_for,
+                triggered_at=trigger.triggered_at,
+                mode=mode,
+                **(
+                    {"delivery_requirement": delivery_requirement}
+                    if delivery_requirement else {}
+                ),
+            )
         if on_run_started is not None:
             await on_run_started(run_id)
         try:
@@ -185,6 +256,8 @@ class ConversationService:
                 pass
             raise
         result = self._run_manager.result(run_id)
+        if task and result is not None:
+            task.observe(result.content or "", result.ok)
         if result is None:
             # 用户取消：runtime 的 CancelledError 直接向上传播，不会产生
             # AgentResult，conversation 因此无法落库 —— 本次 user 消息与中断
@@ -262,6 +335,7 @@ class ConversationService:
             await self._conversation_store.replace_messages(
                 conversation_id,
                 result.messages,
+                **({"preference_turn": turn.receipt(result, run_id)} if turn else {}),
             )
         if (
             self._summary_store is not None

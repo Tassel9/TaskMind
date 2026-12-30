@@ -2,6 +2,11 @@
   width: 100%;
   text-align: left;
 }
+.composer__notice {
+  margin: 0 0 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
 
 .composer {
   border: 1px solid #d1d1d1;

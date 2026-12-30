@@ -1,4 +1,4 @@
-/** 长期记忆观察页：Core 常驻信息 + 普通记忆 + 归档记忆。 */
+/** 长期记忆与本机个人资料。 */
 
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -7,8 +7,10 @@ import { listMemories } from '../api/memories'
 import type { LongTermMemory } from '../api/types'
 import { EmptyState, ErrorState, LoadingState } from '../components/PageStates'
 import { PageShell } from '../components/PageShell'
+import ProfileSettings from '../components/ProfileSettings'
+import PreferenceSettings from '../components/PreferenceSettings'
 
-type MemoryView = 'active' | 'archived'
+type MemoryView = 'active' | 'archived' | 'profile' | 'preferences'
 
 interface CoreMemoryDisplayItem {
   label: string
@@ -133,6 +135,7 @@ export default function MemoryPage(): React.JSX.Element {
     queryKey: ['memories'],
     queryFn: listMemories,
     refetchInterval: 10_000,
+    enabled: view === 'active' || view === 'archived',
   })
   const data = query.data
   const memories = view === 'active' ? (data?.active ?? []) : (data?.archived ?? [])
@@ -140,7 +143,8 @@ export default function MemoryPage(): React.JSX.Element {
   return (
     <PageShell
       title="长期记忆"
-      subtitle="核心偏好随任务带入，普通记忆按需检索。"
+      subtitle={view === 'profile' ? '个人资料由 Windows 在本机加密保存。'
+        : view === 'preferences' ? '管理当前工作区的日常偏好和学习记录。' : '核心偏好随任务带入，普通记忆按需检索。'}
       actions={
         <div className="segmented-control" role="group" aria-label="记忆筛选">
           <button aria-pressed={view === 'active'} className={view === 'active' ? 'active' : ''} onClick={() => setView('active')}>
@@ -149,10 +153,18 @@ export default function MemoryPage(): React.JSX.Element {
           <button aria-pressed={view === 'archived'} className={view === 'archived' ? 'active' : ''} onClick={() => setView('archived')}>
             已归档 {data ? `(${data.archived.length})` : ''}
           </button>
+          <button aria-pressed={view === 'profile'} className={view === 'profile' ? 'active' : ''} onClick={() => setView('profile')}>
+            个人资料
+          </button>
+          <button aria-pressed={view === 'preferences'} className={view === 'preferences' ? 'active' : ''} onClick={() => setView('preferences')}>
+            日常偏好
+          </button>
         </div>
       }
     >
-      {query.isPending ? <LoadingState label="正在加载长期记忆…" />
+      {view === 'profile' ? <ProfileSettings />
+        : view === 'preferences' ? <PreferenceSettings />
+        : query.isPending ? <LoadingState label="正在加载长期记忆…" />
         : query.isError ? <ErrorState message={String(query.error)} onRetry={() => void query.refetch()} />
           : data ? (
             <div className="memory-page">

@@ -47,6 +47,20 @@ ON messages(conversation_id, sequence);
 
 CREATE INDEX IF NOT EXISTS idx_conversations_updated_at
 ON conversations(updated_at DESC);
+
+-- No text copies. Only the last verified result may be referenced as feedback.
+CREATE TABLE IF NOT EXISTS preference_turns (
+    owner TEXT NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    input_id TEXT NOT NULL,
+    result_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    influenced INTEGER NOT NULL,
+    visible INTEGER NOT NULL,
+    PRIMARY KEY(owner, input_id)
+);
+CREATE INDEX IF NOT EXISTS idx_preference_turn
+ON preference_turns(conversation_id,visible);
 """
 
 
@@ -63,6 +77,7 @@ class SQLiteConversationStore:
         async with self._connect() as database:
             await database.executescript(_SCHEMA)
             await _ensure_column(database, "messages", "reasoning", "TEXT")
+            await _ensure_column(database, "preference_turns", "usage_refs", "TEXT")
             await database.commit()
 
     async def create(
@@ -148,9 +163,30 @@ class SQLiteConversationStore:
     async def load_messages(self, conversation_id: str) -> tuple[Message, ...]:
         """按原始顺序读取会话中的全部消息。"""
 
-        if await self.get(conversation_id) is None:
-            raise KeyError(f"会话不存在：{conversation_id}")
+        messages, _ = await self.load_with_reply(conversation_id)
+        return messages
+
+    async def load_with_reply(
+        self, conversation_id: str, owner: str | None = None,
+    ) -> tuple[tuple[Message, ...], dict | None]:
+        """Take transcript and its feedback anchor from one SQLite snapshot."""
+        receipt = None
         async with self._connect() as database:
+            await database.execute("BEGIN")
+            exists = await database.execute(
+                "SELECT 1 FROM conversations WHERE id=?", (conversation_id,),
+            )
+            if await exists.fetchone() is None:
+                raise KeyError(f"会话不存在：{conversation_id}")
+            if owner:
+                anchor = await database.execute(
+                    "SELECT result_id, usage_refs FROM preference_turns "
+                    "WHERE owner=? AND conversation_id=? AND visible=1",
+                    (owner, conversation_id),
+                )
+                row = await anchor.fetchone()
+                if row is not None:
+                    receipt = dict(row)
             cursor = await database.execute(
                 """
                 SELECT role, content, name, tool_call_id, tool_calls_json, reasoning
@@ -161,7 +197,7 @@ class SQLiteConversationStore:
                 (conversation_id,),
             )
             rows = await cursor.fetchall()
-        return tuple(_message_from_row(row) for row in rows)
+        return tuple(_message_from_row(row) for row in rows), receipt
 
     async def search_messages(
         self,
@@ -224,10 +260,41 @@ class SQLiteConversationStore:
             rows = await cursor.fetchall()
         return tuple(_message_record_from_row(row) for row in rows)
 
+    async def preference_turn(
+        self, conversation_id: str, owner: str, *, input_id: str | None = None,
+    ) -> dict | None:
+        async with self._connect() as database:
+            cursor = await database.execute(
+                "SELECT * FROM preference_turns WHERE owner=? AND " +
+                ("input_id=?" if input_id else "conversation_id=? AND visible=1"),
+                (owner, input_id or conversation_id),
+            )
+            row = await cursor.fetchone()
+            return dict(row) if row else None
+
+    async def preference_lineage(self, owner: str, result_id: str) -> bytes | None:
+        """Return an opaque work relation. This never grants reply permission."""
+        async with self._connect() as database:
+            exists = await database.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='preference_lineage'"
+            )
+            if await exists.fetchone() is None:
+                return None
+            cursor = await database.execute(
+                "SELECT protected FROM preference_lineage "
+                "WHERE owner=? AND result_id=?",
+                (owner, result_id),
+            )
+            row = await cursor.fetchone()
+            return bytes(row[0]) if row else None
+
     async def replace_messages(
         self,
         conversation_id: str,
         messages: Sequence[Message],
+        *,
+        preference_turn: dict | None = None,
     ) -> Conversation:
         """用完整消息历史替换会话内容。"""
 
@@ -244,6 +311,52 @@ class SQLiteConversationStore:
                 (conversation_id,),
             )
             await self._insert_messages(database, conversation_id, messages, now)
+            await database.execute(
+                "UPDATE preference_turns SET visible=0, usage_refs=NULL "
+                "WHERE conversation_id=? AND visible=1",
+                (conversation_id,),
+            )
+            if preference_turn is not None:
+                protected = preference_turn.get("lineage")
+                conflict = (
+                    " ON CONFLICT(owner,input_id) DO NOTHING" if protected else ""
+                )
+                inserted = await database.execute(
+                    """INSERT INTO preference_turns
+                       (owner,conversation_id,input_id,result_id,task_id,
+                        influenced,visible,usage_refs)
+                       VALUES (:owner,:conversation_id,:input_id,:result_id,
+                               :task_id,:influenced,:visible,:usage_refs)""" + conflict,
+                    {"usage_refs": None, **preference_turn,
+                     "conversation_id": conversation_id},
+                )
+                if protected:
+                    if inserted.rowcount == 0:
+                        # Another process won the input. Roll back the message
+                        # replacement and visibility changes in this transaction.
+                        from app.memory.preferences.service import DuplicateInput
+
+                        await database.rollback()
+                        raise DuplicateInput
+                    # No schema change on the default path. Save evidence links
+                    # atomically with the result, separately from ordinal access.
+                    await database.execute(
+                        """CREATE TABLE IF NOT EXISTS preference_lineage (
+                            owner TEXT NOT NULL,
+                            input_id TEXT NOT NULL,
+                            result_id TEXT NOT NULL,
+                            protected BLOB NOT NULL,
+                            PRIMARY KEY (owner, result_id),
+                            FOREIGN KEY (owner,input_id)
+                              REFERENCES preference_turns(owner,input_id)
+                              ON DELETE CASCADE
+                        ) WITHOUT ROWID"""
+                    )
+                    await database.execute(
+                        "INSERT INTO preference_lineage VALUES(?,?,?,?)",
+                        (preference_turn["owner"], preference_turn["input_id"],
+                         preference_turn["result_id"], protected),
+                    )
             await database.execute(
                 "UPDATE conversations SET updated_at = ? WHERE id = ?",
                 (now, conversation_id),

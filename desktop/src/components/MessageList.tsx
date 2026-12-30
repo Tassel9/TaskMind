@@ -3,6 +3,7 @@ import type { Message } from '../api/types'
 import { EmptyState } from './ui'
 import { AssistantContent } from './AssistantContent'
 import AssistantAuthor from './AssistantAuthor'
+import ProfileFill from './ProfileFill'
 
 export { AssistantContent }
 
@@ -14,11 +15,13 @@ interface RenderedTurn {
   /** 是否显示作者行（头像）。组内第一条为 true，后续连续 assistant 为 false。 */
   author: boolean
   content: string
+  profile?: string
 }
 
 function buildThread(messages: Message[]): RenderedTurn[] {
   const out: RenderedTurn[] = []
   let assistantOpen = false
+  let profile: string | undefined
 
   messages.forEach((message, index) => {
     switch (message.role) {
@@ -30,6 +33,7 @@ function buildThread(messages: Message[]): RenderedTurn[] {
         return
       case 'user': {
         assistantOpen = false
+        profile = message.name?.startsWith('taskmind_profile_') ? message.name : undefined
         out.push({
           key: index,
           role: 'user',
@@ -54,6 +58,7 @@ function buildThread(messages: Message[]): RenderedTurn[] {
           role: 'assistant',
           author: !assistantOpen,
           content,
+          profile,
         })
         assistantOpen = true
         return
@@ -71,9 +76,11 @@ function buildThread(messages: Message[]): RenderedTurn[] {
 export default memo(function MessageList({
   messages,
   beforeLastReply,
+  afterLastReply,
 }: {
   messages: Message[]
   beforeLastReply?: ReactNode
+  afterLastReply?: ReactNode
 }): React.JSX.Element {
   if (messages.length === 0) {
     return (
@@ -87,6 +94,10 @@ export default memo(function MessageList({
   const finalReply = thread.at(-1)?.role === 'assistant'
     ? [...thread].reverse().find((item) => item.author)
     : null
+  const last = thread.at(-1)
+  const draft = finalReply?.profile && messages.at(-1)?.role === 'assistant' && !messages.at(-1)?.tool_calls?.length
+    ? thread.filter(item => item.key >= finalReply.key).map(item => item.content).join('\n\n')
+    : null
   return (
     <div className="tm-history">
       {thread.map((turn) => {
@@ -97,22 +108,15 @@ export default memo(function MessageList({
             </div>
           )
         }
-        if (!turn.author) {
-          // 同一条回复的延续：无头像，仅正文（保持与首块一致的底部间距）。
-          return (
-            <div
-              key={turn.key}
-              className="message-assistant message-assistant--continuation"
-            >
-              <AssistantContent content={turn.content} />
-            </div>
-          )
-        }
         return (
-          <div key={turn.key} className="message-assistant">
-            <AssistantAuthor />
+          <div key={turn.key} className={turn.author ? 'message-assistant' : 'message-assistant message-assistant--continuation'}>
+            {turn.author && <AssistantAuthor />}
             {turn === finalReply && beforeLastReply}
-            <AssistantContent content={turn.content} />
+            {turn.profile ? <div className="profile-text">{turn.content}</div> : <AssistantContent content={turn.content} />}
+            {turn === last && !turn.profile && afterLastReply}
+            {turn === last && turn.profile && draft && (
+              <ProfileFill key={turn.profile + ':' + draft} marker={turn.profile} template={draft} />
+            )}
           </div>
         )
       })}
