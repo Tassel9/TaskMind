@@ -24,7 +24,7 @@ V1 调度模型：每个 ACTIVE Automation 注册一个"下次触发"的一次�
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -69,7 +69,7 @@ class AutomationScheduler:
         """建表并恢复所有 ACTIVE Automation（应用 misfire 规则）后启动调度器。"""
 
         await self._store.initialize()
-        active = await self._store.list(status=AutomationStatus.ACTIVE)
+        active = await self._store.list_active()
         for automation in active:
             await self._restore(automation)
         self._scheduler.start()
@@ -194,10 +194,7 @@ class AutomationScheduler:
 
         now = datetime.now(UTC)
         if automation.schedule.kind is ScheduleKind.ONCE:
-            expired = (
-                automation.next_run_at is None
-                or automation.next_run_at <= now
-            )
+            expired = automation.next_run_at is None or automation.next_run_at <= now
             if not expired:
                 self._schedule(automation, automation.next_run_at)
                 return
@@ -216,6 +213,15 @@ class AutomationScheduler:
                 )
             return
 
+        # IntervalTrigger 默认从构造时刻重新计时。未到期时沿用持久化的时间。
+        if (
+            automation.schedule.kind is ScheduleKind.INTERVAL
+            and automation.next_run_at is not None
+            and automation.next_run_at > now
+        ):
+            self._schedule(automation, automation.next_run_at)
+            return
+
         # 重复任务：misfire 恢复 —— 不补跑所有错过次数，从未来最近触发点继续。
         next_run = self._next_future(automation, now)
         if automation.next_run_at is None or next_run != automation.next_run_at:
@@ -226,6 +232,8 @@ class AutomationScheduler:
     def _schedule(self, automation: Automation, run_at: datetime) -> None:
         """注册（或重排）下一个一次性触发 job。"""
 
+        if automation.status is not AutomationStatus.ACTIVE:
+            return
         automation_key = automation.id
         if automation_key in self._job_ids:
             try:
@@ -279,29 +287,27 @@ class AutomationScheduler:
 
         if automation_id in self._running:
             return
-        automation = await self._store.get(automation_id)
-        if automation is None or automation.status is not AutomationStatus.ACTIVE:
-            return
-
-        now = datetime.now(UTC)
-        if automation.last_run_id is not None:
-            if await self._conversation_service.is_run_running(
-                automation.last_run_id
-            ):
-                # 上一次 Run 还在执行 → 跳过本次，推进到下一个未来点。
-                next_run = self._next_future(automation, now)
-                await self._store.mark_triggered(
-                    automation_id,
-                    last_run_id=automation.last_run_id,
-                    last_run_at=automation.last_run_at or now,
-                    next_run_at=next_run,
-                )
-                self._schedule(automation, next_run)
-                return
-
         self._running.add(automation_id)
         try:
-            dispatch = await self._conversation_service.dispatch(
+            automation = await self._store.get(automation_id)
+            if automation is None or automation.status is not AutomationStatus.ACTIVE:
+                return
+            await self._dispatch(automation)
+        finally:
+            self._running.discard(automation_id)
+
+    async def _dispatch(self, automation: Automation) -> None:
+        automation_id = automation.id
+        job_id = self._job_ids.get(automation_id)
+        now = datetime.now(UTC)
+        once = automation.schedule.kind is ScheduleKind.ONCE
+        try:
+            if automation.last_run_id is not None and (
+                await self._conversation_service.is_run_running(automation.last_run_id)
+            ):
+                return
+
+            await self._conversation_service.dispatch(
                 conversation_id=automation.conversation_id,
                 content=automation.prompt,
                 trigger=TriggerContext(
@@ -315,9 +321,7 @@ class AutomationScheduler:
                     triggered_at=now,
                 ),
             )
-            run_id = dispatch.run.id
-            now = datetime.now(UTC)
-            if automation.schedule.kind is ScheduleKind.ONCE:
+            if once:
                 # 一次性任务：Run 已创建并记录 last_run_id，本次触发即进入
                 # COMPLETED（保留 last_run_id 供查看 Run 结果；崩溃后也不会
                 # 再被当作"从未执行"补跑）。
@@ -326,19 +330,15 @@ class AutomationScheduler:
                     AutomationStatus.COMPLETED,
                 )
                 self._remove_job(automation_id)
-                return
-
-            # 重复任务：仍 ACTIVE，计算下一次触发点。
-            next_run = self._next_future(automation, now)
-            await self._store.mark_triggered(
-                automation_id,
-                last_run_id=run_id,
-                last_run_at=now,
-                next_run_at=next_run,
-            )
-            self._schedule(automation, next_run)
         finally:
-            self._running.discard(automation_id)
+            # DateTrigger 在回调前已被消费。成功、跳过和投递异常都要续排；
+            # Run 信息由 on_run_started 写入，失败时保留此前的记录。
+            if not once and automation_id in self._running:
+                next_run = self._next_future(automation, datetime.now(UTC))
+                updated = await self._store.set_next_run_at(automation_id, next_run)
+                # 等待 SQLite 时，暂停、取消或关闭可能已经移除了本次注册。
+                if self._job_ids.get(automation_id) == job_id:
+                    self._schedule(updated, next_run)
 
     def _record_run_started(
         self,
@@ -385,12 +385,13 @@ class AutomationScheduler:
         """
 
         trigger = self._build_trigger(automation.schedule)
-        local_now = now.astimezone(ZoneInfo(automation.schedule.timezone))
+        # CronTrigger 的下界包含当前时刻，跳过恰好命中的本次触发点。
+        local_now = (now + timedelta.resolution).astimezone(
+            ZoneInfo(automation.schedule.timezone)
+        )
         next_local = trigger.get_next_fire_time(None, local_now)
         if next_local is None:
-            raise ValueError(
-                f"automation {automation.id} has no future trigger time"
-            )
+            raise ValueError(f"automation {automation.id} has no future trigger time")
         return next_local.astimezone(UTC)
 
 
