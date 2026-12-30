@@ -5,8 +5,9 @@ import type { Grant, ProviderId } from '../api/connections'
 import type { TaskRef } from '../api/dependencies'
 import {
   createDelivery, createMandate, mandateKey, previewDelivery, updateMandate,
-  type DeliveryPreview, type Mandate, type Schedule, type Review,
+  type BudgetInput, type DeliveryPreview, type Mandate, type Schedule, type Review,
 } from '../api/mandates'
+import { BudgetFields } from './MandateBudget'
 import { toast } from '../stores/toasts'
 import { Button } from './ui'
 import './FollowUp.css'
@@ -31,7 +32,7 @@ export function DeliveryFollowup({ target, close }: { target: TaskRef; close: ()
   </div>
 }
 
-function localTime(ms: number): string {
+export function localTime(ms: number): string {
   if (!Number.isFinite(ms)) return ''
   return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
@@ -46,6 +47,7 @@ export function ScheduleEditor({ grant, provider, original, preview, close }: Ed
   const cache = useQueryClient()
   const delivery = provider === 'delivery'
   const previous = original?.timing
+  const [budget, setBudget] = useState<BudgetInput>()
   const [allowed, setAllowed] = useState<string[]>([])
   const [allowMark, setAllowMark] = useState(false)
   const dependents = preview?.dependents ?? []
@@ -88,8 +90,8 @@ export function ScheduleEditor({ grant, provider, original, preview, close }: Ed
     ...local,
     mutationFn: (schedule: Schedule) => {
       if (original) return updateMandate(original, 'reschedule', schedule)
-      if (preview) return createDelivery(preview, required.map(item => item.task_id), schedule)
-      return createMandate(grant.id, schedule)
+      if (preview) return createDelivery(preview, required.map(item => item.task_id), schedule, budget)
+      return createMandate(grant.id, schedule, budget)
     },
     onSuccess: () => {
       toast.success(original ? '跟进时间已更新。' : delivery ? '已设置一次交付复核。' : '已设置一次条件提醒。')
@@ -167,6 +169,7 @@ export function ScheduleEditor({ grant, provider, original, preview, close }: Ed
         <span>{original ? '沿用本次复核范围，按新期限授权后台读取与标记。' : '允许确认换版后将受影响的任务标为待复核。'}
           授权在本次跟进结束或补查截止时失效。</span>
       </label>}
+      {!original && <BudgetFields value={budget} onChange={setBudget} />}
       {save.isError && <p role="alert">{save.error.message}</p>}
       <div className="follow-actions">
         <Button variant="primary" type="submit" disabled={!valid || !authorized || save.isPending}>

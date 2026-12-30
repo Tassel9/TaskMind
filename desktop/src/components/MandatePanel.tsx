@@ -8,6 +8,8 @@ import {
   type Mandate, type ReminderLink,
 } from '../api/mandates'
 import { DeliveryFollowup, ScheduleEditor } from './ScheduleEditor'
+import { GoalEditor, GoalSummary } from './MandateGoal'
+import { SharedBudget, Usage } from './MandateBudget'
 import { toast } from '../stores/toasts'
 import { Button } from './ui'
 import './FollowUp.css'
@@ -19,6 +21,7 @@ const endLabels: Record<string, string> = {
   missed: '已错过补查窗口', dispatched: '已交给桌面', revoked: '授权已撤销或连接已失效',
   expired: '授权已过期', rescheduled: '已改约',
   disabled: '交付复核已停用',
+  budget_exhausted: '已达累计上限', goal_satisfied: '目标已达成，取消本次核对',
 }
 const stateLabels = { scheduled: '等待到期', checking: '正在核对', pending: '等待桌面领取', finished: '已结束' }
 
@@ -75,7 +78,8 @@ function Row({ row, grant, usable, onOpenConversation, onInspect }: {
       {row.delivery === 'unknown' && <p>未收到桌面回执，送达未知，已暂停重发。</p>}
       {row.opened_at && <p>已打开跟进 · {format(row.opened_at)}</p>}
       {row.handled_at && <p>你已确认处理 · {format(row.handled_at)}</p>}
-      <div className="follow-actions">
+      {!row.goal_id && <Usage budget={row.budget} />}
+      {!row.goal_id && <div className="follow-actions">
         {canOpen && onInspect && <Button size="sm" variant="primary"
           disabled={open.isPending} onClick={() => open.mutate('task')}>查看交付任务</Button>}
         {canOpen && onOpenConversation && <Button size="sm"
@@ -90,7 +94,7 @@ function Row({ row, grant, usable, onOpenConversation, onInspect }: {
           {delivery && <Button size="sm" variant="ghost" disabled={finish.isPending}
             onClick={() => finish.mutate('revoke')}>撤销复核授权</Button>}
         </>}
-      </div>
+      </div>}
       {usable && editor === 'reschedule' && active && (row.provider === 'delivery'
         ? <ScheduleEditor provider="delivery" original={row} close={close} />
         : grant && <ScheduleEditor grant={grant} provider={row.provider} original={row} close={close} />)}
@@ -106,17 +110,23 @@ function Row({ row, grant, usable, onOpenConversation, onInspect }: {
 export function GrantMandates({ grant, provider, usable }: {
   grant: Grant; provider: ProviderId; usable: boolean
 }): React.JSX.Element {
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<'once' | 'goal' | null>(null)
   const list = useQuery({ ...local, queryKey: mandateKey, queryFn: listMandates, refetchInterval: 8000 })
-  const rows = list.data?.mandates.filter(m => m.grant_id === grant.id && m.provider === provider && m.state !== 'finished') ?? []
+  const rows = list.data?.mandates.filter(m => !m.goal_id && m.grant_id === grant.id && m.provider === provider && m.state !== 'finished') ?? []
+  const goal = list.data?.goals?.find(g => g.grant_id === grant.id && g.state === 'active')
+  const disabled = !usable || list.isPending || list.isError
+  const close = () => setCreating(null)
   return (
     <div className="follow-up">
+      {goal && <GoalSummary goal={goal} />}
       {rows.map(row => <Row key={row.id + row.version} row={row} grant={grant} usable={usable} />)}
       {list.isError && <p role="alert">{list.error.message}</p>}
-      {creating && usable
-        ? <ScheduleEditor grant={grant} provider={provider} close={() => setCreating(false)} />
-        : <Button size="sm" disabled={!usable || list.isPending || list.isError}
-            onClick={() => setCreating(true)}>设置条件提醒</Button>}
+      {creating === 'once' && usable ? <ScheduleEditor grant={grant} provider={provider} close={close} />
+        : creating === 'goal' && usable && !goal ? <GoalEditor grant={grant} provider={provider} close={close} />
+          : <div className="follow-actions">
+            <Button size="sm" disabled={disabled} onClick={() => setCreating('once')}>设置条件提醒</Button>
+            {!goal && <Button size="sm" disabled={disabled} onClick={() => setCreating('goal')}>设置持续委托</Button>}
+          </div>}
     </div>
   )
 }
@@ -138,6 +148,8 @@ export function MandateHistory({ focus, onOpenConversation, onInspect }: Followu
     return done || (a.state === 'finished' ? -1 : 1) * (Date.parse(a.due_at) - Date.parse(b.due_at))
   })
   const current = rows.find(row => row.id === focus?.mandate_id && row.version === focus.version)
+  const goals = [...(list.data?.goals ?? [])].sort((a, b) =>
+    Number(a.state === 'finished') - Number(b.state === 'finished'))
   const hasFocus = !!current
   useEffect(() => {
     if (!hasFocus || !focused.current) return
@@ -146,12 +158,29 @@ export function MandateHistory({ focus, onOpenConversation, onInspect }: Followu
   }, [focus, hasFocus])
   return (
     <div className="follow-up">
-      <p>在「设置 → 连接」设置文件或邮件提醒。{list.data?.delivery_enabled && '在「交付依赖」为已核验的任务设置到点复核。'}</p>
+      <p>在「设置 → 连接」设置文件或邮件提醒、持续委托。{list.data?.delivery_enabled && '在「交付依赖」为已核验的任务设置到点复核。'}</p>
+      {list.data?.budget && <SharedBudget data={list.data.budget} />}
       {focus && list.isSuccess && !current && <p role="status">原约定已变更或不再可用，请查看最新记录。</p>}
       {list.isError && <p role="alert">{list.error.message}</p>}
       {list.isPending && <p>正在读取跟进记录…</p>}
       {list.isSuccess && !rows.length && <p>还没有跟进记录。</p>}
-      {rows.map(row => {
+      {goals.map(goal => {
+        const highlighted = current?.goal_id === goal.id
+        return <section key={goal.id} className="follow-card" tabIndex={-1}
+          ref={highlighted ? focused : null} aria-current={highlighted || undefined}>
+          <GoalSummary goal={goal} />
+          <p><bdi>{grants.get(goal.grant_id)?.grant.label ?? '原授权已失效'}</bdi></p>
+          <details className="follow-details" open={highlighted || undefined}>
+            <summary>{goal.checks.length} 个核对时点 · {goal.history.length} 次判断</summary>
+            {goal.checks.map(m => <div key={m.id} aria-current={m.id === current?.id || undefined}>
+              <Row row={m} usable={false} />
+              {goal.history.filter(h => h.mandate_id === m.id).map((h, i) =>
+                <p key={i}>{format(h.checked_at)} · {{ satisfied: '已核实', unsatisfied: '未达成', unknown: '无法核实' }[h.status]}</p>)}
+            </div>)}
+          </details>
+        </section>
+      })}
+      {rows.filter(row => !row.goal_id).map(row => {
         const item = grants.get(row.grant_id)
         const delivery = row.provider === 'delivery'
         const label = delivery ? '交付复核' + (row.path ? ' · ' + row.path : '')

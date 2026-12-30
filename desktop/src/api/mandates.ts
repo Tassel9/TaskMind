@@ -36,6 +36,8 @@ export interface ReminderLink {
 }
 export interface Mandate {
   id: string
+  goal_id?: string | null
+  budget?: Budget
   version: number
   grant_id: string
   provider: ProviderId | 'delivery'
@@ -67,20 +69,62 @@ export interface Reminder extends ReminderLink {
   body: string
 }
 export const mandateKey = ['mandates'] as const
-export function listMandates(): Promise<{ mandates: Mandate[]; delivery_enabled: boolean }> {
+export interface Quota {
+  checks: number
+  rechecks: number
+  notifications: number
+}
+export interface BudgetInput extends Quota { priority: number }
+interface Counters extends Quota { model_calls: number }
+export interface Budget {
+  priority: number
+  limits: Counters
+  used: Counters
+  blocked: string | null
+}
+export interface Goal {
+  id: string
+  grant_id: string
+  label: string
+  state: 'active' | 'finished'
+  stop_reason: string | null
+  stopped_at: string | null
+  checks: Mandate[]
+  history: Array<{ mandate_id: string; checked_at: string; status: Observation['status'] }>
+  budget: Budget
+}
+export interface GoalInput {
+  grant_id: string
+  label: string
+  timezone: string
+  windows: { due_at: string; until: string }[]
+  budget?: BudgetInput
+}
+export function createGoal(goal: GoalInput): Promise<{ goal: Goal }> {
+  return rpcClient.call('mandate.createGoal', { ...goal, confirmed: true })
+}
+export function updateGoal(id: string, action: 'handled' | 'stop'): Promise<{ goal: Goal }> {
+  return rpcClient.call('mandate.updateGoal', { goal_id: id, action, confirmed: true })
+}
+export interface SharedUsage {
+  day: string; limits: Counters; used: Counters; reserved: Counters; urgent_seconds: number
+}
+export function listMandates(): Promise<{
+  mandates: Mandate[]; goals?: Goal[]; budget?: SharedUsage; delivery_enabled: boolean
+}> {
   return rpcClient.call('mandate.list', {})
 }
-export function createMandate(grant: string, schedule: Schedule): Promise<{ mandate: Mandate }> {
-  return rpcClient.call('mandate.create', { grant_id: grant, schedule, confirmed: true })
+export function createMandate(grant: string, schedule: Schedule, budget?: BudgetInput): Promise<{ mandate: Mandate }> {
+  return rpcClient.call('mandate.create', { grant_id: grant, schedule, confirmed: true, ...(budget && { budget }) })
 }
 export function previewDelivery(target: TaskRef): Promise<{ preview: DeliveryPreview }> {
   return rpcClient.call('mandate.previewDelivery', { target })
 }
-export function createDelivery(preview: DeliveryPreview, approved: string[], schedule: Schedule):
+export function createDelivery(preview: DeliveryPreview, approved: string[], schedule: Schedule, budget?: BudgetInput):
 Promise<{ mandate: Mandate }> {
   return rpcClient.call('mandate.createDelivery', {
     target: preview.target, scope_id: preview.scope_id, approved_task_ids: approved,
-    allow_mark: true, confirmed: true, schedule,
+    allow_mark: true, confirmed: true, schedule, ...(budget && { budget }),
   })
 }
 export function openMandate(link: ReminderLink): Promise<{ target: TaskRef | null }> {

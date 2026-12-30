@@ -75,3 +75,13 @@
 .follow-scope p { padding-top: 8px; }
 .follow-scope small { display: block; color: var(--text-secondary); font-size: 13px; }
 .follow-actions > span { font-size: 13px; color: var(--text-secondary); }
+.follow-details { border-top: 1px solid var(--border); min-width: 0; }
+.follow-details > summary { cursor: pointer; padding: 9px 0; font-weight: 500; }
+.follow-details[open] > :not(summary) { margin-bottom: 8px; }
+.follow-details .follow-entry { margin-block: 12px; }
+.follow-checks { max-height: 280px; overflow-y: auto; display: grid; gap: 8px; }
+.follow-checks input { color-scheme: inherit; }
+.follow-checks small { color: var(--text-secondary); }
+.follow-checks .follow-fields { align-items: end; }
+.follow-checks .follow-fields > div { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.follow-card:focus-visible { outline: 2px solid var(--accent); }
