@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from app.connectors.store import ConnectorError
+from app.mandate.resources import Budget
 from app.mandate.timing import Review
 from app.task.dependencies import TaskRef
 
@@ -55,6 +56,7 @@ class Create(Params):
     confirmed: StrictBool
     grant_id: ID
     schedule: Schedule
+    budget: Budget | None = None
 
 
 class Preview(Params):
@@ -67,6 +69,7 @@ class CreateDelivery(Preview):
     scope_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     approved_task_ids: Annotated[list[ID], Field(min_length=1, max_length=1000)]
     schedule: Schedule
+    budget: Budget | None = None
 
 
 class Open(Params):
@@ -96,13 +99,16 @@ async def _invoke(method: str, args: Params, ctx: RpcContext) -> dict[str, Any]:
             args.target,
             args.scope_id,
             args.approved_task_ids,
+            budget=args.budget,
             **args.schedule.resolve(1),
         )
         return {"mandate": row}
     if isinstance(args, Preview):
         return {"preview": await service.require_reviews().preview(args.target)}
     if isinstance(args, Create):
-        row = await service.create(args.grant_id, **args.schedule.resolve(1))
+        row = await service.create(
+            args.grant_id, budget=args.budget, **args.schedule.resolve(1)
+        )
         return {"mandate": row}
     if isinstance(args, Update):
         if (args.action == "reschedule") != (args.schedule is not None):
@@ -117,6 +123,8 @@ async def _invoke(method: str, args: Params, ctx: RpcContext) -> dict[str, Any]:
         return {"ok": True}
     if method == "mandate.pull":
         return {"notifications": await service.pull()}
+    if method == "mandate.resources":
+        return await service.store.resources()
     if method == "mandate.opportunities":
         return {"opportunities": await service.opportunities()}
     return {"mandates": await service.list(), "delivery_enabled": bool(service.reviews)}
@@ -147,6 +155,7 @@ def _handler(method: str, schema: type[Params]):
 def register(dispatcher: RpcDispatcher) -> None:
     for method, schema in {
         "mandate.list": Params,
+        "mandate.resources": Params,
         "mandate.opportunities": Params,
         "mandate.create": Create,
         "mandate.previewDelivery": Preview,

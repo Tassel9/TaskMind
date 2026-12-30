@@ -24,7 +24,15 @@ def test_reminder_lifecycle_without_model(make_app, tmp_path):  # noqa: F811
     app.state.desktop_token = HEADERS["X-TaskMind-Desktop"]
     with TestClient(app, client=("127.0.0.1", 10023)) as client:
         with client.websocket_connect("/rpc") as ws:
-            for method in ("list", "create", "update", "pull", "ack", "opportunities"):
+            for method in (
+                "list",
+                "create",
+                "update",
+                "pull",
+                "ack",
+                "opportunities",
+                "resources",
+            ):
                 assert "error" in _rpc_call(ws, 1, "mandate." + method)[0]
             for action in ("grant", "review", "revise", "revoke"):
                 response, _ = _rpc_call(ws, 1, "task.dependencies." + action)
@@ -57,7 +65,9 @@ def test_reminder_lifecycle_without_model(make_app, tmp_path):  # noqa: F811
                 schedule = dict(
                     timezone="Asia/Shanghai", due_at=at(offset), until=at(90)
                 )
-                args = dict(**grant, schedule=schedule)
+                args = dict(
+                    **grant, schedule=schedule, budget=dict(priority=2, checks=3)
+                )
                 denied = _rpc_call(ws, 1, "mandate.create", dict(**args, confirmed=1))
                 assert "error" in denied[0]
                 return call("mandate.create", **args, confirmed=True)["mandate"]
@@ -109,6 +119,11 @@ def test_reminder_lifecycle_without_model(make_app, tmp_path):  # noqa: F811
             rows = {v["id"]: v for v in call("mandate.list")["mandates"]}
             assert rows[missing["id"]]["delivery"] == "acknowledged"
             assert rows[other["id"]]["stop_reason"] == "revoked"
+            assert rows[missing["id"]]["budget"]["priority"] == 2
+            assert rows[other["id"]]["budget"]["limits"]["checks"] == 3
+            assert call("mandate.resources")["used"] == dict(
+                checks=2, rechecks=0, notifications=1, model_calls=0
+            )
             assert adapter.requests == []
 
 
