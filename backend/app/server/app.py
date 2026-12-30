@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse
 
 from app.application import Application
 
+from .desktop_session import verified_session
 from .rpc import (
     RpcBroadcastEventHandler,
     RpcConnection,
@@ -186,6 +187,7 @@ def create_app(
     app.state.application = application
     app.state.hub = hub
     app.state.dispatcher = dispatcher
+    app.state.desktop_token = None
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, object]:
@@ -212,7 +214,10 @@ def create_app(
     @app.websocket("/rpc")
     async def rpc_endpoint(websocket: WebSocket) -> None:
         await websocket.accept()
-        connection = RpcConnection(websocket, dispatcher, application, hub)
+        connection = RpcConnection(
+            websocket, dispatcher, application, hub,
+            desktop_session=verified_session(websocket, app.state.desktop_token),
+        )
         await hub.register(connection)
         try:
             await connection.run()

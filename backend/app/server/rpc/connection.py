@@ -54,7 +54,11 @@ class RpcConnection:
         dispatcher: RpcDispatcher,
         application: Application,
         hub: RpcHub,
+        *,
+        desktop_session: str | None = None,
     ) -> None:
+        self.desktop_session = desktop_session
+        self.connector_requests: set[asyncio.Task[Any]] = set()
         self._websocket = websocket
         self._dispatcher = dispatcher
         self._application = application
@@ -92,6 +96,11 @@ class RpcConnection:
             pass
         finally:
             self._closed = True
+            if self.desktop_session:
+                self.application.connectors.clear_session(self.desktop_session)
+                for request in tuple(self.connector_requests):
+                    request.cancel()
+                await asyncio.gather(*self.connector_requests, return_exceptions=True)
             # 不取消已启动的 task（长 Agent Run 会继续执行，仅停止发送）。
 
     async def _handle_message(self, text: str) -> None:

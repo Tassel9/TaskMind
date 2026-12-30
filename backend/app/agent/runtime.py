@@ -20,6 +20,7 @@ from app.memory import (
     MemoryManager,
     PostRunMemoryReflector,
 )
+from app.memory.preferences.service import current_turn
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import (
     AgentMode,
@@ -69,6 +70,7 @@ from .events import (
 from .loop import AgentLoop
 from .memory_post_run import PostRunMemoryCoordinator
 from .post_run_processor import PostRunSubmitResult
+from .profile_context import current_profile
 from .recovery import finalize_recovery
 from .result import (
     AgentResult,
@@ -229,7 +231,10 @@ class AgentRuntime:
         )
         try:
             # 同一 Runtime 可并发运行多个任务。快照跟随本次调用及其后台闭包。
-            fusion_snapshot = await self._post_run.fusion_snapshot()
+            profile = current_profile(conversation_id)
+            fusion_snapshot = (
+                None if profile else await self._post_run.fusion_snapshot()
+            )
             recovery_checkpoint: RunCheckpoint | None = None
             if recovery_run_id is not None:
                 if self._checkpoint_store is None:
@@ -362,6 +367,11 @@ class AgentRuntime:
                 result=result,
                 verification=result.verification,
             )
+            preference = current_turn(conversation_id)
+            if profile or (preference and preference.protects_feedback):
+                # Neither a template nor an applied/observed preference should
+                # be copied to ordinary memory or fed back as new evidence.
+                return result
             await self._post_run.schedule(
                 result,
                 user_input=user_input,

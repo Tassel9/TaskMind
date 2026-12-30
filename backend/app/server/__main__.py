@@ -66,6 +66,7 @@ async def _serve(args: argparse.Namespace) -> int:
 
     from app.application import Application
     from app.server.app import create_app
+    from app.server.desktop_session import desktop_token
 
     while True:
         restart_requested = False
@@ -95,7 +96,11 @@ async def _serve(args: argparse.Namespace) -> int:
             log_level="info",
         )
         server = uvicorn.Server(config)
-        await server.serve()
+        # 先占用端口，避免启动失败时覆盖仍在服务的桌面会话。
+        with config.bind_socket() as listener:
+            with desktop_token(args.host, listener.getsockname()[1]) as token:
+                app.state.desktop_token = token
+                await server.serve(sockets=[listener])
         if not restart_requested:
             return 0
         logging.getLogger("taskmind.server").info(

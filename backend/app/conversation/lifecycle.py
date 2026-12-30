@@ -78,6 +78,7 @@ class ConversationLifecycleService:
         *,
         screenshot_dir: str | Path | None = None,
         purge_subagents: Callable[[str], Awaitable[object]] | None = None,
+        purge_preferences: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._conversation_store = conversation_store
         self._operations = operation_coordinator
@@ -93,6 +94,7 @@ class ConversationLifecycleService:
         self._automation_scheduler = automation_scheduler
         self._post_run_processor = post_run_processor
         self._purge_subagents = purge_subagents
+        self._purge_preferences = purge_preferences
         self._screenshot_dir = (
             Path(screenshot_dir).expanduser().resolve()
             if screenshot_dir is not None
@@ -153,6 +155,8 @@ class ConversationLifecycleService:
 
             if self._purge_subagents is not None:
                 await self._purge_subagents(normalized)
+            if self._purge_preferences is not None:
+                await self._purge_preferences(normalized)
             runs = await self._run_store.list_for_conversation(normalized)
             run_ids = tuple(run.id for run in runs)
             event_payloads = (

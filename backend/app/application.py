@@ -53,6 +53,7 @@ from app.computer import (
     ComputerSessionManager,
     register_computer_tools,
 )
+from app.connectors.service import ConnectorService
 from app.context import (
     ContextManager,
     ContextSettings,
@@ -94,6 +95,9 @@ from app.memory import (
     build_embedding_adapter,
     register_memory_tools,
 )
+from app.memory.preferences.service import PreferenceService
+from app.memory.preferences.store import PreferenceError, PreferenceStore
+from app.memory.profile import ProfileError, ProfileStore
 from app.model_settings import (
     ModelSettingsService,
     load_effective_model_configuration,
@@ -255,6 +259,10 @@ class Application:
         self.database = Path(database).expanduser().resolve()
         self.tasks_dir = Path(tasks_dir).expanduser().resolve()
         self.workspace_root = workspace_root_path(workspace_root)
+        self.profile_store: ProfileStore | None = ProfileStore(self.database)
+        self.preference_store: PreferenceStore | None = None
+        self.preferences: PreferenceService | None = None
+        self.connectors = ConnectorService(self.database, self.workspace_root)
         self.mcp_config = Path(mcp_config).expanduser().resolve()
         self.mcp_config_store = MCPConfigurationStore(
             self.mcp_config, trust_db=self.database.parent / "mcp-host-trust.sqlite3"
@@ -394,6 +402,23 @@ class Application:
         database = self.database
         conversation_store = SQLiteConversationStore(database)
         await conversation_store.initialize()
+        preferences = PreferenceStore(database, self.workspace_root)
+        try:
+            await preferences.initialize()
+        except PreferenceError:
+            logger.info("本机加密不可用，已关闭偏好学习。")
+        else:
+            self.preference_store = preferences
+            self.preferences = PreferenceService(
+                preferences, self.registry, provider=self.provider, model=self.model,
+            )
+        if self.profile_store is not None:
+            try:
+                await self.profile_store.initialize()
+            except ProfileError:
+                logger.warning("Local personal profile unavailable")
+                self.profile_store = None
+        await self.connectors.initialize()
         evidence_store = SQLiteEvidenceStore(database)
         await evidence_store.initialize()
         summary_store = SQLiteConversationSummaryStore(database)
@@ -754,6 +779,10 @@ class Application:
             automation_scheduler,
             self.post_run_processor,
             purge_subagents=purge_subagents,
+            purge_preferences=(
+                self.preference_store.delete_conversation
+                if self.preference_store else None
+            ),
             screenshot_dir=getattr(
                 self._computer_runtime,
                 "screenshot_dir",
@@ -834,6 +863,9 @@ class Application:
         # 先 drain post-run 后台任务（可能仍在用模型 registry / memory store），
         # 避免 event loop 关闭时遗留 pending task；有界等待，超时后 cancel。
         await self.post_run_processor.close()
+        if self.preferences is not None:
+            await self.preferences.close()
+        self.connectors.close()
         if self.automation_scheduler is not None:
             await self.automation_scheduler.shutdown()
         if self.subagent_supervisor is not None:

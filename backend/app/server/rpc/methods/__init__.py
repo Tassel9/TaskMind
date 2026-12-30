@@ -8,10 +8,13 @@ from . import (
     artifacts,
     automations,
     computer,
+    connectors,
     conversations,
     extensions,
     memories,
     model_settings,
+    preferences,
+    profile,
     runs,
     system,
     tasks,
@@ -32,7 +35,10 @@ def build_dispatcher() -> RpcDispatcher:
     artifacts.register(dispatcher)
     tasks.register(dispatcher)
     computer.register(dispatcher)
+    connectors.register(dispatcher)
     memories.register(dispatcher)
+    preferences.register(dispatcher)
+    profile.register(dispatcher)
     extensions.register(dispatcher)
     model_settings.register(dispatcher)
     return dispatcher

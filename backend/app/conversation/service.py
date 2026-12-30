@@ -28,6 +28,7 @@ from app.agent.events import (
     CompositeEventHandler,
 )
 from app.agent.result import AgentResult, AgentStopReason
+from app.memory.preferences.service import current_turn
 from app.models.types import AgentMode, Message, MessageRole
 from app.run.models import RunStatus
 from app.trace import SQLiteTraceEventHandler, SQLiteTraceStore
@@ -142,6 +143,10 @@ class ConversationService:
             if self._summary_store is not None and conversation_id is not None
             else None
         )
+
+        turn = current_turn(conversation_id)
+        if turn is not None:
+            await turn.prepare(self._conversation_store, history, content)
 
         # 2) 统一注入 Trace handler（+ 全局共享观察者 + 本次额外观察者）。
         trace_handler = SQLiteTraceEventHandler(self._trace_store)
@@ -262,6 +267,7 @@ class ConversationService:
             await self._conversation_store.replace_messages(
                 conversation_id,
                 result.messages,
+                **({"preference_turn": turn.receipt(result, run_id)} if turn else {}),
             )
         if (
             self._summary_store is not None
