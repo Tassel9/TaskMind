@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from app.harness.strategies import selected, version
+from app.harness.strategies import current_projection, selected, version
 
 from .events import AgentEvent, AgentEventHandler, AgentEventType
 
@@ -38,6 +38,8 @@ class EventEmitter:
             payload.update(
                 adaptive_strategy=strategy.value, adaptive_version=version(strategy)
             )
+            if projection := current_projection():
+                payload["rsi_policy"] = projection.policy.model_dump()
         event = AgentEvent(
             run_id=self._run_id,
             conversation_id=self._conversation_id,

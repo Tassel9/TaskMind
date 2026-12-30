@@ -66,7 +66,9 @@ async def test_live_runner_offline(case, policy):
     assert sample.injected == injected
     assert evidence["copies"] == int(case.publish and not injected)
     effective = (
-        Policy.BASELINE if policy == Policy.PUBLISH and not case.publish else policy
+        Policy.BASELINE
+        if policy in (Policy.PUBLISH, Policy.LINE_IF_PUBLISH) and not case.publish
+        else policy
     )
     assert sample.policy == effective
     assert evidence["policy_hash"] == fingerprint(effective)

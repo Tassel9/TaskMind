@@ -11,7 +11,13 @@ from app.context.cost import FlashCostWindow
 from app.context.elastic import BudgetMode
 from app.harness.policy import Policy, fingerprint, hint, select
 from app.harness.preview_v2 import bind_preview
-from app.harness.strategies import Strategy, active, current_query, mark
+from app.harness.strategies import (
+    Strategy,
+    active,
+    current_projection,
+    current_query,
+    mark,
+)
 from app.memory import MemoryManager, MemoryRecallQueryInputs, recent_user_message_texts
 from app.models.prefix import PrefixTracker
 from app.models.registry import ModelAdapterRegistry
@@ -22,6 +28,7 @@ from app.models.types import (
     ModelProvider,
     ModelRequest,
     ModelUsage,
+    ToolPermission,
 )
 from app.skills import SkillContextProvider, SkillStore
 from app.task.context import TaskContextProvider
@@ -577,6 +584,14 @@ class AgentLoop:
                     step=step,
                 )
 
+            projection = current_projection()
+            if projection is not None:
+                can_read = any(
+                    t.name == "read_file" and t.permission == ToolPermission.ALLOWED
+                    for t in request_tools
+                ) and type(self._tool_registry.get("read_file")) is ReadFileTool
+                if not projection.bind(source_messages, authorized=can_read):
+                    request_prefix_state = None
             preview = None
             if active(Strategy.CONTEXT_V2) and not (
                 force_final_answer or closing_can_deliver
@@ -1017,6 +1032,8 @@ class AgentLoop:
                     max_output_tokens=effective_max_output_tokens,
                 )
                 with prefix_tracker.track(request):
+                    if projection is not None:
+                        projection.record(request.messages)
                     response = await adapter.complete_stream(
                         request,
                         on_text_delta=emit_text_delta,

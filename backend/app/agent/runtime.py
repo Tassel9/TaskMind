@@ -14,6 +14,7 @@ from app.checkpoint import (
 )
 from app.context import ContextManager, ConversationSummaryState
 from app.harness.policy import Policy, configured_policy
+from app.harness.rsi.projection import Retention
 from app.harness.strategies import Strategy, activate, configured
 from app.memory import (
     MemoryMaintenanceReflector,
@@ -110,6 +111,7 @@ class AgentRuntime:
         task_verification_mode: str | None = None,
         harness_policy: Policy | str | None = None,
         adaptive_strategy: Strategy | str | None = None,
+        rsi_policy: Retention | None = None,
     ) -> None:
         modes = {"observe", "enforce"}
         if (
@@ -120,6 +122,11 @@ class AgentRuntime:
         self._verify = verification_mode == "enforce"
         self._strategy = (
             configured() if adaptive_strategy is None else Strategy(adaptive_strategy)
+        )
+        if rsi_policy is not None and self._strategy != Strategy.BASELINE:
+            raise ValueError("rsi_policy requires the baseline adaptive strategy")
+        self._rsi_policy = (
+            Retention.model_validate(rsi_policy) if rsi_policy is not None else None
         )
         self._verify_tasks = (task_verification_mode or verification_mode) == "enforce"
         self._tool_registry = tool_registry
@@ -287,7 +294,8 @@ class AgentRuntime:
                 )
                 strategy = self._strategy if eligible else Strategy.BASELINE
                 query = user_input if eligible else ""
-                with activate(strategy, query=query) as attempt:
+                retention = self._rsi_policy if eligible else None
+                with activate(strategy, query=query, rsi_policy=retention) as attempt:
                     async with scope.activate(
                         recovering=recovery_checkpoint is not None
                     ):
@@ -353,10 +361,12 @@ class AgentRuntime:
                 usage=result.usage,
                 run_budget_unknown_requests=scope.unknown,
                 adaptive_hits=attempt.hits,
-                adaptive_eligible=eligible,
+                adaptive_eligible=eligible and retention is None,
                 adaptive_signals=(
                     tuple(sorted(attempt.observations)) if eligible else ()
                 ),
+                rsi_policy=retention.model_dump() if retention else None,
+                rsi_hits=len(attempt.projection.sent) if attempt.projection else None,
                 stop_reason=result.stop_reason,
                 error=result.error,
                 result=result,

@@ -71,6 +71,8 @@ class AgentEvent(BaseModel):
     adaptive_hits: int | None = Field(default=None, ge=0)
     adaptive_signals: tuple[str, ...] = ()
     adaptive_eligible: bool = False
+    rsi_policy: dict[str, int] | None = None
+    rsi_hits: int | None = Field(default=None, ge=0)
     delta: str | None = None
     reasoning_delta: str | None = None
     message: Message | None = None

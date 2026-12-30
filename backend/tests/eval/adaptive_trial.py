@@ -89,7 +89,15 @@ class Observer(InMemoryEventHandler):
                     self.injected = True
 
 
-async def execute(registry, root: Path, case: Case, policy: Policy, repeat: int):
+async def execute(
+    registry,
+    root: Path,
+    case: Case,
+    policy: Policy,
+    repeat: int,
+    *,
+    service_type: type[ArtifactService] = ArtifactService,
+):
     work = root / "work"
     work.mkdir()
     source, target = work / case.source, work / case.path
@@ -100,7 +108,7 @@ async def execute(registry, root: Path, case: Case, policy: Policy, repeat: int)
     trace = SQLiteTraceStore(db)
     for store in (artifacts, checkpoints, trace):
         await store.initialize()
-    service = ArtifactService(artifacts, work, managed_dir=root / "managed")
+    service = service_type(artifacts, work, managed_dir=root / "managed")
     tools = ToolRegistry()
     tools.register(ReadFileTool(work))
     tools.register(WriteFileTool(work))
@@ -222,7 +230,9 @@ async def execute(registry, root: Path, case: Case, policy: Policy, repeat: int)
     ]
     started = observer.events[0]
     effective = (
-        Policy.BASELINE if policy == Policy.PUBLISH and not case.publish else policy
+        Policy.BASELINE
+        if policy in (Policy.PUBLISH, Policy.LINE_IF_PUBLISH) and not case.publish
+        else policy
     )
     error = bool(
         not report

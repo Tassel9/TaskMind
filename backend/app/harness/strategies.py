@@ -11,6 +11,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from .rsi.projection import Projection, Retention
+
 
 class Strategy(StrEnum):
     BASELINE = "baseline"
@@ -40,14 +42,18 @@ class Attempt:
     observations: set[Strategy] = field(default_factory=set)
     hits: int = 0
     closed: bool = False
+    projection: Projection | None = None
 
 
 _scope: ContextVar[Attempt | None] = ContextVar("taskmind_strategy", default=None)
 
 
 @contextmanager
-def activate(strategy: Strategy, *, query: str = "") -> Iterator[Attempt]:
-    attempt = Attempt(strategy, query)
+def activate(
+    strategy: Strategy, *, query: str = "", rsi_policy: Retention | None = None
+) -> Iterator[Attempt]:
+    projection = Projection.for_query(rsi_policy, query) if rsi_policy else None
+    attempt = Attempt(strategy, query, projection=projection)
     token = _scope.set(attempt)
     try:
         yield attempt
@@ -55,6 +61,11 @@ def activate(strategy: Strategy, *, query: str = "") -> Iterator[Attempt]:
         attempt.closed = True
         attempt.query = ""
         _scope.reset(token)
+
+
+def current_projection() -> Projection | None:
+    attempt = _scope.get()
+    return attempt.projection if attempt and not attempt.closed else None
 
 
 def selected() -> Strategy:

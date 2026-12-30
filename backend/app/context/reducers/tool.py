@@ -7,7 +7,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from app.harness.preview import preserve_row
-from app.harness.strategies import Strategy, active, current_query, mark, observe
+from app.harness.strategies import (
+    Strategy,
+    active,
+    current_projection,
+    current_query,
+    mark,
+    observe,
+)
 from app.models.types import Message, MessageRole
 
 from ..batch import batch_receipts
@@ -200,13 +207,24 @@ class ToolReducer:
 
         # 最近若干轮既不删除也不截短，确保模型在下一步仍能读取完整的新证据。
         # 如果仅靠旧轮无法达到预算，交给后续压缩阶段或硬窗口保护处理。
+        projection = current_projection()
         for block_index in candidates:
             block = working[block_index]
             if not isinstance(block, ToolRoundBlock):  # pragma: no cover
                 continue
             block_messages = list(block.messages)
             for message_index in range(1, len(block_messages)):
-                compacted = self._compact_tool_result(block_messages[message_index])
+                old = block_messages[message_index]
+                excerpt = projection.shorten(old) if projection else None
+                if (
+                    excerpt is not None
+                    and len(excerpt.content or "") <= self.max_tool_result_chars
+                    and estimate_tool_results((excerpt,))
+                    <= min(tool_result_budget_tokens, estimate_tool_results((old,)) - 1)
+                ):
+                    compacted = excerpt
+                else:
+                    compacted = self._compact_tool_result(old)
                 if compacted == block_messages[message_index]:
                     continue
                 block_messages[message_index] = compacted
