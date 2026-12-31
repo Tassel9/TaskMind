@@ -125,3 +125,25 @@ async def test_read_only_pre_upgrade_snapshot(stores):
         await db.execute("BEGIN")
         assert await _Traces(db).load_events("old") == (event,)
         assert db.in_transaction
+
+
+async def test_tool_history_retains_arguments_and_nulls_across_clear(stores):
+    trace, chats = stores
+    calls = (
+        ToolCall(id="c", name="lookup", arguments={"q": "汉字\\n🛠", "v": [None, 1]}),
+        ToolCall(id="d", name="lookup", arguments='{"raw":true}'),
+    )
+    rows = (
+        Message(role="user", content="test"),
+        Message(role="assistant", tool_calls=calls),
+        Message(role="tool", tool_call_id="c", content="output"),
+        Message(role="tool", tool_call_id="d", content=None),
+    )
+    cid = (await chats.create(messages=rows)).id
+    base = await chats.snapshot(cid)
+    event = terminal(base, "tool")
+    await trace.record_event(event, base=base)
+    assert await counts(trace) == (1, 0)
+    assert await trace.load_events("tool") == (event,)
+    await chats.replace_messages(cid, ())
+    assert await trace.load_events("tool") == (event,)
