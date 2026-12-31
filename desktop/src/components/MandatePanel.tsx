@@ -24,6 +24,7 @@ const endLabels: Record<string, string> = {
   budget_exhausted: '已达累计上限', goal_satisfied: '目标已达成，取消本次核对',
 }
 const stateLabels = { scheduled: '等待到期', checking: '正在核对', pending: '等待桌面领取', finished: '已结束' }
+const sourceLabels = { workspace: '工作区文件', gmail: 'Gmail 会话', qqmail: 'QQ 邮箱来信' }
 
 
 function Row({ row, grant, usable, onOpenConversation, onInspect }: {
@@ -183,8 +184,8 @@ export function MandateHistory({ focus, onOpenConversation, onInspect }: Followu
       {rows.filter(row => !row.goal_id).map(row => {
         const item = grants.get(row.grant_id)
         const delivery = row.provider === 'delivery'
-        const label = delivery ? '交付复核' + (row.path ? ' · ' + row.path : '')
-          : item?.grant.label ?? (row.provider === 'gmail' ? 'Gmail 会话' : '工作区文件')
+        const label = row.provider === 'delivery' ? '交付复核' + (row.path ? ' · ' + row.path : '')
+          : item?.grant.label ?? sourceLabels[row.provider]
         return <section className="follow-card" key={row.id + row.version} tabIndex={-1}
           ref={current === row ? focused : null} aria-current={current === row || undefined}>
           <strong><bdi>{label}</bdi></strong>

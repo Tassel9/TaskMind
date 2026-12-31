@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+from app.paths import BACKEND_HOME
+
+_BACKEND_ENV_FILE = BACKEND_HOME / ".env"
 
 
 class SkillSettings(BaseSettings):

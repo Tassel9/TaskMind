@@ -1,0 +1,55 @@
+name: Prepare version
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "版本变更（patch 修复、minor 新功能、major 不兼容变更）"
+        type: choice
+        required: true
+        options: [patch, minor, major]
+      notes:
+        description: "本次发布说明。留空时使用 CHANGELOG.md 中的 Unreleased"
+        type: string
+        required: false
+
+permissions:
+  contents: write
+concurrency:
+  group: taskmind-prepare-version
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: dev
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Prepare a version branch from dev
+        env:
+          KIND: ${{ inputs.kind }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor origin/main HEAD
+          test "$(git show origin/main:VERSION)" = "$(python tools/version.py check)"
+          if [[ -n "$NOTES" ]]; then
+            printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+            version=$(python tools/version.py bump "$KIND" --notes-file "$RUNNER_TEMP/notes.md")
+          else
+            version=$(python tools/version.py bump "$KIND")
+          fi
+          python tools/version.py check --tag "v$version"
+          branch="chore/version-v$version"
+          git switch -c "$branch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add VERSION CHANGELOG.md desktop/package.json desktop/package-lock.json backend/app/server/version.py
+          git commit -m "chore(release): prepare v$version"
+          git push origin "HEAD:refs/heads/$branch"
+          echo "[创建 v$version 的合并请求 → dev]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/dev...$branch?expand=1)" >> "$GITHUB_STEP_SUMMARY"

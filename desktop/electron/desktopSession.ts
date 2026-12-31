@@ -25,6 +25,7 @@ export function approvalDocument(devUrl: string): string {
 /** Electron 两扇窗共用一个 session，同一事件只能注册一个 webRequest 监听。 */
 export function attachDesktopSession(
   win: BrowserWindow, devUrl: string, getApproval: () => BrowserWindow | null,
+  hostPort = 0,
 ): void {
   const contents = win.webContents
   contents.on('will-navigate', (event, url) => {
@@ -51,6 +52,7 @@ export function attachDesktopSession(
         ? 'X-TaskMind-Desktop'
         : popup && from(popup) && popup.getURL() === approvalDocument(devUrl) ? 'X-TaskMind-Approval' : null
       if (header && details.resourceType === 'webSocket' && url.protocol === 'ws:' &&
+          (!hostPort || url.port === String(hostPort)) &&
           (url.hostname === '127.0.0.1' || url.hostname === 'localhost') &&
           url.pathname === '/rpc' && !url.search && !url.username && !url.password) {
         try {

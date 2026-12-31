@@ -1,0 +1,111 @@
+name: Publish Windows release
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: taskmind-windows-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Verify sources and install dependencies
+        run: |
+          python tools/version.py check
+          python -m unittest discover -s tools -p "test_*.py"
+          python -m venv backend/.venv
+          backend/.venv/Scripts/python.exe -m pip install -r backend/requirements-dev.txt
+          npm ci --prefix desktop
+        shell: bash
+      - name: Verify Windows runtime
+        working-directory: backend
+        run: .venv/Scripts/python.exe -m pytest -q tests/offline/connectors tests/offline/mandate tests/offline/models/test_desktop_setup.py
+      - name: Verify client
+        working-directory: desktop
+        run: npm test
+      - name: Fetch pinned installer tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'installer-tools'
+          New-Item -ItemType Directory -Force $tools | Out-Null
+          $bins = @{
+            'nsis-3.0.4.1' = '9877df902530f96357d13a7a31ae2b9df67f48b11ffc9a1700a7c961574ec5fa'
+            'winCodeSign-2.6.0' = 'cdaec7154dda7cc31f88d886e2489379a0625a737d610b5ae7f62a12f16743a4'
+          }
+          foreach ($bin in $bins.Keys) {
+            $archive = Join-Path $tools "$bin.7z"
+            Invoke-WebRequest "https://github.com/electron-userland/electron-builder-binaries/releases/download/$bin/$bin.7z" -OutFile $archive
+            if ((Get-FileHash -LiteralPath $archive).Hash -ne $bins[$bin]) { throw "Invalid $bin" }
+            if ($bin.StartsWith('nsis')) { 7z x $archive "-o$tools\nsis" -y }
+            else { 7z e $archive 'rcedit-x64.exe' "-o$tools" -y }
+            if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          }
+          "RCEDIT=$tools\rcedit-x64.exe" >> $env:GITHUB_ENV
+          "MAKENSIS=$tools\nsis\makensis.exe" >> $env:GITHUB_ENV
+      - name: Package Windows x64
+        run: python -X utf8 desktop/packaging/build_windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            output/windows/TaskMind-Setup-*-x64.exe
+            output/windows/SHA256SUMS.txt
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: dist
+      - name: Publish a new immutable version number
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 tools/version.py check)
+          python3 tools/version.py notes --output "$RUNNER_TEMP/release.md"
+          exe="TaskMind-Setup-$version-x64.exe"
+          test -s "dist/$exe"
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "Release v$version already exists. No assets replaced."
+            exit 1
+          fi
+          gh release create "v$version" --target "$GITHUB_SHA" --draft \
+            --title "TaskMind v$version" --notes-file "$RUNNER_TEMP/release.md" \
+            "dist/$exe" dist/SHA256SUMS.txt
+          gh release edit "v$version" --draft=false --latest

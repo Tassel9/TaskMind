@@ -1,6 +1,7 @@
 /** TaskMind Host 地址与 WebSocket 地址（可通过 VITE_AGENT_SERVER_URL 覆盖）。 */
 
 export const SERVER_URL: string =
+  (typeof window !== 'undefined' ? window.taskmind?.serverUrl : undefined) ??
   (import.meta.env.VITE_AGENT_SERVER_URL as string | undefined) ??
   'http://127.0.0.1:8000'
 

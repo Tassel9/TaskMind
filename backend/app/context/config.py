@@ -8,14 +8,14 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.paths import BACKEND_HOME
+
 from .elastic import BudgetMode
 
-_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+_BACKEND_ENV_FILE = BACKEND_HOME / ".env"
 
 
 class ContextSettings(BaseSettings):

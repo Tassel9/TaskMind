@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 
 import {
-  clearRecentMail, createGrant, recentMail,
+  clearRecentMail, createGrant, isMailProvider, recentMail,
   type Connection, type MailCandidate,
 } from '../api/connections'
 import { toast } from '../stores/toasts'
@@ -45,7 +45,8 @@ export default function ConnectionGrantForm({ connection, onSaved, onCancel, onF
   const [items, setItems] = useState<MailCandidate[] | null>(null)
   const [selected, setSelected] = useState('')
   const picker = useRef<{ expires: number; timer?: number } | null>(null)
-  const mail = connection.provider === 'gmail'
+  const mail = isMailProvider(connection.provider)
+  const qq = connection.provider === 'qqmail'
   const id = connection.id
   const pathId = useId()
   const pickFile = window.taskmind?.pickWorkspaceFile
@@ -147,7 +148,8 @@ export default function ConnectionGrantForm({ connection, onSaved, onCancel, onF
       {mail ? (
         <div>
           <strong>选择一封收到的邮件</strong>
-          <p>在这个账号中查看最多 10 封近期邮件的主题、发件人和时间。选信有效期 3 分钟，取消或保存后清空列表。</p>
+          <p>查看{qq ? '收件箱' : '这个账号'}最近最多 10 封邮件的主题、发件人和时间。选信有效期 3 分钟，取消或保存后清空列表。</p>
+          {qq && <p>授权后，TaskMind 会在「已发送」中核对你对所选来信的直接回复。结果仅覆盖可见的发件记录。</p>}
           {items?.length ? (
             <div className="connections__picker" role="radiogroup" aria-label="近期邮件">
               {items.map(item => (
@@ -199,7 +201,7 @@ export default function ConnectionGrantForm({ connection, onSaved, onCancel, onF
       <label className="connections__background">
         <input type="checkbox" checked={background} disabled={saving}
           onChange={event => setBackground(event.target.checked)} />
-        允许后续跟进在后台核对这个{mail ? '会话' : '文件'}
+        允许后续跟进在后台核对{qq ? '这封来信的回复' : mail ? '这个会话' : '这个文件'}
       </label>
       <p>保存授权不会自动创建跟进。允许后台核对后，可在列表中单独设置提醒。</p>
       {error && <p role="alert">{error}</p>}

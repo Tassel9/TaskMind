@@ -24,6 +24,7 @@ const local: Connection = {
   created_at: stamp, last_checked_at: null, grants: [],
 }
 const mail: Connection = { ...local, id: 'first', provider: 'gmail', account: 'first@example.test' }
+const qq: Connection = { ...local, id: 'qq', provider: 'qqmail', account: 'owner@example.test' }
 const grant: Grant = {
   id: 'g1', label: '材料/登记表.pdf', background: false, latest: null,
   expires_at: new Date(Date.now() + 86_400_000).toISOString(),
@@ -45,7 +46,8 @@ function change(label: string, value: string): void {
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 }
 
-async function open(connections: Connection[], unavailable: string | null = null): Promise<{
+async function open(connections: Connection[], unavailable: string | null = null,
+  qqOptions: { unavailable_reason?: string; needs_setup?: boolean } = {}): Promise<{
   data: ConnectionsOverview
   handlers: Record<string, () => unknown>
   client: QueryClient
@@ -55,6 +57,7 @@ async function open(connections: Connection[], unavailable: string | null = null
     providers: [
       { id: 'workspace', name: '工作区文件', unavailable_reason: null },
       { id: 'gmail', name: 'Gmail', unavailable_reason: unavailable },
+      { id: 'qqmail', name: 'QQ 邮箱', unavailable_reason: null, ...qqOptions },
     ],
     connections,
   }
@@ -62,6 +65,7 @@ async function open(connections: Connection[], unavailable: string | null = null
     'system.info': () => ({}),
     'computer.status': () => null,
     'connections.list': () => structuredClone(data),
+    'mandate.list': () => ({ mandates: [], goals: [], delivery_enabled: true }),
     'resources.recent': () => ({ candidates: [candidate] }),
     'resources.clear': () => ({}),
   }
@@ -225,6 +229,174 @@ describe('设置中的连接', () => {
     expect(call).toHaveBeenCalledWith('resources.clear', { connection_id: mail.id })
     expect(screen.queryByText(candidate.title)).toBeNull()
     expect(screen.getByText(/允许后台核对/)).toBeTruthy()
+  })
+
+  it('系统不支持 QQ 邮箱时禁用入口，不接收授权码', async () => {
+    const hint = 'QQ 邮箱连接需要 Windows 凭据管理器'
+    await open([], null, { unavailable_reason: hint })
+    expect(button('连接 QQ 邮箱').disabled).toBe(true)
+    expect(screen.getByText(hint)).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'QQ 邮箱' }).querySelector('input')).toBeNull()
+    expect(call.mock.calls.some(([method]) => /^(resources\.|connections\.start)/.test(method))).toBe(false)
+  })
+
+  it.each(['123456789', 'owner@qq.com'])('未配置时直接在客户端验证 %s，授权码不进入查询和变更缓存', async account => {
+    const { data, handlers, client } = await open([], null, { needs_setup: true })
+    const code = 'fixture01234abcd'
+    let finish!: () => void
+    handlers['connections.bindQQ'] = () => new Promise(resolve => {
+      finish = () => {
+        data.connections = [qq]
+        resolve({ connection_id: qq.id })
+      }
+    })
+    click('连接 QQ 邮箱')
+    expect(screen.getByRole('form', { name: '配置 QQ 邮箱' }).textContent).toContain('开启 IMAP 并生成授权码')
+    expect(screen.getByText(/验证通过后，授权码保存在本机/)).toBeTruthy()
+    const input = screen.getByLabelText('客户端授权码') as HTMLInputElement
+    const address = screen.getByLabelText('QQ 号或邮箱地址') as HTMLInputElement
+    expect(input.type).toBe('password')
+    expect(input.autocomplete).toBe('new-password')
+    change('QQ 号或邮箱地址', account)
+    change('客户端授权码', 'fixture0 1234abcd')
+    expect(call.mock.calls.some(([method]) => method === 'connections.bindQQ')).toBe(false)
+    click('验证并连接')
+    expect(call).toHaveBeenCalledWith('connections.bindQQ', { account, code, confirmed: true })
+    expect(input.value).toBe('')
+    expect(address.value).toBe('')
+    expect(button('正在验证…').disabled).toBe(true)
+    expect(client.getMutationCache().getAll()).toHaveLength(0)
+    expect(JSON.stringify(client.getQueriesData({}))).not.toContain(code)
+    expect(document.body.innerHTML).not.toContain(code)
+    await act(async () => finish())
+    await screen.findByText(qq.account)
+    expect(screen.queryByLabelText('客户端授权码')).toBeNull()
+    expect(screen.getByText('选择邮件')).toBeTruthy()
+    expect(call.mock.calls.some(([method]) => /^(resources\.|connections\.start)/.test(method))).toBe(false)
+  })
+
+  it('输入无效时留在本机，取消和离开设置时清除 QQ 邮箱表单', async () => {
+    await open([], null, { needs_setup: true })
+    click('连接 QQ 邮箱')
+    const address = screen.getByLabelText('QQ 号或邮箱地址') as HTMLInputElement
+    const secret = screen.getByLabelText('客户端授权码') as HTMLInputElement
+    change('QQ 号或邮箱地址', 'someone@example.test')
+    change('客户端授权码', 'fixtures12345678')
+    click('验证并连接')
+    expect(screen.getByRole('alert').textContent).toContain('@qq.com')
+    change('QQ 号或邮箱地址', '123456789')
+    change('客户端授权码', 'short')
+    click('验证并连接')
+    expect(screen.getByRole('alert').textContent).toContain('第三方客户端')
+    expect(secret.value).toBe('')
+    change('客户端授权码', 'fixtures12345678')
+    click('取消')
+    expect(address.value).toBe('')
+    expect(secret.value).toBe('')
+    click('连接 QQ 邮箱')
+    const reopened = screen.getByLabelText('客户端授权码') as HTMLInputElement
+    expect(reopened.value).toBe('')
+    change('客户端授权码', 'fixtures12345678')
+    click('通用')
+    expect(reopened.value).toBe('')
+    expect(call.mock.calls.some(([method]) => method === 'connections.bindQQ')).toBe(false)
+  })
+
+  it('QQ 验证失败不回显服务端原文、授权码，也不自动重试', async () => {
+    const { handlers } = await open([], null, { needs_setup: true })
+    const secret = 'fixture01234abcd'
+    handlers['connections.bindQQ'] = () => { throw new Error(secret) }
+    click('连接 QQ 邮箱')
+    change('QQ 号或邮箱地址', '123456789')
+    change('客户端授权码', secret)
+    click('验证并连接')
+    await screen.findByText(/未能完成连接/)
+    expect(document.body.textContent).not.toContain(secret)
+    expect((screen.getByLabelText('客户端授权码') as HTMLInputElement).value).toBe('')
+    expect(call.mock.calls.filter(([method]) => method === 'connections.bindQQ')).toHaveLength(1)
+  })
+
+  it('QQ 邮箱通过本机凭据连接，确认后才列信，仅提交临时选择，断开说明授权码撤销方式', async () => {
+    const { data, handlers } = await open([])
+    handlers['connections.start'] = () => {
+      data.connections = [qq]
+      return { connection_id: qq.id }
+    }
+    click('连接 QQ 邮箱')
+    const dialog = screen.getByRole('dialog', { name: '连接 QQ 邮箱？' })
+    expect(dialog.textContent).toContain('Windows 凭据管理器')
+    expect(dialog.textContent).toContain('授权码的权限由 QQ 邮箱决定')
+    expect(dialog.textContent).not.toContain('Google')
+    click('确认连接')
+    await screen.findByText(qq.account)
+    expect(call).toHaveBeenCalledWith('connections.start', { provider: 'qqmail', confirmed: true })
+    expect(screen.queryByText('连接 QQ 邮箱')).toBeNull()
+    expect(screen.queryByText('添加 Gmail 账号')).toBeNull()
+    click('选择邮件')
+    expect(screen.getByText(/查看收件箱最近最多 10 封/)).toBeTruthy()
+    expect(screen.getByText(/结果仅覆盖可见的发件记录/)).toBeTruthy()
+    expect(screen.queryByLabelText('文件相对路径')).toBeNull()
+    expect(call).not.toHaveBeenCalledWith('resources.recent', expect.anything())
+    click('允许查看近期邮件')
+    await screen.findByText(candidate.title)
+    expect(call).toHaveBeenCalledWith('resources.recent', { connection_id: qq.id, confirmed: true })
+    fireEvent.click(screen.getByRole('radio'))
+    handlers['grants.create'] = () => {
+      data.connections = [{ ...qq, grants: [{ ...grant, label: '所选邮件 · abc123' }] }]
+      return { grant_id: grant.id }
+    }
+    click('确认授权')
+    await screen.findByText('所选邮件 · abc123')
+    expect(call).toHaveBeenCalledWith('grants.create', {
+      connection_id: qq.id, selection_id: candidate.selection_id, background: false,
+      expires_at: expect.stringMatching(/Z$/), confirmed: true,
+    })
+    expect(call).toHaveBeenCalledWith('resources.clear', { connection_id: qq.id })
+    expect(screen.queryByText(candidate.title)).toBeNull()
+    expect(screen.queryByText('设置条件提醒')).toBeNull()
+    click('断开连接')
+    expect(screen.getByRole('dialog').textContent).toContain('请在 QQ 邮箱设置中撤销')
+    expect(screen.getByRole('dialog').textContent).not.toContain('Google')
+    expect(JSON.stringify(call.mock.calls)).not.toContain(qq.account)
+    expect(JSON.stringify(call.mock.calls)).not.toContain(candidate.title)
+  })
+
+  it('QQ 邮箱手动核对显示回复时间，已许可的后台跟进提供邮件提醒和持续委托', async () => {
+    const resource = { ...grant, background: true, label: '所选邮件 · abc123' }
+    const { data, handlers } = await open([{ ...qq, grants: [resource] }])
+    const latest: Observation = {
+      status: 'satisfied', reason: '在已发送中查到直接回复。', observed_at: stamp, source_at: stamp, size_bytes: null,
+    }
+    handlers['resources.observe'] = () => {
+      data.connections = [{ ...qq, grants: [{ ...resource, latest }] }]
+      return latest
+    }
+    click('立即核对')
+    await screen.findByText('查到回复')
+    expect(call).toHaveBeenCalledWith('resources.observe', { grant_id: grant.id })
+    expect(screen.getByText(/发出于/)).toBeTruthy()
+    await waitFor(() => expect(button('设置条件提醒').disabled).toBe(false))
+    click('设置条件提醒')
+    expect(screen.getByText('到时还没查到对应回复，提醒我一次')).toBeTruthy()
+    expect(screen.queryByText('我负责交付，按评审时间倒推')).toBeNull()
+    expect(call.mock.calls.some(([method]) => method.startsWith('mandate.create'))).toBe(false)
+    handlers['mandate.create'] = () => ({})
+    click('确认跟进')
+    await screen.findByText('设置持续委托')
+    expect(call).toHaveBeenCalledWith('mandate.create', {
+      confirmed: true, grant_id: grant.id,
+      schedule: { due_at: expect.any(String), timezone: expect.any(String), until: expect.any(String) },
+    })
+    click('设置持续委托')
+    expect(screen.getByText('持续跟进，直到查到对应回复')).toBeTruthy()
+    change('委托名称', '回复邀请')
+    expect(call.mock.calls.some(([method]) => method === 'mandate.createGoal')).toBe(false)
+    handlers['mandate.createGoal'] = () => ({})
+    click('确认持续跟进')
+    await waitFor(() => expect(call).toHaveBeenCalledWith('mandate.createGoal', {
+      confirmed: true, grant_id: grant.id, label: '回复邀请',
+      timezone: expect.any(String), windows: [expect.any(Object), expect.any(Object)],
+    }))
   })
 
   it('切换账号、取消和离开设置时清空候选，迟到的结果不能覆盖另一账号', async () => {

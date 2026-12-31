@@ -90,6 +90,7 @@ class RpcConnection:
             while not self._closed:
                 text = await self._websocket.receive_text()
                 task = asyncio.create_task(self._handle_message(text))
+                del text  # 空闲连接不长期持有上一帧的原始凭据或其他私有输入。
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
         except WebSocketDisconnect:
@@ -105,6 +106,7 @@ class RpcConnection:
 
     async def _handle_message(self, text: str) -> None:
         parsed = parse_message(text)
+        del text
         if parsed.error is not None:
             await self.send_error(parsed.id, parsed.error)
             return

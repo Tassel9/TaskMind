@@ -58,7 +58,7 @@ class RpcRequest:
 
     id: str | int
     method: str
-    params: dict[str, Any] = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict, repr=False)
 
 
 @dataclass
@@ -66,7 +66,7 @@ class RpcNotification:
     """不带 id 的通知（无需响应）。"""
 
     method: str
-    params: dict[str, Any] = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict, repr=False)
 
 
 @dataclass
@@ -141,9 +141,7 @@ def parse_message(text: str) -> ParsedMessage:
         )
 
     if raw_id is None:
-        return ParsedMessage(
-            notification=RpcNotification(method=method, params=params)
-        )
+        return ParsedMessage(notification=RpcNotification(method=method, params=params))
     return ParsedMessage(
         request=RpcRequest(id=raw_id, method=method, params=params),
         id=raw_id,

@@ -2,7 +2,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { useCallback, useEffect, useState } from 'react'
 
 import {
-  disconnectConnection, listConnections, observeResource, revokeGrant, startConnection,
+  canBindQQMail, disconnectConnection, isMailProvider, listConnections, observeResource, revokeGrant, startConnection,
   type Connection, type ConnectionProvider, type Grant, type ProviderId,
 } from '../api/connections'
 import { toast } from '../stores/toasts'
@@ -11,11 +11,13 @@ import ConnectionGrantForm from './ConnectionGrantForm'
 import { Icon } from './Icon'
 import { GrantMandates } from './MandatePanel'
 import { ErrorState, LoadingState } from './PageStates'
+import QQMailSetup from './QQMailSetup'
 import { Button } from './ui'
 import './ConnectionsSettings.css'
 
 const listKey = ['connections']
 const startKey = ['connections', 'start']
+const qqSetup = 'qq-setup'
 // RPC 连接本机 Host。断网时仍要能核对工作区、撤销授权，禁止恢复联网后自动重放。
 const localRpc = { networkMode: 'always', retry: false, gcTime: 0 } as const
 const statusLabel = {
@@ -23,7 +25,27 @@ const statusLabel = {
 }
 const resultLabel = {
   workspace: { satisfied: '文件已就绪', unsatisfied: '文件未就绪', unknown: '待核实' },
-  gmail: { satisfied: '查到回复', unsatisfied: '未查见回复', unknown: '待核实' },
+  mail: { satisfied: '查到回复', unsatisfied: '未查见回复', unknown: '待核实' },
+}
+const sourceText = {
+  workspace: {
+    description: '核对指定文件是否存在、大小和修改时间。只读取文件属性。',
+    button: '连接工作区',
+    title: '连接当前工作区？',
+    message: '连接会绑定当前工作区。接下来请指定相对路径和授权期限，核对时只读取该文件的属性。',
+  },
+  gmail: {
+    description: '通过邮件头核对原会话里的直接回复。无需读取正文，不能代发邮件。',
+    button: '连接 Gmail',
+    title: '连接 Gmail？',
+    message: '请在系统浏览器中选择账号。Google 会授予整个邮箱的元数据读取权限。TaskMind 在你确认选信后临时列出最多 10 封近期邮件，后续只核对获授权的会话。',
+  },
+  qqmail: {
+    description: '从收件箱选择近期来信，在「已发送」中核对你的直接回复。只读邮件头，不读取正文或附件，不发信。',
+    button: '连接 QQ 邮箱',
+    title: '连接 QQ 邮箱？',
+    message: 'TaskMind 将使用 Windows 凭据管理器中保存的授权码，通过 IMAP 连接 QQ 邮箱。授权码的权限由 QQ 邮箱决定，TaskMind 以只读方式访问。你同意后才会列出收件箱最近最多 10 封来信，核对结果仅覆盖「已发送」中的可见记录。',
+  },
 }
 
 function timestamp(value: string): string {
@@ -67,34 +89,48 @@ export default function ConnectionsSettings(): React.JSX.Element {
           {overview.isFetching ? '正在刷新…' : '刷新列表'}
         </Button>
       </header>
-      {connecting && <p role="status">正在建立连接。连接 Gmail 时，请在系统浏览器中完成授权。</p>}
+      {connecting && <p role="status">{start.variables === 'gmail'
+        ? '正在连接 Gmail，请在系统浏览器中完成授权。' : '正在建立连接…'}</p>}
       {start.isError && <p role="alert">{start.error.message}</p>}
       {overview.data.providers.map(provider => {
         const accounts = overview.data.connections.filter(c => c.provider === provider.id)
-        const mail = provider.id === 'gmail'
+        const source = sourceText[provider.id]
+        const setup = provider.id === 'qqmail' && provider.needs_setup && accounts.length === 0
+        const unavailable = setup && !canBindQQMail()
+          ? '请在本机 TaskMind 客户端连接 QQ 邮箱。' : provider.unavailable_reason
+        const configuring = setup && !unavailable && editing === qqSetup
         return (
           <section key={provider.id} className="connections__provider" aria-label={provider.name}>
             <header className="connections__row">
               <div className="connections__source">
-                <Icon name={mail ? 'mail' : 'file'} size={20} />
+                <Icon name={isMailProvider(provider.id) ? 'mail' : 'file'} size={20} />
                 <div>
                   <h3>{provider.name}</h3>
-                  <p>{mail ? '通过邮件头核对原会话里的直接回复。无需读取正文，不能代发邮件。'
-                    : '核对指定文件是否存在、大小和修改时间。只读取文件属性。'}</p>
+                  <p>{source.description}</p>
                 </div>
               </div>
-              {(mail || accounts.length === 0) && (
-                <Button disabled={connecting || !!provider.unavailable_reason}
-                  onClick={() => { setEditing(null); setConfirm(provider.id) }}>
+              {!configuring && (provider.id === 'gmail' || accounts.length === 0) && (
+                <Button disabled={connecting || !!unavailable}
+                  onClick={() => {
+                    if (setup) setEditing(qqSetup)
+                    else { setEditing(null); setConfirm(provider.id) }
+                  }}>
                   <Icon name="plus" size={14} />
-                  {mail ? (accounts.length ? '添加 Gmail 账号' : '连接 Gmail') : '连接工作区'}
+                  {accounts.length ? '添加 Gmail 账号' : source.button}
                 </Button>
               )}
             </header>
-            {provider.unavailable_reason && (
+            {configuring && <QQMailSetup onClose={() => setEditing(null)} onSettled={connected => {
+              if (connected) {
+                setEditing(current => current === qqSetup ? null : current)
+                toast.success('QQ 邮箱已连接，可以选择要核对的来信了。')
+              }
+              void refresh()
+            }} />}
+            {unavailable && (
               <div className="connections__notice">
                 <Icon name="alert" size={16} />
-                <p>{provider.unavailable_reason}</p>
+                <p>{unavailable}</p>
               </div>
             )}
             {accounts.map(connection => (
@@ -106,10 +142,8 @@ export default function ConnectionsSettings(): React.JSX.Element {
         )
       })}
       <ConfirmDialog open={!!confirm} tone="primary"
-        title={confirm === 'gmail' ? '连接 Gmail？' : '连接当前工作区？'}
-        message={confirm === 'gmail'
-          ? '请在系统浏览器中选择账号。Google 会授予整个邮箱的元数据读取权限。TaskMind 在你确认选信后临时列出最多 10 封近期邮件，后续只核对获授权的会话。'
-          : '连接会绑定当前工作区。接下来请指定相对路径和授权期限，核对时只读取该文件的属性。'}
+        title={confirm ? sourceText[confirm].title : ''}
+        message={confirm && sourceText[confirm].message}
         confirmLabel={confirm === 'gmail' ? '前往 Google 授权' : '确认连接'}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
@@ -134,7 +168,7 @@ function Account({ connection, provider, editing, onEdit }: {
     onSuccess: () => toast.info('已断开本机连接。'),
     onSettled: refresh,
   })
-  const mail = connection.provider === 'gmail'
+  const mail = isMailProvider(connection.provider)
   const cleanup = connection.status === 'cleanup_required'
   const usable = connection.status === 'connected' && !provider.unavailable_reason && !disconnect.isPending
   const stopLabel = cleanup ? '重试清理' : '断开连接'
@@ -158,8 +192,8 @@ function Account({ connection, provider, editing, onEdit }: {
           </Button>
         </div>
       </div>
-      {connection.status === 'reauth' && <p>{!mail && '工作区已更换。'}请先断开，再重新连接并选择对象。旧授权不会继承。</p>}
-      {connection.status === 'unavailable' && <p>工作区暂时无法访问。目录恢复后请刷新列表。</p>}
+      {connection.status === 'reauth' && <p>{!mail && '工作区已更换。'}请先断开，{connection.provider === 'qqmail' && '重新配置授权码后'}再连接并选择对象。旧授权不会继承。</p>}
+      {connection.status === 'unavailable' && <p>{mail ? '邮箱暂时无法访问，请稍后刷新列表。' : '工作区暂时无法访问。目录恢复后请刷新列表。'}</p>}
       {cleanup && <p>本机凭据清理未完成。请重试清理后再连接。</p>}
       {disconnect.isError && <p role="alert">{disconnect.error.message}</p>}
       {usable && editing && (
@@ -172,7 +206,8 @@ function Account({ connection, provider, editing, onEdit }: {
       <ConfirmDialog open={remove} title={stopLabel + '？'}
         message={<>
           <bdi>{connection.account}</bdi> 的 {connection.grants.length} 项授权将失效。
-          {mail && '如需撤销 Google 侧的应用权限，请另行前往 Google 账号管理。'}
+          {connection.provider === 'gmail' && '如需撤销 Google 侧的应用权限，请另行前往 Google 账号管理。'}
+          {connection.provider === 'qqmail' && 'TaskMind 会删除本机保存的连接凭据。如需让授权码失效，请在 QQ 邮箱设置中撤销。'}
         </>}
         confirmLabel={cleanup ? '确认清理' : '确认断开'} onCancel={() => setRemove(false)}
         onConfirm={() => { setRemove(false); disconnect.mutate(connection.id) }} />
@@ -202,6 +237,7 @@ function GrantRow({ grant, provider, usable }: {
   const check = useMutation({ ...localRpc, mutationFn: observeResource, onSettled: refresh })
   const revoke = useMutation({ ...localRpc, mutationFn: revokeGrant, onSettled: refresh })
   const latest = grant.latest
+  const mail = isMailProvider(provider)
   return (
     <section className="connections__grant" aria-label={grant.label}>
       <div className="connections__row">
@@ -221,10 +257,10 @@ function GrantRow({ grant, provider, usable }: {
           <div className="connections__result">
             <Icon name={latest.status === 'satisfied' ? 'check' : latest.status === 'unknown' ? 'alert' : 'activity'} />
             <div>
-              <strong>{resultLabel[provider][latest.status]}</strong> · {latest.reason}
+              <strong>{resultLabel[mail ? 'mail' : 'workspace'][latest.status]}</strong> · {latest.reason}
               <p>核对于 {timestamp(latest.observed_at)}
                 {latest.size_bytes != null && ' · ' + latest.size_bytes.toLocaleString('zh-CN') + ' 字节'}
-                {latest.source_at && (provider === 'gmail' ? ' · 发出于 ' : ' · 修改于 ') + timestamp(latest.source_at)}
+                {latest.source_at && (mail ? ' · 发出于 ' : ' · 修改于 ') + timestamp(latest.source_at)}
               </p>
             </div>
           </div>

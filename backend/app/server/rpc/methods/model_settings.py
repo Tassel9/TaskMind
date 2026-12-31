@@ -25,6 +25,11 @@ def chat_selection(
     raw: Any, ctx: RpcContext,
 ) -> ModelSelection | None:
     if raw is None:
+        if getattr(ctx.application, "needs_model_setup", False):
+            raise JsonRpcError(
+                INVALID_STATE,
+                "请先选择本机模型，或在「设置 → 模型」中保存配置并重启本地服务。",
+            )
         return None
     _desktop(ctx)
     try:
@@ -86,6 +91,15 @@ def _view(application: Any) -> dict[str, Any]:
         active_model=application.model,
         active_roles=application.active_model_roles,
     )
+    if getattr(application, "needs_model_setup", False):
+        # 首次打开时的表单默认值尚未保存，直接重启无法启用模型。
+        result["restart_required"] = (
+            application.model_settings_service.store.path.is_file()
+            and any(
+                p["configured"] and p["provider"] == result["default_provider"]
+                for p in result["providers"]
+            )
+        )
     active_run_ids = application.run_manager.active_run_ids
     result.update(
         {

@@ -7,6 +7,8 @@ import logging
 import uuid
 from pathlib import Path
 
+from app.paths import BACKEND_HOME
+
 from . import errors as computer_errors
 from .helper_client import (
     ComputerHelperClient,
@@ -130,7 +132,7 @@ class ComputerHelperRuntime:
         self.screenshot_dir = (
             (
                 screenshot_dir
-                or Path(__file__).resolve().parents[2]
+                or BACKEND_HOME
                 / ".taskmind"
                 / "computer"
                 / "screenshots"

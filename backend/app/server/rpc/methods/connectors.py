@@ -7,7 +7,14 @@ import logging
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StrictBool,
+    ValidationError,
+)
 
 from app.connectors.gmail import GmailError
 from app.connectors.store import ConnectorError
@@ -28,7 +35,13 @@ class Confirm(Params):
 
 
 class Connect(Confirm):
-    provider: Literal["workspace", "gmail"]
+    provider: Literal["workspace", "gmail", "qqmail"]
+
+
+class BindQQ(Confirm):
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+    account: SecretStr = Field(min_length=1, max_length=128, repr=False)
+    code: SecretStr = Field(min_length=1, max_length=128, repr=False)
 
 
 class Account(Params):
@@ -58,6 +71,11 @@ async def _invoke(
         raise ConnectorError("请先明确确认本次操作。")
     if isinstance(args, Connect):
         return {"connection_id": await service.start(args.provider)}
+    if isinstance(args, BindQQ):
+        cid = await service.bind_qq(
+            args.account.get_secret_value(), args.code.get_secret_value()
+        )
+        return {"connection_id": cid}
     if isinstance(args, Grant):
         gid = await service.create_grant(
             session,
@@ -94,16 +112,25 @@ def _handler(method: str, schema: type[Params]):
         task = asyncio.current_task()
         if task and method in {
             "connections.start",
+            "connections.bindQQ",
             "resources.recent",
             "resources.observe",
             "grants.create",
         }:
             socket.connector_requests.add(task)
         try:
-            return await _invoke(method, schema.model_validate(params), ctx, session)
+            args = schema.model_validate(params)
+            if schema is BindQQ:
+                params.clear()
+            return await _invoke(method, args, ctx, session)
         except ValidationError:
             raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "连接参数无效。") from None
         except (ConnectorError, GmailError) as exc:
+            if schema is BindQQ:
+                raise JsonRpcError(
+                    INVALID_STATE,
+                    "QQ 邮箱连接失败，请检查账号、授权码和 IMAP 服务后重试。",
+                ) from None
             raise JsonRpcError(INVALID_STATE, str(exc)) from None
         except Exception as exc:
             # 第三方异常及参数可能含有个人数据，不进入通用 traceback 日志。
@@ -122,6 +149,7 @@ def register(dispatcher: RpcDispatcher) -> None:
     for method, schema in {
         "connections.list": Params,
         "connections.start": Connect,
+        "connections.bindQQ": BindQQ,
         "connections.disconnect": ConfirmAccount,
         "resources.recent": ConfirmAccount,
         "resources.clear": Account,
