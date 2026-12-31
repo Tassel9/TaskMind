@@ -2,12 +2,29 @@ name: CI
 
 on:
   push:
+    branches: [main, dev]
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
 
 permissions:
   contents: read
 
 jobs:
+  policy:
+    name: Repository policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python tools/repository_policy.py
+      - run: python tools/version.py check
+      - run: python -m unittest discover -s tools -p "test_*.py"
+
   backend:
     name: Backend
     runs-on: ubuntu-latest
