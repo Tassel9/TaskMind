@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import type { Grant, ProviderId } from '../api/connections'
+import { isMailProvider, type Grant, type ProviderId } from '../api/connections'
 import { createGoal, mandateKey, updateGoal, type BudgetInput, type Goal, type GoalInput } from '../api/mandates'
 import { toast } from '../stores/toasts'
 import { BudgetFields, Usage } from './MandateBudget'
@@ -50,11 +50,11 @@ export function GoalEditor({ grant, provider, close }: {
     save.mutate(plan)
   }
   return <form className="follow-form" onSubmit={e => { e.preventDefault(); submit() }}>
-    <strong>{provider === 'gmail' ? '持续跟进，直到查到对应回复' : '持续跟进，直到文件非空'}</strong>
+    <strong>{isMailProvider(provider) ? '持续跟进，直到查到对应回复' : '持续跟进，直到文件非空'}</strong>
     <p>仅核对已授权的「<bdi>{grant.label}</bdi>」。未达成或无法核实时可提醒，达成、撤权或手动结束后取消余下核对。最后一次补查结束后不自动续期。</p>
     <div className="follow-fields">
       <label>委托名称<input type="text" autoComplete="off" required maxLength={40} value={label}
-        placeholder="例如 周报材料到齐" onChange={e => setLabel(e.target.value)} /></label>
+        placeholder={isMailProvider(provider) ? '例如 回复面试邀请' : '例如 周报材料到齐'} onChange={e => setLabel(e.target.value)} /></label>
       <label>每次补查时长（分钟）<input type="number" required min={1} max={43200}
         value={minutes} onChange={e => setMinutes(Number(e.target.value))} /></label>
     </div>

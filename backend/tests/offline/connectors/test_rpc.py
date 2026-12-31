@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 from app.server.desktop_session import desktop_token
+from tests.offline.connectors.test_service import MailFixture
 from tests.offline.server.test_agent_server import (
     _require_result,
     _rpc_call,
@@ -27,6 +28,7 @@ def test_token_cleanup_and_rotation(tmp_path, monkeypatch):
 def test_desktop_authorization_and_file_roundtrip(make_app, tmp_path):  # noqa: F811
     app, application, adapter = make_app()
     application.connectors.root = tmp_path
+    application.connectors.qqmail = MailFixture()
     token = "a" * 64
     app.state.desktop_token = token
     headers = {"origin": "http://127.0.0.1:5173", "X-TaskMind-Desktop": token}
@@ -74,3 +76,45 @@ def test_desktop_authorization_and_file_roundtrip(make_app, tmp_path):  # noqa: 
             call("connections.disconnect", {"connection_id": cid, "confirmed": True})
             assert not call("connections.list")["connections"]
         assert adapter.requests == []
+
+
+def test_qqmail_desktop_only_roundtrip(make_app):  # noqa: F811
+    app, application, adapter = make_app()
+    mail = application.connectors.qqmail = MailFixture()
+    mail.finish.set()
+    token = "a" * 64
+    app.state.desktop_token = token
+    headers = {"origin": "http://127.0.0.1:5173", "X-TaskMind-Desktop": token}
+    connect = {"provider": "qqmail", "confirmed": True}
+    with TestClient(app, client=("127.0.0.1", 10023)) as client:
+        with client.websocket_connect("/rpc") as ws:
+            assert "error" in _rpc_call(ws, 1, "connections.start", connect)[0]
+        with client.websocket_connect("/rpc", headers=headers) as ws:
+
+            def call(method, **params):
+                result, notices = _rpc_call(ws, 1, method, params)
+                assert not notices
+                return _require_result(result)
+
+            assert {
+                "id": "qqmail",
+                "name": "QQ 邮箱",
+                "unavailable_reason": None,
+            } in call("connections.list")["providers"]
+            for bad in (dict(connect, confirmed=False), dict(connect, code="fixture")):
+                assert "error" in _rpc_call(ws, 2, "connections.start", bad)[0]
+            conn = call("connections.start", **connect)
+            (choice,) = call("resources.recent", **conn, confirmed=True)["candidates"]
+            grant = call(
+                "grants.create",
+                **conn,
+                selection_id=choice["selection_id"],
+                expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                background=True,
+                confirmed=True,
+            )
+            assert call("resources.observe", **grant)["status"] == "satisfied"
+            assert "PRIVATE" not in str(call("connections.list"))
+            call("connections.disconnect", **conn, confirmed=True)
+            assert not mail.accounts and not call("connections.list")["connections"]
+        assert not adapter.requests

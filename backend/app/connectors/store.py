@@ -116,6 +116,11 @@ class ConnectorStore:
         self, cid: str, provider: str, account: str, identity: str, status: str
     ) -> None:
         async with self.transaction() as db:
+            # 在领取待绑定凭据之前占用本库唯一的 QQ 连接位置，覆盖并发授权和清理。
+            if provider == "qqmail" and await db.execute_fetchall(
+                "SELECT 1 FROM connector_connections WHERE provider='qqmail' LIMIT 1"
+            ):
+                raise ConnectorError("已有 QQ 邮箱连接，请先断开原连接。")
             try:
                 await db.execute(
                     "INSERT INTO connector_connections "
@@ -126,7 +131,7 @@ class ConnectorStore:
             except aiosqlite.IntegrityError as exc:
                 raise ConnectorError("这个账号或工作区已经连接。") from exc
 
-    async def activate_gmail(self, cid: str, account: str) -> None:
+    async def activate_mail(self, cid: str, account: str) -> None:
         async with self.transaction() as db:
             try:
                 cursor = await db.execute(
@@ -135,7 +140,7 @@ class ConnectorStore:
                     (account, account.casefold(), cid),
                 )
             except aiosqlite.IntegrityError as exc:
-                raise ConnectorError("此 Gmail 账号已经连接。") from exc
+                raise ConnectorError("此邮箱账号已经连接。") from exc
             if not cursor.rowcount:
                 raise ConnectorError("本次连接已结束。")
 

@@ -43,7 +43,9 @@ def clock(monkeypatch):
 
 @pytest.fixture
 async def service(tmp_path, clock):
-    connectors = ConnectorService(tmp_path / "db", tmp_path, gmail=MailFixture())
+    connectors = ConnectorService(
+        tmp_path / "db", tmp_path, gmail=MailFixture(), qqmail=MailFixture()
+    )
     await connectors.initialize()
     service = MandateService(connectors, clock=clock)
     await service.initialize()

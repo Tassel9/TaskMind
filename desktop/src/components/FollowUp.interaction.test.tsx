@@ -79,6 +79,16 @@ it.each(['已处理', '停止跟进', '改约'])('按页面看到的版本提交
   })))
 })
 
+it('QQ 邮箱原授权已失效时，历史记录保留来源且不能再约', async () => {
+  call.mockImplementation(async (method: string) =>
+    method === 'mandate.list' ? { mandates: [{ ...row, provider: 'qqmail', state: 'finished', stop_reason: 'revoked' }] }
+      : { connections: [] })
+  mount(<MandateHistory />)
+  await screen.findByText('QQ 邮箱来信')
+  expect(screen.queryByText('工作区文件')).toBeNull()
+  expect(screen.queryByText('再约一次')).toBeNull()
+})
+
 it('失去回执时保留送达未知状态', async () => {
   call.mockImplementation(async (method: string) =>
     method === 'mandate.list' ? { mandates: [{ ...row, state: 'finished', delivery: 'unknown', stop_reason: 'dispatched' }] }

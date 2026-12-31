@@ -1,4 +1,4 @@
-"""真实临时工作区和离线 Gmail，跨窗口只复用同一份对象授权。"""
+"""真实临时工作区和离线邮箱，跨窗口只复用同一份对象授权。"""
 
 import asyncio
 from datetime import timedelta
@@ -82,7 +82,9 @@ async def test_restart_recovery_and_satisfaction_cancel_future_windows(
     stale = await service.store.claim(goal["checks"][1]["id"], 1)
     assert stale
     (tmp_path / "PRIVATE-name.txt").write_text("ready", encoding="utf-8")
-    api = ConnectorService(tmp_path / "db", tmp_path, gmail=MailFixture())
+    api = ConnectorService(
+        tmp_path / "db", tmp_path, gmail=MailFixture(), qqmail=MailFixture()
+    )
     await api.initialize()
     other = MandateService(api, clock=clock)
     await other.initialize()
@@ -146,6 +148,28 @@ async def test_gmail_unknown_then_reply_stops_without_disclosing_metadata(
     goal = await current(service)
     assert goal["stop_reason"] == "satisfied"
     assert [v["status"] for v in goal["history"]] == ["unknown", "satisfied"]
+    assert "PRIVATE" not in str((goal, notice)) and "@example.test" not in str(goal)
+
+
+async def test_qqmail_reminds_then_stops_after_reply(service, clock):
+    gid = await grant(service, clock, "qqmail")
+    await schedule(service, gid, clock)
+    mail = service.connectors.qqmail
+    mail.replied = False
+    mail.finish.set()
+    clock.advance(60)
+    await service.scan()
+    (notice,) = await service.pull()
+    assert notice["provider"] == "qqmail" and notice["status"] == "unsatisfied"
+    assert "QQ 邮箱" in notice["body"] and "回复" in notice["body"]
+    mail.replied = True
+    for _ in range(2):
+        clock.advance(60)
+        await service.scan()
+    goal = await current(service)
+    assert goal["stop_reason"] == "satisfied" and not await service.pull()
+    assert [h["status"] for h in goal["history"]] == ["unsatisfied", "satisfied"]
+    assert mail.calls == 2 and not service.connectors.gmail.calls
     assert "PRIVATE" not in str((goal, notice)) and "@example.test" not in str(goal)
 
 
