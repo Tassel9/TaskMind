@@ -19,7 +19,10 @@ async def trace_get(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
     trace = await application.trace_store.get(run_id)
     if trace is None:
         raise JsonRpcError(RESOURCE_NOT_FOUND, "run trace not found")
-    events = await application.trace_store.load_events(run_id)
+    compact = getattr(ctx.connection, "compact_results", False)
+    events = await application.trace_store.load_events(
+        run_id, include_history=not compact,
+    )
     usage = summarize_run_usage(events)
     if application.checkpoint_store is not None:
         ledger = application.checkpoint_store.model_requests
@@ -38,7 +41,7 @@ async def trace_get(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
             event.model_dump(mode="json", exclude={"result": COMPACT_OMIT})
             if event.result else event
             for event in events
-        ] if getattr(ctx.connection, "compact_results", False) else events,
+        ] if compact else events,
         "usage": usage,
     }
 

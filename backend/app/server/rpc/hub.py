@@ -53,6 +53,8 @@ class RpcHub:
         # event consumed by RunManager, the trace store or other connections.
         variants: dict[bool, dict] = {}
         for connection in connections:
+            if getattr(connection, "is_closed", False):
+                continue
             payload = params
             if isinstance(params, AgentEvent):
                 compact = bool(
@@ -65,6 +67,9 @@ class RpcHub:
                     )
                 payload = variants[compact]
             await connection.send_notification(method, payload)
+        # A producer can emit many deltas without otherwise yielding.
+        if connections:
+            await asyncio.sleep(0)
 
     @property
     def connection_count(self) -> int:

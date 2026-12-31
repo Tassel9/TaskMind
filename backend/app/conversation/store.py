@@ -92,6 +92,7 @@ class Transcript:
     conversation_id: str
     messages: tuple[Message, ...]
     revision: str
+    database_path: Path
 
 
 async def _revision(db: aiosqlite.Connection, cid: str) -> str:
@@ -251,7 +252,8 @@ class SQLiteConversationStore:
             )
             rows = await cursor.fetchall()
         messages = tuple(_message_from_row(row) for row in rows)
-        return Transcript(conversation_id, messages, revision), receipt
+        state = Transcript(conversation_id, messages, revision, self.database_path)
+        return state, receipt
 
     async def display_page(
         self, cid: str, *, size: int, before: int | None = None,

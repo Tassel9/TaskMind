@@ -227,7 +227,7 @@ class ConversationService:
                 task = task.guard_only()
 
         # 2) 统一注入 Trace handler（+ 全局共享观察者 + 本次额外观察者）。
-        trace_handler = SQLiteTraceEventHandler(self._trace_store)
+        trace_handler = SQLiteTraceEventHandler(self._trace_store, base=base)
         handlers: list[AgentEventHandler] = [trace_handler]
         if self._shared_event_handler is not None:
             handlers.append(self._shared_event_handler)
@@ -419,7 +419,7 @@ class ConversationService:
         )
 
         # 2) 统一注入 Trace handler（+ 全局共享观察者 + 本次额外观察者）。
-        trace_handler = SQLiteTraceEventHandler(self._trace_store)
+        trace_handler = SQLiteTraceEventHandler(self._trace_store, base=base)
         handlers: list[AgentEventHandler] = [trace_handler]
         if self._shared_event_handler is not None:
             handlers.append(self._shared_event_handler)
