@@ -769,6 +769,23 @@ def test_trace_get(make_app) -> None:
             event_types = {event["type"] for event in trace["events"]}
             assert "agent_started" in event_types
             assert "agent_completed" in event_types
+            terminal = next(
+                e for e in trace["events"] if e["type"] == "agent_completed"
+            )
+            assert terminal["result"]["messages"]
+            websocket.send_json({
+                "jsonrpc": "2.0", "method": "client.compactResults", "params": {},
+            })
+            compact = _require_result(
+                _rpc_call(websocket, 4, "trace.get", {"run_id": run_id})[0]
+            )
+            short = next(e for e in compact["events"] if e["type"] == "agent_completed")
+            assert "messages" not in short["result"]
+            assert short["result"]["final_message"] == (
+                terminal["result"]["final_message"]
+            )
+            assert compact["usage"] == trace["usage"]
+
 
 
 # ---------------------------------------------------------------------------

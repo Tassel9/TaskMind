@@ -43,7 +43,7 @@ from app.verification import DeliveryRequirement
 from .coordinator import ConversationOperationCoordinator
 from .inbox import ConversationInboxes, LiveTurn, Send
 from .inputs import ConversationSource, TriggerContext
-from .store import SQLiteConversationStore
+from .store import SQLiteConversationStore, Transcript
 
 if TYPE_CHECKING:  # 避免 app.context ↔ app.conversation 循环导入
     from app.context import SQLiteConversationSummaryStore
@@ -154,11 +154,11 @@ class ConversationService:
         delivery_requirement: DeliveryRequirement | None,
     ) -> DispatchResult:
         # 1) 从持久化源加载“触发那一刻最新”的 history / summary。
-        history: tuple[Any, ...] = ()
-        if conversation_id is not None:
-            history = tuple(
-                await self._conversation_store.load_messages(conversation_id)
-            )
+        base = (
+            await self._conversation_store.snapshot(conversation_id)
+            if conversation_id is not None else None
+        )
+        history = base.messages if base else ()
         summary_state = (
             await self._summary_store.load(conversation_id)
             if self._summary_store is not None and conversation_id is not None
@@ -278,7 +278,7 @@ class ConversationService:
             result = await self._stopped_result(
                 run, conversation_id, handler, history, content, channel,
             )
-        await self._commit(conversation_id, result, channel, turn)
+        await self._commit(conversation_id, result, channel, base, turn)
         return DispatchResult(run, result, trigger, conversation_id)
 
     async def _stopped_result(
@@ -324,7 +324,8 @@ class ConversationService:
 
     async def _commit(
         self, cid: str | None, result: AgentResult,
-        channel: LiveTurn | None, turn: PreferenceTurn | None = None,
+        channel: LiveTurn | None, base: Transcript | None,
+        turn: PreferenceTurn | None = None,
     ) -> None:
         if cid is None:
             return
@@ -333,7 +334,7 @@ class ConversationService:
         inputs = channel.input_ids if channel else ()
         receipt = turn.receipt(result, result.run_id) if turn else None
         await self._conversation_store.replace_messages(
-            cid, result.messages,
+            cid, result.messages, base=base,
             **({"input_ids": inputs} if inputs else {}),
             **({"preference_turn": receipt} if turn else {}),
         )
@@ -406,11 +407,11 @@ class ConversationService:
         on_run_started: Any | None,
     ) -> DispatchResult:
         # 1) 从持久化源加载最新 history / summary（与 dispatch 一致）。
-        history: tuple[Any, ...] = ()
-        if conversation_id is not None:
-            history = tuple(
-                await self._conversation_store.load_messages(conversation_id)
-            )
+        base = (
+            await self._conversation_store.snapshot(conversation_id)
+            if conversation_id is not None else None
+        )
+        history = base.messages if base else ()
         summary_state = (
             await self._summary_store.load(conversation_id)
             if self._summary_store is not None and conversation_id is not None
@@ -456,7 +457,7 @@ class ConversationService:
                 recovered_run, conversation_id, handler, history,
                 recovered_run.user_message, channel,
             )
-        await self._commit(conversation_id, result, channel)
+        await self._commit(conversation_id, result, channel, base)
         return DispatchResult(recovered_run, result, trigger, conversation_id)
 
     async def is_run_running(self, run_id: str) -> bool:

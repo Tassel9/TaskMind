@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -82,6 +83,37 @@ ON preference_turns(conversation_id,visible);
 """
 
 
+class ConversationChanged(ValueError):
+    """A different writer committed after this transcript was read."""
+
+
+@dataclass(frozen=True)
+class Transcript:
+    conversation_id: str
+    messages: tuple[Message, ...]
+    revision: str
+
+
+async def _revision(db: aiosqlite.Connection, cid: str) -> str:
+    # Messages are append-only or replaced together. AUTOINCREMENT allocates
+    # a fresh tail id even for a rewrite of the same length. Empty has no tail.
+    row = await (await db.execute(
+        "SELECT id FROM messages WHERE conversation_id=? "
+        "ORDER BY sequence DESC LIMIT 1", (cid,),
+    )).fetchone()
+    return str(row[0]) if row else "0"
+
+
+async def _feedback(db, cid: str, owner: str | None) -> dict | None:
+    if not owner:
+        return None
+    row = await (await db.execute(
+        "SELECT result_id, usage_refs FROM preference_turns "
+        "WHERE owner=? AND conversation_id=? AND visible=1", (owner, cid),
+    )).fetchone()
+    return dict(row) if row else None
+
+
 class SQLiteConversationStore:
     """将会话与通用消息保存在单个 SQLite 文件中。"""
 
@@ -131,7 +163,7 @@ class SQLiteConversationStore:
 
         async with self._connect() as database:
             cursor = await database.execute(
-                _CONVERSATION_SELECT + " WHERE c.id = ? GROUP BY c.id",
+                _BY_ID,
                 (conversation_id,),
             )
             row = await cursor.fetchone()
@@ -189,7 +221,16 @@ class SQLiteConversationStore:
         self, conversation_id: str, owner: str | None = None,
     ) -> tuple[tuple[Message, ...], dict | None]:
         """Take transcript and its feedback anchor from one SQLite snapshot."""
-        receipt = None
+        state, receipt = await self._transcript(conversation_id, owner)
+        return state.messages, receipt
+
+    async def snapshot(self, conversation_id: str) -> Transcript:
+        state, _ = await self._transcript(conversation_id, None)
+        return state
+
+    async def _transcript(
+        self, conversation_id: str, owner: str | None,
+    ) -> tuple[Transcript, dict | None]:
         async with self._connect() as database:
             await database.execute("BEGIN")
             exists = await database.execute(
@@ -197,15 +238,8 @@ class SQLiteConversationStore:
             )
             if await exists.fetchone() is None:
                 raise KeyError(f"会话不存在：{conversation_id}")
-            if owner:
-                anchor = await database.execute(
-                    "SELECT result_id, usage_refs FROM preference_turns "
-                    "WHERE owner=? AND conversation_id=? AND visible=1",
-                    (owner, conversation_id),
-                )
-                row = await anchor.fetchone()
-                if row is not None:
-                    receipt = dict(row)
+            revision = await _revision(database, conversation_id)
+            receipt = await _feedback(database, conversation_id, owner)
             cursor = await database.execute(
                 """
                 SELECT role, content, name, tool_call_id, tool_calls_json, reasoning
@@ -216,7 +250,57 @@ class SQLiteConversationStore:
                 (conversation_id,),
             )
             rows = await cursor.fetchall()
-        return tuple(_message_from_row(row) for row in rows), receipt
+        messages = tuple(_message_from_row(row) for row in rows)
+        return Transcript(conversation_id, messages, revision), receipt
+
+    async def display_page(
+        self, cid: str, *, size: int, before: int | None = None,
+        revision: str | None = None, owner: str | None = None,
+    ) -> tuple[Conversation, tuple[Message, ...], dict, dict | None]:
+        """Read visible chat rows, cursor and feedback from one snapshot."""
+        if not 1 <= size <= 128:
+            raise ValueError("invalid page size")
+        async with self._connect() as db:
+            await db.execute("BEGIN")
+            meta = await (await db.execute(_BY_ID, (cid,))).fetchone()
+            if meta is None:
+                raise KeyError(cid)
+            current = await _revision(db, cid)
+            if revision is not None and current != revision:
+                raise ConversationChanged("会话已更新，请重新加载。")
+            receipt = await _feedback(db, cid, owner) if before is None else None
+            rows = await db.execute_fetchall(
+                """SELECT sequence,role,content,name,tool_call_id,tool_calls_json,
+                          NULL AS reasoning FROM messages
+                   WHERE conversation_id=? AND sequence < ?
+                     AND (role='user' OR (role='assistant' AND content<>''
+                          AND tool_calls_json='[]'))
+                   ORDER BY sequence DESC LIMIT ?""",
+                (cid, before if before is not None else 2**63 - 1, size + 1),
+            )
+            more = len(rows) > size
+            page = list(reversed(rows[:size]))
+            # Prefer a user boundary. A single very long answer may span pages.
+            if more:
+                start = next((i for i, r in enumerate(page) if r["role"] == "user"), 0)
+                page = page[start:]
+            marker = None
+            if page and page[0]["role"] == "assistant":
+                previous = await (await db.execute(
+                    "SELECT name FROM messages WHERE conversation_id=? "
+                    "AND sequence<? AND role='user' ORDER BY sequence DESC LIMIT 1",
+                    (cid, page[0]["sequence"]),
+                )).fetchone()
+                if previous and (previous[0] or "").startswith("taskmind_profile_"):
+                    marker = previous[0]
+        info = {
+            "revision": current,
+            "before": page[0]["sequence"] if more else None,
+            "sequences": [r["sequence"] for r in page],
+            "initial_profile": marker,
+        }
+        messages = tuple(_message_from_row(row) for row in page)
+        return _conversation_from_row(meta), messages, info, receipt
 
     async def search_messages(
         self,
@@ -438,22 +522,39 @@ class SQLiteConversationStore:
         *,
         preference_turn: dict | None = None,
         input_ids: tuple[str, ...] = (),
+        base: Transcript | None = None,
     ) -> Conversation:
-        """用完整消息历史替换会话内容。"""
+        """Commit the transcript and receipts together, appending stable prefixes."""
+        offset = 0
+        append = False
+        if base is not None:
+            if base.conversation_id != conversation_id:
+                raise ValueError("会话快照不匹配")
+            count = len(base.messages)
+            if len(messages) >= count and tuple(messages[:count]) == base.messages:
+                offset = count
+                append = True
 
         now = _now_iso()
         async with self._connect() as database:
+            await database.execute("BEGIN IMMEDIATE")
             cursor = await database.execute(
                 "SELECT 1 FROM conversations WHERE id = ?",
                 (conversation_id,),
             )
             if await cursor.fetchone() is None:
                 raise KeyError(f"会话不存在：{conversation_id}")
-            await database.execute(
-                "DELETE FROM messages WHERE conversation_id = ?",
-                (conversation_id,),
+            if base is not None:
+                if await _revision(database, conversation_id) != base.revision:
+                    raise ConversationChanged("会话已更新，未覆盖新消息，请刷新核对。")
+            if not append:
+                await database.execute(
+                    "DELETE FROM messages WHERE conversation_id = ?",
+                    (conversation_id,),
+                )
+            await self._insert_messages(
+                database, conversation_id, messages[offset:], now, offset,
             )
-            await self._insert_messages(database, conversation_id, messages, now)
             if input_ids:
                 await database.executemany(
                     "UPDATE conversation_inbox SET payload=NULL,claimed_run=NULL "
@@ -606,6 +707,14 @@ class SQLiteConversationStore:
                 """,
                 rows,
             )
+
+
+# Count with a covering index without grouping the joined message bodies.
+_BY_ID = """
+SELECT c.id, c.title, c.created_at, c.updated_at,
+       (SELECT COUNT(*) FROM messages WHERE conversation_id=c.id) AS message_count
+FROM conversations AS c WHERE c.id=?
+"""
 
 
 _CONVERSATION_SELECT = """

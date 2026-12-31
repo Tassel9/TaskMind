@@ -8,7 +8,7 @@ from app.trace import summarize_run_usage
 from app.trace.models import ExecutionBudget
 
 from ..dispatcher import RpcContext, RpcDispatcher
-from ..protocol import RESOURCE_NOT_FOUND, JsonRpcError, RpcErrorCode
+from ..protocol import COMPACT_OMIT, RESOURCE_NOT_FOUND, JsonRpcError, RpcErrorCode
 
 
 async def trace_get(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
@@ -34,7 +34,11 @@ async def trace_get(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
             })
     return {
         "run": trace,
-        "events": events,
+        "events": [
+            event.model_dump(mode="json", exclude={"result": COMPACT_OMIT})
+            if event.result else event
+            for event in events
+        ] if getattr(ctx.connection, "compact_results", False) else events,
         "usage": usage,
     }
 

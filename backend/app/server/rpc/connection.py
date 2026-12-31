@@ -20,8 +20,10 @@ from typing import TYPE_CHECKING, Any
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+from app.agent.result import AgentResult
+
 from .dispatcher import RpcContext, RpcDispatcher
-from .protocol import JSONRPC_VERSION, JsonRpcError, parse_message
+from .protocol import COMPACT_OMIT, JSONRPC_VERSION, JsonRpcError, parse_message
 
 if TYPE_CHECKING:
     from app.application import Application
@@ -57,6 +59,7 @@ class RpcConnection:
         *,
         desktop_session: str | None = None,
     ) -> None:
+        self.compact_results = False
         self.desktop_session = desktop_session
         self.connector_requests: set[asyncio.Task[Any]] = set()
         self._websocket = websocket
@@ -161,6 +164,13 @@ class RpcConnection:
                 self._closed = True
 
     async def send_response(self, request_id: str | int, result: Any) -> None:
+        if self.compact_results and isinstance(result, dict):
+            run_result = result.get("result")
+            if isinstance(run_result, AgentResult):
+                result = {
+                    **result,
+                    "result": run_result.model_dump(mode="json", exclude=COMPACT_OMIT),
+                }
         await self._send(
             {"jsonrpc": JSONRPC_VERSION, "id": request_id, "result": result}
         )
