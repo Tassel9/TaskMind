@@ -70,6 +70,8 @@ class Routes(unittest.TestCase):
             "Feat/demo",
             "dev",
             "random/item",
+            "verify/previous-run",
+            "integration/temporary",
             "hotfix/issue",
             "docs//a",
             "fix/../bad",
