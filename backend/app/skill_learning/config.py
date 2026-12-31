@@ -7,9 +7,11 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+from app.paths import BACKEND_HOME
 
-_DEFAULT_DATA_DIR = Path(__file__).resolve().parents[2] / ".taskmind" / "skill-learning"
+_BACKEND_ENV_FILE = BACKEND_HOME / ".env"
+
+_DEFAULT_DATA_DIR = BACKEND_HOME / ".taskmind" / "skill-learning"
 
 
 class SkillLearningSettings(BaseSettings):

@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Agent-Harness-20232A?style=flat-square" alt="Agent Harness">
   </p>
 
-  <p>运行在 Windows 上的 <strong>Personal Agent</strong>，提供桌面端和命令行入口。</p>
+  <p>运行在 Windows 上的 <strong>Personal Agent</strong>，提供桌面端和命令行入口。<a href="https://github.com/Tassel9/TaskMind/releases/latest">下载 Windows x64 客户端</a> · <a href="CHANGELOG.md">更新记录</a></p>
   <p>TaskMind 在同一会话中管理上下文、协调多个 Agent 并按权限调用工具，支持跨会话记忆、定时跟进和中断恢复。</p>
 </div>
 
@@ -111,7 +111,8 @@ sequenceDiagram
 - 任务规划 — 普通模式按权限执行。规划模式先做只读调查，列出计划供你确认。`Task` 保存跨轮目标，`Run` 记录一次执行。
 - 定时执行 — 支持单次、固定间隔和 Cron。创建后在「自动化」核对下次执行时间，按需暂停或恢复。到点执行需要本地后端运行。
 - 条件提醒 — 在「设置 → 连接」指定文件，例如 `出行/电子票.pdf`，授权后台核对并约定时间。文件非空就结束，未查到和无法确认会分别提示。这一步检查文件属性，票面内容和有效性需另行核实。
-- 持续委托 — 可以约定多个核对时点、优先级和提醒上限。例如检查用户是否已回复活动邀请，查到对应发件记录后停止后续检查。Gmail 需要单独授权邮箱元数据访问。
+- 邮件核对 — 在「设置 → 连接」用客户端授权码[连接 QQ 邮箱](docs/personal-agent.md#连接-qq-邮箱)，或授权 Gmail 读取邮箱元数据。选中来信后，TaskMind 通过邮件头核对你是否已直接回复，不读取正文和附件，也不发信。
+- 持续委托 — 可以约定多个核对时点、优先级和提醒上限。例如跟进一封活动邀请，查到对应回复后停止后续检查。
 
 详见[定时计划](docs/workspace-guide.md#核对定时计划)、[条件提醒](docs/personal-agent.md#设置一次条件提醒)和[持续委托](docs/personal-agent.md#设置持续委托)。
 
@@ -195,7 +196,9 @@ sequenceDiagram
 
 [上下文预算](docs/context-budget.md)以多次读取后能否答对原始问题为准，同时记录请求用量和成本。[记忆召回](docs/memory-fusion-evaluation.md)与[习惯学习](docs/evaluation-results.md#持续委托与日常偏好)分别检查跨会话检索、选择纠正和撤回。偏好测试采用模拟选择历史，长期效果仍需真实用户数据验证。
 
-[离线回归](backend/tests/README.md)使用临时工作区、固定模型响应和模拟服务。[故障注入](https://github.com/Tassel9/TaskMind/issues/2)与[调度恢复测试](docs/evaluation-results.md#调度恢复条件跟进与交付依赖)在进程退出、授权撤销或回执丢失后，核对实际写入、投递和提醒次数。Gmail 连接通过了模拟接口验证，真实账号待验证。
+[离线回归](backend/tests/README.md)使用临时工作区、固定模型响应和模拟服务。[故障注入](https://github.com/Tassel9/TaskMind/issues/2)与[调度恢复测试](docs/evaluation-results.md#调度恢复条件跟进与交付依赖)在进程退出、授权撤销或回执丢失后，核对实际写入、投递和提醒次数。
+
+[QQ 邮箱实测](docs/personal-agent.md#连接-qq-邮箱)覆盖真实账号登录、选择来信、未查见直接回复和撤销授权。查到本人直接回复后停止提醒的流程使用模拟邮件验证。Gmail 连接通过了模拟接口验证，真实账号待验证。
 
 各组模型、数据、失败样例和费用见[评测结果与原始记录](docs/evaluation-results.md)。[扩展导入与交付回归](docs/evaluation-results.md#调度交付与导入回归)、[子 Agent 通信](docs/subagent-communication.md#四阶段实测)与[可选执行策略](docs/adaptive-harness.md)按各自记录的版本和配置复测。
 
@@ -215,7 +218,17 @@ sequenceDiagram
 
 ## 本地运行
 
+**安装 Windows x64 客户端**
+
+1. 打开[最新版本](https://github.com/Tassel9/TaskMind/releases/latest)，在「Assets」下载 `TaskMind-Setup-<版本号>-x64.exe`。双击安装包，按向导完成安装。
+2. 从桌面或开始菜单打开 TaskMind。客户端自带运行环境并自动启动本机服务，无需安装 Python、Node.js 或打开终端。
+3. 核对邮件可直接进入「设置 → 连接 → 连接 QQ 邮箱」，[按步骤选信](docs/personal-agent.md#连接-qq-邮箱)，无需模型密钥。使用对话功能时，在「设置 → 模型」配置提供商和密钥，点击「保存模型设置」，再点「重启并应用」。
+
+升级前先退出 TaskMind，再运行新版安装包。会话和设置保留在本机。版本变化见[更新记录](CHANGELOG.md)，构建与发布步骤见[版本发布指南](docs/releases.md)。
+
 ### 环境要求
+
+以下要求和命令用于从源码运行桌面端或 CLI。
 
 | 组件 | 要求 | 说明 |
 | :--- | :--- | :--- |
@@ -330,12 +343,13 @@ TaskMind
 │   └── tests/                       # 离线测试、模型评测和历史报告
 ├── desktop/                         # 桌面端
 │   ├── electron/                    # 主进程与预加载脚本
+│   ├── packaging/                   # Windows 安装包构建与卸载清单
 │   └── src/                         # React 工作区和 RPC 客户端
 ├── docs/                            # 功能说明、截图与评测记录
 └── workspace/                       # 本机工作区，首次使用时创建
 ```
 
-本地状态默认保存在 `backend/.taskmind/`。`taskmind.db` 保存会话、运行与检查点，`tasks/`、`memory/` 和 `artifacts/` 分别存放任务、记忆和交付副本。工作区操作见[使用指南](docs/workspace-guide.md)，桌面端设计见[界面说明](desktop/REDESIGN.md)。
+Windows 安装版的默认工作区和本地状态分别位于 `%LOCALAPPDATA%\TaskMind\Desktop\workspace` 和 `%LOCALAPPDATA%\TaskMind\Desktop\backend\.taskmind`。从源码运行时，对应目录为仓库中的 `workspace/` 和 `backend/.taskmind/`。`taskmind.db` 保存会话、运行与检查点，`tasks/`、`memory/` 和 `artifacts/` 分别存放任务、记忆和交付副本。工作区操作见[使用指南](docs/workspace-guide.md)，桌面端设计见[界面说明](desktop/REDESIGN.md)。
 
 ## 本地回归
 
@@ -360,4 +374,4 @@ Pop-Location
 
 后端示例覆盖桌面会话分工、偏好学习与撤回、工具结果预算、文件核验和运行管理。完整离线回归可在 `backend` 目录运行 `.\.venv\Scripts\python.exe -m pytest`，Windows 下部分用例需要创建符号链接的权限。桌面端构建包含类型检查、Vite 打包和 Electron 编译。
 
-[后端测试指南](backend/tests/README.md)列出了单独调用真实模型的评测命令，运行时会产生 API 费用。自动化检查见 [CI 配置](.github/workflows/ci.yml)。
+[后端测试指南](backend/tests/README.md)列出了单独调用真实模型的评测命令，运行时会产生 API 费用。自动化检查见 [CI 配置](.github/workflows/ci.yml)。参与开发请从 `dev` 创建分支，提交步骤见[贡献指南](CONTRIBUTING.md)。

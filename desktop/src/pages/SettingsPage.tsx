@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
+import { version as clientVersion } from '../../package.json'
 import { getComputerStatus } from '../api/computer'
 import { getSystemInfo } from '../api/system'
 import ComputerStatusView from '../components/ComputerStatusView'
@@ -8,12 +9,42 @@ import ConnectionsSettings from '../components/ConnectionsSettings'
 import ContextBudgetSettings from '../components/ContextBudgetSettings'
 import { CollaborationSettings } from '../components/Collaboration'
 import ExtensionsSettings from '../components/ExtensionsSettings'
+import { Icon } from '../components/Icon'
 import ModelSettingsPanel from '../components/ModelSettingsPanel'
 import { ErrorState } from '../components/PageStates'
 import { PageShell } from '../components/PageShell'
 import { useBusyEnter } from '../stores/busyEnter'
 
 export type SettingsSection = 'general' | 'models' | 'connections' | 'extensions' | 'advanced' | 'mcp'
+
+const releaseUrl = 'https://github.com/Tassel9/TaskMind/releases/latest'
+
+function ClientVersion(): React.JSX.Element {
+  const [failed, setFailed] = useState(false)
+  const openRelease = async (): Promise<void> => {
+    setFailed(false)
+    try {
+      if (window.taskmind) {
+        setFailed(!await window.taskmind.openExternal(releaseUrl))
+      } else {
+        window.open(releaseUrl, '_blank', 'noopener,noreferrer')
+      }
+    } catch {
+      setFailed(true)
+    }
+  }
+  return (
+    <section className="settings-group">
+      <header className="settings-group__header">
+        <div><h3>客户端版本</h3><p>v{clientVersion}</p></div>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void openRelease()}>
+          查看新版本 <Icon name="external" size={14} />
+        </button>
+      </header>
+      {failed && <p role="alert">无法打开浏览器，请手动访问 {releaseUrl}</p>}
+    </section>
+  )
+}
 
 export default function SettingsPage({ initialSection = 'general' }: { initialSection?: SettingsSection }): React.JSX.Element {
   const [section, setSection] = useState<SettingsSection>(initialSection === 'mcp' ? 'extensions' : initialSection)
@@ -107,6 +138,7 @@ export default function SettingsPage({ initialSection = 'general' }: { initialSe
                   </dl>
                 )}
               </section>
+              <ClientVersion />
             </div>
           ) : null}
         </main>

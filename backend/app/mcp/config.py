@@ -13,10 +13,12 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from app.paths import BACKEND_HOME
+
 from .errors import MCPConfigurationError
 from .models import MCPServerConfig, MCPSettings
 
-DEFAULT_MCP_CONFIG_PATH = Path(__file__).resolve().parents[2] / ".taskmind" / "mcp.json"
+DEFAULT_MCP_CONFIG_PATH = BACKEND_HOME / ".taskmind" / "mcp.json"
 
 
 async def load_mcp_settings(

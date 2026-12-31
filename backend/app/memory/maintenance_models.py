@@ -5,14 +5,14 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
-from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.models.types import ModelUsage
+from app.paths import BACKEND_HOME
 
-_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+_BACKEND_ENV_FILE = BACKEND_HOME / ".env"
 _MEMORY_ID_RE = re.compile(r"^M[0-9]{3,}$")
 
 

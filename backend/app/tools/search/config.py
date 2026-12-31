@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from pathlib import Path
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_BACKEND_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+from app.paths import BACKEND_HOME
+
+_BACKEND_ENV_FILE = BACKEND_HOME / ".env"
 
 
 class SearchProviderName(StrEnum):

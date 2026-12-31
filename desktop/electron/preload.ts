@@ -19,7 +19,9 @@ export interface DesktopNotification {
 
 // preload 只暴露真正需要的最小 Desktop API；业务 RPC 不经过 Electron Main。
 // Renderer 通过 WS /rpc 与 localhost TaskMind Host 通信，媒体使用只读 HTTP transport。
+const hostPort = process.argv.find(arg => /^--taskmind-host-port=\d{1,5}$/.test(arg))?.split('=')[1]
 const desktopApi = {
+  serverUrl: hostPort ? 'http://127.0.0.1:' + hostPort : undefined,
   platform: process.platform,
   versions: {
     electron: process.versions.electron,

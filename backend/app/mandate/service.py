@@ -217,6 +217,8 @@ class MandateService:
             body = "有一份交付需要重新核对，请打开 TaskMind 查看。"
         elif item["provider"] == "gmail":
             body = "原会话中还没查到对应回复，请打开 TaskMind 查看。"
+        elif item["provider"] == "qqmail":
+            body = "QQ 邮箱的已发送邮件中还没查到对应回复，请打开 TaskMind 查看。"
         else:
             body = "尚未查到约定的非空文件，请打开 TaskMind 查看。"
         return [

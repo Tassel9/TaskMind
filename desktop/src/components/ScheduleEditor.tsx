@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import type { Grant, ProviderId } from '../api/connections'
+import { isMailProvider, type Grant, type ProviderId } from '../api/connections'
 import type { TaskRef } from '../api/dependencies'
 import {
   createDelivery, createMandate, mandateKey, previewDelivery, updateMandate,
@@ -46,6 +46,7 @@ type EditorProps = { close: () => void } & (
 export function ScheduleEditor({ grant, provider, original, preview, close }: EditorProps): React.JSX.Element {
   const cache = useQueryClient()
   const delivery = provider === 'delivery'
+  const mail = isMailProvider(provider)
   const previous = original?.timing
   const [budget, setBudget] = useState<BudgetInput>()
   const [allowed, setAllowed] = useState<string[]>([])
@@ -125,7 +126,7 @@ export function ScheduleEditor({ grant, provider, original, preview, close }: Ed
       save.mutate(schedule)
     }}>
       <strong>{delivery ? '交付版本变动或无法核实时，提醒我一次'
-        : (provider === 'gmail' ? '到时还没查到对应回复' : '到时还没查到非空文件') + '，提醒我一次'}</strong>
+        : (mail ? '到时还没查到对应回复' : '到时还没查到非空文件') + '，提醒我一次'}</strong>
       {delivery ? <>
         <p>本机核对输入和交付版本。版本有效时静默结束。不会调用模型、重算、写稿或发布。请保持桌面端在线。</p>
         {preview && <fieldset className="follow-scope">
@@ -145,7 +146,7 @@ export function ScheduleEditor({ grant, provider, original, preview, close }: Ed
           </label>)}
         </fieldset>}
       </> : <p>已核实就静默结束。无法核实时单独提示。仅在本机核对，提醒需要桌面端在线。</p>}
-      {provider !== 'gmail' && (
+      {!mail && (
         <label className="follow-check"><input type="checkbox" checked={relative}
           onChange={e => setRelative(e.target.checked)} />我负责交付，按评审时间倒推</label>
       )}

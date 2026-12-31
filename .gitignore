@@ -37,10 +37,12 @@ docs/*
 !docs/assets/**
 !docs/images/
 !docs/images/**
+!docs/readme-sop.md
 !docs/evaluation-results.md
 !docs/workspace-guide.md
 !docs/sandbox.md
 !docs/personal-agent.md
+!docs/releases.md
 !docs/daily-preferences.md
 !docs/run-budget.md
 !docs/adaptive-harness.md

@@ -13,12 +13,14 @@ from app.connectors.store import ConnectorError
 
 class MailFixture:
     unavailable_reason = None
+    needs_setup = False
 
     def __init__(self):
         self.login = "a@example.test"
         self.accounts = {}
         self.cleanup_fails = False
         self.fail = None
+        self.replied = True
         self.reading = asyncio.Event()
         self.finish = asyncio.Event()
         self.calls = 0
@@ -34,6 +36,7 @@ class MailFixture:
 
     async def recent(self, cid, account, guard):
         await guard()
+        assert self.accounts[cid] == account
         return [
             {
                 "title": "PRIVATE-SUBJECT",
@@ -58,8 +61,8 @@ class MailFixture:
         await self.finish.wait()
         # 不合作的数据源在撤权后仍返回旧结果。保存必须再次检查。
         return {
-            "status": "satisfied",
-            "reason": "已看到直接回复",
+            "status": "satisfied" if self.replied else "unsatisfied",
+            "reason": "已看到直接回复" if self.replied else "未查见对应的回复记录",
             "raw": "PRIVATE-BODY",
             "token": "PRIVATE-TOKEN",
         }
@@ -71,7 +74,9 @@ def expiry():
 
 @pytest.fixture
 async def service(tmp_path: Path):
-    api = ConnectorService(tmp_path / "db.sqlite", tmp_path, gmail=MailFixture())
+    api = ConnectorService(
+        tmp_path / "db.sqlite", tmp_path, gmail=MailFixture(), qqmail=MailFixture()
+    )
     await api.initialize()
     yield api
     api.close()
@@ -111,7 +116,7 @@ async def test_workspace_restart_scope_and_revoke(service, tmp_path):
     (tmp_path / "登记表.pdf").write_bytes(b"PRIVATE-FILE")
     result = await service.observe(gid, background=False)
     assert result["status"] == "satisfied" and result["size_bytes"] == 12
-    restarted = ConnectorService(service.store.database, tmp_path)
+    restarted = ConnectorService(service.store.database, tmp_path, qqmail=MailFixture())
     await restarted.initialize()
     saved = (await restarted.overview())["connections"][0]
     assert saved["grants"][0]["latest"] == result
@@ -147,17 +152,82 @@ async def test_selection_bound_to_connection_and_window_and_used_once(service):
     assert (await service.observe(gid_b, background=True))["status"] == "satisfied"
 
 
-async def test_cancel_selection_and_duplicate_auth_cleanup(service):
-    cid = await service.start("gmail")
+@pytest.mark.parametrize("provider", ["gmail", "qqmail"])
+async def test_cancel_selection_and_duplicate_auth_cleanup(service, provider):
+    cid = await service.start(provider)
     with pytest.raises(ConnectorError):
-        await service.start("gmail")
-    assert list(service.gmail.accounts) == [cid]
+        await service.start(provider)
+    assert list(getattr(service, provider).accounts) == [cid]
     sid = await pick(service, cid)
     service.clear_session("window")
     with pytest.raises(ConnectorError):
         await service.create_grant(
             "window", cid, selection_id=sid, background=False, expires_at=expiry()
         )
+
+
+async def test_qqmail_uses_own_connection_and_explicit_background_grant(service):
+    gmail = await service.start("gmail")
+    service.qqmail.unavailable_reason = "未配置 QQ 邮箱"
+    with pytest.raises(ConnectorError, match="未配置"):
+        await service.start("qqmail")
+    assert not service.qqmail.accounts
+    service.qqmail.unavailable_reason = None
+    qq = await service.start("qqmail")
+    sid = await pick(service, qq)
+    args = dict(selection_id=sid, expires_at=expiry(), background=False)
+    with pytest.raises(ConnectorError):
+        await service.create_grant("window", gmail, **args)
+    gid = await service.create_grant("window", qq, **args)
+    with pytest.raises(ConnectorError, match="后台"):
+        await service.observe(gid, background=True)
+    assert not service.qqmail.calls
+    service.qqmail.finish.set()
+    restarted = ConnectorService(
+        service.store.database, service.root, gmail=service.gmail, qqmail=service.qqmail
+    )
+    await restarted.initialize()
+    result = await restarted.observe(gid, background=False)
+    restarted.close()
+    assert result["status"] == "satisfied"
+    assert service.qqmail.calls == 1 and not service.gmail.calls
+    assert b"PRIVATE-" not in service.store.database.read_bytes()
+    await service.disconnect(qq)
+    with pytest.raises(ConnectorError):
+        await service.observe(gid, background=False)
+    assert not service.qqmail.accounts and list(service.gmail.accounts) == [gmail]
+
+
+async def test_qqmail_connected_picker_ignores_consumed_pending_credential(service):
+    class SingleUse(MailFixture):
+        @property
+        def unavailable_reason(self):
+            assert not self.accounts, "已连接时不应再读取待绑定凭据"
+            return None
+
+    service.qqmail = SingleUse()
+    cid = await service.start("qqmail")
+    view = await service.overview()
+    qq = next(p for p in view["providers"] if p["id"] == "qqmail")
+    assert qq["unavailable_reason"] is None
+    assert await pick(service, cid)
+
+
+async def test_qqmail_single_account_reserved_before_authorizing(service):
+    other = ConnectorService(service.store.database, service.root, qqmail=MailFixture())
+    other.qqmail.login = "other@example.test"
+    results = await asyncio.gather(
+        service.start("qqmail"), other.start("qqmail"), return_exceptions=True
+    )
+    assert sum(isinstance(r, ConnectorError) for r in results) == 1
+    winner, blocked = (
+        (service, other) if isinstance(results[0], str) else (other, service)
+    )
+    assert not blocked.qqmail.accounts
+    (cid,) = winner.qqmail.accounts
+    await winner.disconnect(cid)
+    assert await blocked.start("qqmail") in blocked.qqmail.accounts
+    other.close()
 
 
 @pytest.mark.parametrize("duration", [-1, 86400 * 31, None])
@@ -186,11 +256,13 @@ async def test_expired_grant_not_read(service, monkeypatch):
 
 
 @pytest.mark.parametrize("disconnect", [True, False])
-async def test_revoke_during_read_discards_late_result(service, disconnect):
-    cid = await service.start("gmail")
+@pytest.mark.parametrize("provider", ["gmail", "qqmail"])
+async def test_revoke_during_read_discards_late_result(service, disconnect, provider):
+    cid = await service.start(provider)
+    mail = getattr(service, provider)
     gid = await mail_grant(service, cid)
     task = asyncio.create_task(service.observe(gid, background=True))
-    await asyncio.wait_for(service.gmail.reading.wait(), 2)
+    await asyncio.wait_for(mail.reading.wait(), 2)
     if disconnect:
         cleanup = asyncio.create_task(service.disconnect(cid))
         async with asyncio.timeout(3):
@@ -198,38 +270,42 @@ async def test_revoke_during_read_discards_late_result(service, disconnect):
                 await asyncio.sleep(0.01)
     else:
         await service.revoke(gid)
-    service.gmail.finish.set()
+    mail.finish.set()
     with pytest.raises(ConnectorError):
         await task
     if disconnect:
         await cleanup
-        assert not service.gmail.accounts
+        assert not mail.accounts
     with pytest.raises(ConnectorError):
         await service.observe(gid, background=True)
-    assert service.gmail.calls == 1
+    assert mail.calls == 1
 
 
-async def test_cleanup_failure_keeps_access_blocked(service):
-    cid = await service.start("gmail")
+@pytest.mark.parametrize("provider", ["gmail", "qqmail"])
+async def test_cleanup_failure_keeps_access_blocked(service, provider):
+    cid = await service.start(provider)
+    mail = getattr(service, provider)
     gid = await mail_grant(service, cid)
-    service.gmail.cleanup_fails = True
+    mail.cleanup_fails = True
     with pytest.raises(GmailError):
         await service.disconnect(cid)
     view = (await service.overview())["connections"][0]
     assert view["status"] == "cleanup_required" and not view["grants"]
     with pytest.raises(ConnectorError):
         await service.observe(gid, background=False)
-    service.gmail.cleanup_fails = False
+    mail.cleanup_fails = False
     await service.disconnect(cid)
-    assert not service.gmail.accounts
+    assert not mail.accounts
 
 
-async def test_transient_error_unknown_then_reauth_invalidates(service):
-    cid = await service.start("gmail")
+@pytest.mark.parametrize("provider", ["gmail", "qqmail"])
+async def test_transient_error_unknown_then_reauth_invalidates(service, provider):
+    cid = await service.start(provider)
     gid = await mail_grant(service, cid)
-    service.gmail.fail = GmailError("暂时失联")
+    mail = getattr(service, provider)
+    mail.fail = GmailError("暂时失联")
     assert (await service.observe(gid, background=True))["status"] == "unknown"
-    service.gmail.fail = GmailError("授权失效", reauth=True)
+    mail.fail = GmailError("授权失效", reauth=True)
     with pytest.raises(GmailError):
         await service.observe(gid, background=True)
     view = (await service.overview())["connections"][0]

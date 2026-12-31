@@ -10,8 +10,12 @@ from typing import Any
 from uuid import uuid4
 
 from .gmail import GmailError, GmailProvider
+from .qqmail import QQMailProvider
+from .qqmail_auth import Login
 from .store import ConnectorError, ConnectorStore, ReadGuard, now
 from .workspace import normalize_target, observe_file, workspace_identity
+
+_MAIL_NAMES = {"gmail": "Gmail", "qqmail": "QQ 邮箱"}
 
 
 class Selection:
@@ -25,13 +29,26 @@ class Selection:
 
 class ConnectorService:
     def __init__(
-        self, database: Path, root: Path, *, gmail: GmailProvider | None = None
+        self,
+        database: Path,
+        root: Path,
+        *,
+        gmail: GmailProvider | None = None,
+        qqmail: QQMailProvider | None = None,
     ) -> None:
         self.store = ConnectorStore(database)
         self.root = root
         self.gmail = gmail or GmailProvider()
+        self.qqmail = qqmail or QQMailProvider()
         self._selections: dict[tuple[str, str], Selection] = {}
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def _mail(self, provider: str) -> GmailProvider | QQMailProvider:
+        if provider == "gmail":
+            return self.gmail
+        if provider == "qqmail":
+            return self.qqmail
+        raise ConnectorError("不支持这个来源。")
 
     async def initialize(self) -> None:
         await self.store.initialize()
@@ -72,21 +89,35 @@ class ConnectorService:
                     continue
                 # 仅本机主窗口可用，供原生文件选择框定位。不写入授权或结果。
                 item["workspace_root"] = str(self.root)
+        # 待绑定凭据只供首次连接使用，已有账号直接使用各自的凭据。
+        qq: dict[str, Any] = {
+            "id": "qqmail",
+            "name": _MAIL_NAMES["qqmail"],
+            "unavailable_reason": None,
+        }
+        if not any(item["provider"] == "qqmail" for item in connections):
+            qq["unavailable_reason"] = self.qqmail.unavailable_reason
+            try:
+                if not qq["unavailable_reason"] and self.qqmail.needs_setup:
+                    qq["needs_setup"] = True
+            except GmailError:
+                qq["unavailable_reason"] = "无法访问 Windows 凭据管理器"
         return {
             "providers": [
                 {"id": "workspace", "name": "工作区文件", "unavailable_reason": None},
                 {
                     "id": "gmail",
-                    "name": "Gmail",
+                    "name": _MAIL_NAMES["gmail"],
                     "unavailable_reason": self.gmail.unavailable_reason,
                 },
+                qq,
             ],
             "connections": connections,
         }
 
     async def start(self, provider: str) -> str:
-        cid = uuid4().hex
         if provider == "workspace":
+            cid = uuid4().hex
             try:
                 identity = await asyncio.to_thread(workspace_identity, self.root)
             except (OSError, ValueError):
@@ -95,15 +126,27 @@ class ConnectorService:
                 cid, provider, self.root.name or "工作区", identity, "connected"
             )
             return cid
+        return await self._connect_mail(provider)
 
-        if provider != "gmail":
-            raise ConnectorError("不支持这个来源。")
-        if reason := self.gmail.unavailable_reason:
+    async def bind_qq(self, account: str, code: str) -> str:
+        address = account.strip().lower()
+        if address.isdigit():
+            address += "@qq.com"
+        login = Login(address, code.strip().replace(" ", ""))
+        return await self._connect_mail("qqmail", login)
+
+    async def _connect_mail(self, provider: str, login: Login | None = None) -> str:
+        cid = uuid4().hex
+        mail = self._mail(provider)
+        if reason := mail.unavailable_reason:
             raise ConnectorError(reason)
-        await self.store.add(cid, provider, "Gmail", cid, "authorizing")
+        await self.store.add(cid, provider, _MAIL_NAMES[provider], cid, "authorizing")
         try:
-            account = await self.gmail.authorize(cid)
-            await self.store.activate_gmail(cid, account)
+            if login is None:
+                account = await mail.authorize(cid)
+            else:
+                account = await self.qqmail.authorize(cid, login=login)
+            await self.store.activate_mail(cid, account)
         except (Exception, asyncio.CancelledError):
             await self.disconnect(cid)
             raise
@@ -115,8 +158,8 @@ class ConnectorService:
         self._forget(cid)
         # 先使读授权失效，再等待进行中的刷新退出，避免重新写入已删凭据。
         async with self._locks[cid]:
-            if account["provider"] == "gmail":
-                await self.gmail.disconnect(cid)
+            if account["provider"] != "workspace":
+                await self._mail(account["provider"]).disconnect(cid)
             await self.store.remove(cid)
         self._locks.pop(cid, None)
 
@@ -133,7 +176,7 @@ class ConnectorService:
         async def guard() -> None:
             row = await self.store.connection(cid)
             if (
-                row["provider"] != "gmail"
+                row["provider"] not in _MAIL_NAMES
                 or row["status"] != "connected"
                 or pending.expires_at <= now()
                 or self._selections.get((session, cid)) is not pending
@@ -144,7 +187,8 @@ class ConnectorService:
             async with self._locks[cid]:
                 await guard()
                 account = await self.store.connection(cid)
-                rows = await self.gmail.recent(cid, account["account"], guard)
+                mail = self._mail(account["provider"])
+                rows = await mail.recent(cid, account["account"], guard)
                 await guard()
             result = []
             for item in rows[:10]:
@@ -235,7 +279,8 @@ class ConnectorService:
                 )
             else:
                 try:
-                    facts = await self.gmail.observe(
+                    mail = self._mail(grant["provider"])
+                    facts = await mail.observe(
                         cid, grant["account"], grant["target"], grant["anchor"], guard
                     )
                 except GmailError as exc:

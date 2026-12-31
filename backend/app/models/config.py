@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from pydantic import (
     AliasChoices,
     BaseModel,
@@ -14,10 +12,12 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.paths import BACKEND_HOME
+
 from .errors import ProviderNotConfiguredError
 from .types import ApiStyle, ModelProvider
 
-_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+_BACKEND_ENV_FILE = BACKEND_HOME / ".env"
 
 
 class ProviderConfig(BaseModel):

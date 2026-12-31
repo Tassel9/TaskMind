@@ -15,13 +15,14 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+from app.paths import BACKEND_HOME
+
+_BACKEND_ENV_FILE = BACKEND_HOME / ".env"
 
 
 class MemoryEmbeddingSettings(BaseSettings):

@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
+import threading
 from typing import Any
 
 
@@ -69,13 +71,37 @@ async def _serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from app.application import Application
+    from app.paths import BACKEND_HOME, MANAGED_DESKTOP
     from app.server.app import create_app
     from app.server.desktop_session import desktop_token
     from app.server.workspaces import WorkspaceCatalog
 
-    while True:
+    stopping = False
+    server: Any = None
+    if MANAGED_DESKTOP:
+        BACKEND_HOME.mkdir(parents=True, exist_ok=True)
+        (BACKEND_HOME.parent / "workspace").mkdir(exist_ok=True)
+        loop = asyncio.get_running_loop()
+
+        def stop() -> None:
+            nonlocal stopping
+            stopping = True
+            if server is not None:
+                server.should_exit = True
+
+        def watch_parent() -> None:
+            # Electron owns the write end. EOF also handles an unexpected exit.
+            try:
+                os.read(sys.stdin.fileno(), 1)
+            except (AttributeError, OSError, ValueError):
+                pass
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(stop)
+
+        threading.Thread(target=watch_parent, daemon=True).start()
+
+    while not stopping:
         restart_requested = False
-        server: Any = None
 
         def request_restart() -> None:
             nonlocal restart_requested
@@ -113,9 +139,16 @@ async def _serve(args: argparse.Namespace) -> int:
         server = uvicorn.Server(config)
         # 先占用端口，避免启动失败时覆盖仍在服务的桌面会话。
         with config.bind_socket() as listener:
-            with desktop_token(args.host, listener.getsockname()[1]) as token:
+            port = listener.getsockname()[1]
+            with desktop_token(args.host, port) as token:
                 app.state.desktop_token = token
+                if MANAGED_DESKTOP:
+                    # Retain the same endpoint across in-process model changes.
+                    args.port = port
+                    print(f"TASKMIND_PORT={port}", flush=True)
                 await server.serve(sockets=[listener])
+        if stopping:
+            return 0
         if not server.started and workspaces and workspaces.root != workspaces.default:
             logging.getLogger("taskmind.server").error(
                 "Workspace failed to start, returning to the default folder"
@@ -127,6 +160,7 @@ async def _serve(args: argparse.Namespace) -> int:
         logging.getLogger("taskmind.server").info(
             "Restarting TaskMind Host with saved configuration"
         )
+    return 0
 
 
 def main() -> int:

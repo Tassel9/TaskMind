@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 interface TaskMindDesktopApi {
+  serverUrl?: string
   platform: string
   versions: {
     electron: string

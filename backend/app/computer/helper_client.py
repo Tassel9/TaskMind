@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import subprocess
 from collections import deque
 from collections.abc import Sequence
 from pathlib import Path
@@ -79,6 +80,7 @@ class ComputerHelperClient:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=self.cwd,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self._process = process
         self._protocol_broken = False
