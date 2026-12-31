@@ -13,12 +13,13 @@ from uuid import uuid4
 import aiosqlite
 
 from app.models.types import Message, MessageRole, ToolCall
+from app.paths import BACKEND_HOME
 
 from .inputs import InboxItem
 from .models import Conversation, ConversationMessageRecord
 
 DEFAULT_DATABASE_PATH = (
-    Path(__file__).resolve().parents[2] / ".taskmind" / "taskmind.db"
+    BACKEND_HOME / ".taskmind" / "taskmind.db"
 )
 
 _SCHEMA = """

@@ -11,12 +11,13 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import wraps
-from pathlib import Path
 from weakref import WeakValueDictionary
 
 import httpx
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.paths import BACKEND_HOME
 
 from .gmail_match import CHECK_HEADERS, PICK_HEADERS, candidate, match_thread, valid_id
 from .gmail_oauth import SCOPES, Credential, GmailError, WindowsVault, consent
@@ -77,7 +78,7 @@ def _quota_error(content: bytearray) -> bool:
 
 class GoogleSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=Path(__file__).resolve().parents[2] / ".env",
+        env_file=BACKEND_HOME / ".env",
         env_file_encoding="utf-8",
         env_prefix="TASKMIND_GOOGLE_",
         extra="ignore",

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.paths import BACKEND_HOME
+
 
 def workspace_root_path(workspace_root: str | Path | None) -> Path:
     if workspace_root is None:
-        workspace_root = Path(__file__).resolve().parents[4] / "workspace"
+        workspace_root = BACKEND_HOME.parent / "workspace"
     return Path(workspace_root).resolve()
 
 

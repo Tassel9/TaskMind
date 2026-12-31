@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from app.paths import BACKEND_HOME
 from app.verification import TaskDecision, VerificationReport, VerificationStatus
 from app.verification.session import current_delivery
 
@@ -38,7 +39,7 @@ from .models import (
 if TYPE_CHECKING:
     from app.artifact import ArtifactService
 
-DEFAULT_TASKS_DIR = Path(__file__).resolve().parents[2] / ".taskmind" / "tasks"
+DEFAULT_TASKS_DIR = BACKEND_HOME / ".taskmind" / "tasks"
 MAX_TASK_FILE_BYTES = 1_000_000
 logger = logging.getLogger("taskmind.task.store")
 

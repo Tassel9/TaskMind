@@ -6,10 +6,12 @@ import json
 import os
 from pathlib import Path
 
+from app.paths import BACKEND_HOME
+
 from .models import StoredModelSettings
 
 DEFAULT_MODEL_SETTINGS_PATH = (
-    Path(__file__).resolve().parents[2] / ".taskmind" / "settings" / "models.json"
+    BACKEND_HOME / ".taskmind" / "settings" / "models.json"
 )
 
 

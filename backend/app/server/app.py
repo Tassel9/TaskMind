@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse
 
 from app.application import Application
 from app.models.basalt import discover_basalt
+from app.paths import MANAGED_DESKTOP
 
 from .desktop_session import verified_session
 from .rpc import (
@@ -230,7 +231,9 @@ def create_app(
         methods = dispatcher
         if not session and verified_session(websocket, token, approval=True):
             methods = approval_dispatcher
-        elif not session and workspaces and workspaces.root != workspaces.default:
+        elif not session and (
+            MANAGED_DESKTOP or (workspaces and workspaces.root != workspaces.default)
+        ):
             # A custom folder is granted to the local desktop, not to arbitrary
             # webpages that can connect to the Host's loopback port.
             await websocket.close(code=1008)

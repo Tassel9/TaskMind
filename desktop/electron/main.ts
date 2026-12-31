@@ -13,6 +13,7 @@ import { approvalDocument, attachDesktopSession, isMainDocument } from './deskto
 import { showReminder } from './reminder'
 import { attachEditingShortcuts } from './windowChrome'
 import { workspaceDirectory } from './workspaceDirectory'
+import { ManagedHost } from './managedHost'
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? 'http://127.0.0.1:5173'
 const APP_ID = 'TaskMind.Desktop'
@@ -29,6 +30,14 @@ const APPROVAL_RIGHT_MARGIN = 20
 
 let mainWindow: BrowserWindow | null = null
 let approvalWindow: BrowserWindow | null = null
+let hostPort = 0
+let managedHost: ManagedHost | null = null
+let closing = false
+let splash: BrowserWindow | null = null
+
+function hostArguments(): string[] {
+  return hostPort ? ['--taskmind-host-port=' + hostPort] : []
+}
 
 interface NotificationPayload {
   title: string
@@ -37,6 +46,12 @@ interface NotificationPayload {
 }
 
 function showMainWindow(): void {
+  if (closing) return
+  if (splash && !splash.isDestroyed()) {
+    splash.show()
+    splash.focus()
+    return
+  }
   if (mainWindow === null || mainWindow.isDestroyed()) {
     createWindow()
     return
@@ -69,6 +84,7 @@ function createApprovalWindow(): void {
     title: 'TaskMind Approval',
     icon: APP_ICON,
     webPreferences: {
+      additionalArguments: hostArguments(),
       preload: path.join(__dirname, 'preload.js'),
       // 安全边界：Renderer 不获得任意 Node 权限。
       contextIsolation: true,
@@ -132,12 +148,14 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 640,
     title: 'TaskMind',
+    show: !app.isPackaged,
     icon: APP_ICON,
     ...(integratedTitleBar ? {
       titleBarStyle: 'hidden' as const,
       titleBarOverlay: { color: '#ffffff', symbolColor: '#292929', height: 42 },
     } : {}),
     webPreferences: {
+      additionalArguments: hostArguments(),
       preload: path.join(__dirname, 'preload.js'),
       // 安全边界：Renderer 不获得任意 Node 权限。
       contextIsolation: true,
@@ -150,11 +168,16 @@ function createWindow(): void {
   mainWindow = win
   if (process.platform === 'win32') win.setAppDetails({ appId: APP_ID, appIconPath: APP_ICON })
   if (integratedTitleBar) attachEditingShortcuts(win)
-  attachDesktopSession(win, DEV_SERVER_URL, () => approvalWindow)
+  attachDesktopSession(win, DEV_SERVER_URL, () => approvalWindow, hostPort)
 
   if (!app.isPackaged) {
     void win.loadURL(DEV_SERVER_URL)
   } else {
+    win.once('ready-to-show', () => {
+      splash?.destroy()
+      splash = null
+      win.show()
+    })
     // 从 dist-electron/electron 回到桌面根目录再进入 Vite 产物。
     void win.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'))
   }
@@ -167,6 +190,7 @@ function createWindow(): void {
 
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
+    if (app.isPackaged && !closing) app.quit()
   })
 }
 
@@ -285,9 +309,34 @@ ipcMain.on('taskmind:approval-set-size', (_event, height: unknown) => {
   approvalWindow.setContentSize(width, clamped)
 })
 
-void app.whenReady().then(() => {
+async function openDesktop(): Promise<void> {
   if (process.platform === 'win32') app.setAppUserModelId(APP_ID)
   if (integratedTitleBar) Menu.setApplicationMenu(null)
+  if (app.isPackaged) {
+    splash = new BrowserWindow({
+      width: 380, height: 198, frame: false, resizable: false, center: true,
+      title: 'TaskMind', icon: APP_ICON, backgroundColor: '#fafbff',
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    })
+    splash.on('closed', () => {
+      if (!mainWindow && !closing) app.quit()
+    })
+    void splash.loadFile(path.join(__dirname, '..', '..', 'design', 'startup.html'))
+    managedHost = new ManagedHost(() => {
+      dialog.showErrorBox('TaskMind', '本机服务已退出。请重新打开 TaskMind。')
+      app.quit()
+    })
+    try {
+      hostPort = await managedHost.start(process.resourcesPath)
+    } catch {
+      if (!closing) {
+        dialog.showErrorBox('TaskMind 无法启动', '本机服务未能启动。请检查是否还有客户端正在退出，稍后再试。')
+        app.quit()
+      }
+      return
+    }
+    if (closing) return
+  }
   createWindow()
   // 浮窗常驻（隐藏），保持 WS 订阅，审批到来时立即弹出。
   createApprovalWindow()
@@ -296,7 +345,30 @@ void app.whenReady().then(() => {
     if (approvalWindow !== null && approvalWindow.isVisible()) return
     showMainWindow()
   })
-})
+}
+
+if (app.isPackaged && !app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  if (app.isPackaged) {
+    app.on('second-instance', () => {
+      if (app.isReady() && (mainWindow || splash)) showMainWindow()
+    })
+    app.on('before-quit', event => {
+      if (!managedHost) return
+      event.preventDefault()
+      if (closing) return
+      closing = true
+      mainWindow?.hide()
+      approvalWindow?.hide()
+      void managedHost.close().finally(() => {
+        managedHost = null
+        app.quit()
+      })
+    })
+  }
+  void app.whenReady().then(openDesktop)
+}
 
 app.on('window-all-closed', () => {
   app.quit()

@@ -12,6 +12,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.paths import BACKEND_HOME
+
 from .models import (
     SKILL_FILE_NAME,
     SkillMetadata,
@@ -26,7 +28,7 @@ MAX_SKILL_FILE_BYTES = 512_000
 
 DEFAULT_USER_SKILLS_DIR = Path.home() / ".taskmind" / "skills"
 DEFAULT_PROJECT_SKILLS_DIR = (
-    Path(__file__).resolve().parents[2] / ".taskmind" / "skills"
+    BACKEND_HOME / ".taskmind" / "skills"
 )
 
 

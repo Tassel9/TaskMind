@@ -336,6 +336,13 @@ class Application:
         self.model_settings_service = ModelSettingsService()
         self.active_model_roles: dict[str, dict[str, object]] = {}
         self.host_restart_callback: Callable[[], None] | None = None
+        self.needs_model_setup = (
+            registry is None
+            and provider is None
+            and model is None
+            and os.getenv("TASKMIND_DESKTOP_MANAGED") == "1"
+            and not self.settings.configured_providers()
+        )
         if registry is not None:
             # 测试注入的离线 registry：provider 直接取传入值（不校验 .env）。
             self.registry = registry
@@ -343,6 +350,15 @@ class Application:
                 provider.value if isinstance(provider, ModelProvider) else provider
             ) or "fake"
             self.model: str = model or "fake-model"
+        elif self.needs_model_setup:
+            # 首次打开仍可管理设置和核对邮件。保留空注册表，允许显式选择
+            # 稍后发现的本地模型，后台任务不会自行把它当作默认模型。
+            self.registry = ModelAdapterRegistry(self.settings)
+            self.provider = "未配置"
+            self.model = "请选择模型"
+            self._memory_reflection_config = MemoryReflectionConfig(enabled=False)
+            self._memory_maintenance_config = MemoryMaintenanceConfig(enabled=False)
+            self._context_summary_config = ContextSummaryModelConfig(enabled=False)
         else:
             self.registry = ModelAdapterRegistry(self.settings)
             selected = select_provider(
@@ -851,7 +867,7 @@ class Application:
         self.context_summarizer = context_summarizer
         self.active_model_roles = {
             "main": {
-                "enabled": True,
+                "enabled": not self.needs_model_setup,
                 "provider": self.provider,
                 "model": self.model,
             },

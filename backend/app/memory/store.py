@@ -22,6 +22,8 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.paths import BACKEND_HOME
+
 from ._file_io import run_file_write
 from .models import (
     MemoryRecord,
@@ -31,7 +33,7 @@ from .models import (
     parse_memory_markdown,
 )
 
-DEFAULT_MEMORY_DIR = Path(__file__).resolve().parents[2] / ".taskmind" / "memory"
+DEFAULT_MEMORY_DIR = BACKEND_HOME / ".taskmind" / "memory"
 _MAX_MEMORY_FILE_BYTES = 512_000
 
 logger = logging.getLogger("taskmind.memory.store")
