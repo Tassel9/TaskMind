@@ -176,15 +176,18 @@ def test_native_grants_match_icacls_including_inheritance(tmp_path, access):
         # Some icacls versions duplicate the existing inherited SYSTEM,
         # administrators and owner grants as explicit grants. Only remove
         # such a copy when both trees retain the matching inherited grant.
+        # On existing descendants either API can produce this duplication.
         for principal in ("SY", "BA", "OW"):
             for flags in ("OICI", ""):
                 inherited = f"(A;{flags}ID;FA;;;{principal})"
                 explicit = f"(A;{flags};FA;;;{principal})"
                 if inherited in reference and inherited in actual:
-                    if explicit not in actual:
-                        reference = reference.replace(explicit, "", 1)
-                    if reference.count(inherited) == 2 and actual.count(inherited) == 1:
+                    reference = reference.replace(explicit, "")
+                    actual = actual.replace(explicit, "")
+                    for _ in range(reference.count(inherited) - 1):
                         reference = reference.replace(inherited, "", 1)
+                    for _ in range(actual.count(inherited) - 1):
+                        actual = actual.replace(inherited, "", 1)
         assert actual == reference
 
 
