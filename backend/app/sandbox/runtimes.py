@@ -31,6 +31,37 @@ def interpreter(runtime: str, code: str, workspace: Path):
     return str(binary), args
 
 
+def _stdlib(prefix: Path, version: str):
+    library = prefix / "Lib"
+    names = set(sys.stdlib_module_names) | {"_collections_abc", "_weakrefset"}
+    packages = ("collections", "encodings", "json", "re", "importlib")
+    embedded = prefix / (version + ".zip")
+    if not (library / "encodings" / "__init__.py").is_file() and embedded.is_file():
+        # The packaged desktop uses the CPython embeddable distribution.
+        # Rebuild the same subset from bytecode without extracting the archive.
+        if embedded.resolve().parent != prefix:
+            raise SandboxPolicyError("unexpected Python archive path")
+        with zipfile.ZipFile(embedded) as source:
+            for name in sorted(source.namelist()):
+                package, _, file = name.rpartition("/")
+                stem = file.removesuffix(".pyc")
+                if (
+                    file.endswith(".pyc") and stem.isidentifier()
+                    and (package in packages or (not package and stem in names))
+                    and not name.startswith("/")
+                ):
+                    yield name, source.read(name)
+        return
+    modules = [library / (n + ".py") for n in sorted(names)]
+    for package in packages:
+        modules.extend(sorted((library / package).glob("*.py")))
+    for path in modules:
+        if path.is_file():
+            if not path.resolve().is_relative_to(library):
+                raise SandboxPolicyError("unexpected Python library path")
+            yield path.relative_to(library).as_posix(), path.read_bytes()
+
+
 @lru_cache(maxsize=1)
 def _python_files() -> tuple[tuple[str, bytes], ...]:
     # The Host's interpreter installation is trusted. Copy a small standard
@@ -38,19 +69,12 @@ def _python_files() -> tuple[tuple[str, bytes], ...]:
     prefix = Path(sys.base_prefix).resolve()
     version = f"python{sys.version_info.major}{sys.version_info.minor}"
     archive = io.BytesIO()
-    library = prefix / "Lib"
-    names = set(sys.stdlib_module_names) | {"_collections_abc", "_weakrefset"}
     with zipfile.ZipFile(archive, "w") as bundle:
-        modules = [library / (n + ".py") for n in sorted(names)]
-        for package in ("collections", "encodings", "json", "re", "importlib"):
-            modules.extend(sorted((library / package).glob("*.py")))
-        for path in modules:
-            if path.is_file():
-                if not path.resolve().is_relative_to(library):
-                    raise SandboxPolicyError("unexpected Python library path")
-                name = path.relative_to(library).as_posix()
-                bundle.writestr(zipfile.ZipInfo(name), path.read_bytes())
-        if "encodings/__init__.py" not in bundle.namelist():
+        for name, data in _stdlib(prefix, version):
+            bundle.writestr(zipfile.ZipInfo(name), data)
+        if not {"encodings/__init__.py", "encodings/__init__.pyc"}.intersection(
+            bundle.namelist()
+        ):
             raise SandboxUnavailableError("Python standard library unavailable")
     files = [
         (version + ".zip", archive.getvalue()),

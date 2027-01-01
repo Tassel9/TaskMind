@@ -34,7 +34,7 @@ Windows 默认关闭。适合把一个可信服务的只读数据交给离线脚
 在 Windows 使用 `run_shell_command`。省略新增参数沿用原有行为。选择 `runtime`、`access`、快照或打包选项会要求隔离执行，无法启用时拒绝调用。
 
 - `access=read_only` 让命令只读点名文件副本，临时缓存仍可写，不能导出或保存快照。默认 `workspace_write` 允许修改本次副本，源文件保持不变。
-- `runtime=cmd` 使用系统内建命令。`python` 使用 Host 基础安装内的 Python 和精简标准库，可使用 csv 和 json，不加载用户目录或第三方包。`node` 使用 Program Files 下 nodejs 目录中的 node.exe，禁止原生扩展。两者都把 command 解释为内联代码，最长 16 KiB。解释器和支持文件会复制到只读目录。受限脚本增加 Windows registryRead 能力，可读取系统为该能力开放的注册表项。网络仍受限，脚本启动失败不会切换到宿主。
+- `runtime=cmd` 使用系统内建命令。`python` 使用 Host 自带的 Python，分别从客户端内置的标准库压缩包或开发环境的 Lib 目录构建精简副本。可使用 csv 和 json，不加载用户目录或第三方包。`node` 使用 Program Files 下 nodejs 目录中的 node.exe，禁止原生扩展。两者都把 command 解释为内联代码，最长 16 KiB。解释器和支持文件会复制到只读目录。受限脚本增加 Windows registryRead 能力，可读取系统为该能力开放的注册表项。网络仍受限，脚本启动失败不会切换到宿主。
 - `save_files` 保存本次成功执行后点名的常规文件，返回 `snapshot.id`、文件大小和摘要。下一步用 `resume_snapshot` 取独立副本。对同一 ID 多次取副本即可并行试验或退回旧版本。副本和新输入合计最多 32 份、8 MiB，路径不可重复。每个运行尝试保留最多 16 份快照、合计 32 MiB，存在内存中，结束、暂停退出或重启后释放，子任务不能直接使用。进程和内存状态不会恢复。
 - 保存中间文件时省略 output_file。交付多份结果时，使用 `bundle_files` 和一个新的 .zip 输出路径。宿主在进程退出后核验全部指定文件，再一次性导入压缩包，包含目录信息和 ZIP 头的成品上限为 8 MiB。任一输入缺失或取消都会阻止导入。原有目标不会覆盖。
 
