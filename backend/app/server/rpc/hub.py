@@ -42,13 +42,23 @@ class RpcHub:
             self._connections.discard(connection)
         logger.debug("rpc connection unregistered (%d)", len(self._connections))
 
+    async def retire(self, main: RpcConnection) -> None:
+        """Approval windows reconnect to the new hub with their own credentials."""
+        async with self._lock:
+            peers = self._connections.difference({main})
+            self._connections.clear()
+        await asyncio.gather(
+            *(peer.reconnect() for peer in peers), return_exceptions=True
+        )
+
     async def broadcast(self, method: str, params: Any) -> None:
         """向所有已连接客户端广播一条 notification（单个失败不影响其余）。"""
 
         async with self._lock:
             connections = tuple(self._connections)
         for connection in connections:
-            await connection.send_notification(method, params)
+            if connection in self._connections:
+                await connection.send_notification(method, params)
 
     @property
     def connection_count(self) -> int:

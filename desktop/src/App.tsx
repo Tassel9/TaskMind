@@ -10,7 +10,7 @@ import { listRuns } from './api/runs'
 import type { Conversation, Run } from './api/types'
 import { modelKey, rememberModel } from './api/chatModel'
 import { useEventsStore } from './stores/events'
-import { WorkspaceSession, useWorkspaceDrafts } from './components/WorkspaceSession'
+import { WorkspaceHistory, WorkspaceSession, useWorkspaceChat, useWorkspaceDrafts } from './components/WorkspaceSession'
 import { toast } from './stores/toasts'
 import { createDesktopNotificationController } from './notifications/desktop'
 import { startMandateDelivery } from './notifications/mandates'
@@ -55,7 +55,7 @@ function WorkspacePage(): React.JSX.Element {
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
   const [followup, setFollowup] = useState<ReminderLink>()
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
-  const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null)
+  const [selectedConversationId, setSelectedConversationId] = useWorkspaceChat()
   const [sidebarOpen, setSidebarOpen] = useState(true)
   // 未发送的草稿不创建会话。切换到管理页时也保留各个会话的输入。
   const [drafts, setDrafts] = useWorkspaceDrafts()
@@ -224,6 +224,7 @@ function WorkspacePage(): React.JSX.Element {
           computer: computerActive,
         }}
       >
+        <WorkspaceHistory />
         <ConversationList
           conversations={conversations.data ?? []}
           selectedId={page === 'chat' ? selectedConversationId : null}

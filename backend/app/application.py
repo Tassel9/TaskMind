@@ -417,6 +417,7 @@ class Application:
         self.reconciled_runs: tuple[Any, ...] = ()
 
         self._started = False
+        self._workspace_foreground = True
 
     # ------------------------------------------------------------------
     # 生命周期
@@ -425,6 +426,13 @@ class Application:
     @property
     def subagent_supervisor(self) -> Supervisor | None:
         return self.subagents.current if self.subagents else None
+
+    def set_workspace_foreground(self, active: bool) -> None:
+        """Only the visible workspace may start new scheduled work."""
+        self._workspace_foreground = active
+        self.mandates.foreground = active
+        if self.automation_scheduler is not None:
+            self.automation_scheduler.set_foreground(active)
 
     async def start(self) -> None:
         """初始化全部 store，装配工具 / Runtime / Service / Scheduler。"""
@@ -805,7 +813,7 @@ class Application:
         await subagents.start()
         try:
             await self.mandates.start()
-            await automation_scheduler.start()
+            await automation_scheduler.start(paused=not self._workspace_foreground)
         except BaseException:
             await automation_scheduler.shutdown()
             await self.mandates.stop()
