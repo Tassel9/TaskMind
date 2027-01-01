@@ -119,13 +119,18 @@ def test_switch_without_restart_preserves_runs_and_separates_databases(
             assert catalog(tmp_path).recent == [other]
             third = tmp_path / "third"
             third.mkdir()
+            post_run = asyncio.Event()
+            client.portal.call(original.post_run_processor.submit, post_run.wait)
             switch(third)
-            assert not active._started and original._started
+            assert other not in book.host.instances and original._started
             assert switch(other)["recent"] == [
                 str(other), str(third), str(book.default)
             ]
-            assert server.state.application is not active
-            assert not original._started
+            assert server.state.application is not active and not active._started
+            assert original._started and original.post_run_processor.active_count
+            client.portal.call(post_run.set)
+            assert switch(book.default)["root"] == str(book.default)
+            assert server.state.application is original
     assert not original._started and not active._started
 
 

@@ -49,6 +49,7 @@ class WorkspaceHost:
         self.discover = discover
         self.instances = {catalog.root: (self.current, self.state.hub)}
         self.requests: Counter[Application] = Counter()
+        self.closing: dict[Path, asyncio.Task[None]] = {}
 
     @property
     def current(self) -> Application:
@@ -78,6 +79,9 @@ class WorkspaceHost:
             if cached:
                 target, hub = cached
             else:
+                if root in self.closing:
+                    # Reopening this exact database must wait for its owner.
+                    await asyncio.shield(self.closing[root])
                 target = created = self.factory(root)
                 target.desktop_approval = True
                 target.host_restart_callback = previous.host_restart_callback
@@ -112,16 +116,24 @@ class WorkspaceHost:
         # Keep one warm return path. Never close a project while a request, run
         # or queued follow-up still owns it.
         for path, (app, _) in list(self.instances.items()):
-            if app is target or app is previous or self.busy(app):
+            if (
+                app is target or app is previous or self.busy(app)
+                or app.post_run_processor.active_count
+            ):
                 continue
             del self.instances[path]
-            try:
-                await app.close()
-            except Exception as exc:
-                # The connection already belongs to the new workspace.
-                logger.error(
-                    "Inactive workspace cleanup failed (%s)", type(exc).__name__
-                )
+            self.closing[path] = asyncio.create_task(self._release(path, app))
+
+    async def _release(self, path: Path, app: Application) -> None:
+        try:
+            await app.close()
+        except Exception as exc:
+            logger.error("Workspace cleanup failed (%s)", type(exc).__name__)
+        finally:
+            self.closing.pop(path, None)
 
     async def close(self) -> None:
-        await asyncio.gather(*(app.close() for app, _ in self.instances.values()))
+        await asyncio.gather(
+            *self.closing.values(),
+            *(app.close() for app, _ in self.instances.values()),
+        )
