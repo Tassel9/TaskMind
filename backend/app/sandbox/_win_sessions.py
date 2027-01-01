@@ -170,7 +170,9 @@ def _cleanup(home: Path, owner: dict) -> None:
         with native.open_process(result["launcher"]) as launcher:
             if not native.exited(launcher):
                 raise ValueError("launcher still running")
-        if result["status"] in ("exited", "host_exited", "cancelled", "launch_failed"):
+        if result["status"] in (
+            "exited", "host_exited", "cancelled", "launch_failed", "write_limit"
+        ):
             if result.get("active") != 0:
                 raise ValueError("job still active")
         elif result["status"] == "running":

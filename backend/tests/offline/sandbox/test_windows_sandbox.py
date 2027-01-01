@@ -140,6 +140,72 @@ async def test_cancel_never_publishes(tmp_path, tool):
     assert not (tmp_path / "output").exists()
 
 
+@pytest.mark.parametrize("access", ["RX", "M"])
+def test_native_grants_match_icacls_including_inheritance(tmp_path, access):
+    import uuid
+
+    import win32security as security
+
+    from app.sandbox import _win_launch as native
+
+    sid = native.profile_sid("TaskMind." + uuid.uuid4().hex)
+    baseline, candidate = tmp_path / "a", tmp_path / "b"
+    for root in baseline, candidate:
+        (root / "sub").mkdir(parents=True)
+        (root / "sub/old").touch()
+    exe = Path(os.environ["SystemRoot"]) / "System32" / "icacls.exe"
+    for flag, value in (
+        ("/grant:r", f"*{sid}:(OI)(CI)({access})"),
+        ("/setintegritylevel", "(OI)(CI)L"),
+    ):
+        subprocess.run([exe, baseline, flag, value, "/Q"], check=True)
+    native.grant(candidate, sid, access)
+    for root in baseline, candidate:
+        (root / "sub/new").touch()
+
+    def descriptor(p):
+        flags = security.DACL_SECURITY_INFORMATION | security.LABEL_SECURITY_INFORMATION
+        sd = security.GetNamedSecurityInfo(str(p), security.SE_FILE_OBJECT, flags)
+        return security.ConvertSecurityDescriptorToStringSecurityDescriptor(
+            sd, 1, flags
+        )
+
+    def canonical(value):
+        # Windows Server may duplicate pre-existing host grants and put
+        # inherited allows in different orders. Only compare as an unordered
+        # collection for allow-only DACLs. Keep all sandbox flags and labels.
+        dacl, label = value.split("S:", 1)
+        prefix, *entries = dacl.split("(")
+        if not all(entry.startswith("A;") for entry in entries):
+            return value
+        for principal in ("SY", "BA", "OW"):
+            for flags in ("OICI", ""):
+                inherited = f"A;{flags}ID;FA;;;{principal})"
+                if inherited in entries:
+                    explicit = f"A;{flags};FA;;;{principal})"
+                    entries = [e for e in entries if e not in (inherited, explicit)]
+                    entries.append(inherited)
+        return prefix, sorted(entries), label
+
+    for name in (".", "sub", "sub/old", "sub/new"):
+        reference = descriptor(baseline / name)
+        actual = descriptor(candidate / name)
+        assert canonical(actual) == canonical(reference)
+
+
+def test_cumulative_writes_stop_job_even_if_child_exits_zero(tmp_path, probe):
+    import json
+
+    with sandbox(tmp_path, probe, "write-budget") as spec:
+        result = subprocess.run(**spec, timeout=15)
+        assert result.returncode != 0
+        home = Path(spec["cwd"])
+        receipt = json.loads((home / "launcher.json").read_bytes())
+        assert receipt["status"] == "write_limit"
+        assert receipt["active"] == 0
+    assert not home.exists() and not (tmp_path / "scratch").exists()
+
+
 def test_network_and_token_with_live_positive_control(tmp_path, probe):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))

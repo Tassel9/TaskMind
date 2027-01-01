@@ -36,6 +36,16 @@ int main(int argc, char** argv) {
     if (!GetTokenInformation(token, (TOKEN_INFORMATION_CLASS)29, &ac, sizeof(ac), &size)) return 3;
     IsProcessInJob(GetCurrentProcess(), NULL, &job);
     if (argc > 1 && !strcmp(argv[1],"mcp")) return ac && job ? mcp() : 4;
+    if (argc > 1 && !strcmp(argv[1],"write-budget")) {
+        static unsigned char data[1024*1024];
+        if (!ac || !job) return 4;
+        FILE *out = fopen("scratch", "wb");
+        if (!out) return 6;
+        for (int i = 0; i < 65; ++i)
+            if (fwrite(data, 1, sizeof(data), out) != sizeof(data)) return 7;
+        fclose(out);
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1],"block")) {
         printf("%lu\n",GetCurrentProcessId());
         fflush(stdout);
