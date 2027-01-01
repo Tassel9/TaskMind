@@ -26,6 +26,7 @@ from app.sandbox import (
     SandboxUnavailableError,
 )
 from app.sandbox.authorization import ExecutionInfo, describe_execution, verify_launch
+from app.sandbox.capacity import capacity
 from app.sandbox.windows import (
     BACKEND,
     activate,
@@ -201,6 +202,18 @@ class ShellCommandTool(BaseTool):
                 raise SandboxPolicyError("output outside frozen delivery goal")
         verify_launch(spec)
         started_at = perf_counter()
+        async with capacity.slot(spec.backend):
+            return await self._execute_prepared(
+                prepared, arguments, metadata, context, started_at
+            )
+
+    async def _execute_prepared(
+        self, prepared: _ShellLaunch, arguments: dict[str, Any],
+        metadata: dict[str, Any], context: ToolExecutionContext | None,
+        started_at: float,
+    ) -> dict[str, Any]:
+        spec = prepared.spec
+        output = prepared.output
         timed_out = False
         transferred = None
         with activate(

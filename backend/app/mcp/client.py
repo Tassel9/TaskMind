@@ -16,6 +16,7 @@ from mcp.types import CallToolResult
 
 from app.sandbox import SandboxLaunchSpec, SandboxSupervisor, SandboxUnavailableError
 from app.sandbox.authorization import ExecutionInfo, digest, verify_launch
+from app.sandbox.capacity import capacity
 from app.sandbox.preflight import prepare_mcp_launch
 from app.sandbox.windows import activate
 
@@ -104,6 +105,8 @@ class StdioMCPClient:
             assert self.sandbox_supervisor is not None
             host_signature = self._check_host(spec)
             verify_launch(spec)
+            async with asyncio.timeout(self.config.startup_timeout_seconds):
+                await stack.enter_async_context(capacity.slot(spec.backend))
             launch = stack.enter_context(
                 activate(
                     spec,

@@ -50,6 +50,7 @@ jobs:
         run: |
           $env:TASKMIND_TEST_PROBE = (Resolve-Path "$env:RUNNER_TEMP\taskmind-sandbox-probe.exe").Path
           python -m pytest -v -rs -s tests/offline/sandbox/test_windows_sandbox.py `
+            tests/offline/sandbox/test_capacity.py `
             tests/offline/sandbox/test_windows_job_tree.py `
             tests/offline/extensions/test_mcp_host_trust.py `
             tests/offline/trace/test_process_events.py `
