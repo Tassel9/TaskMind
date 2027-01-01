@@ -23,6 +23,7 @@ from app.sandbox.authorization import ExecutionInfo, digest, dispatch_scope
 from .approval import ApprovalDecision, ApprovalGate, DenyAllGate
 from .base import BaseTool, ToolNotApplied
 from .builtin.http_request import HttpRequestTool
+from .desktop_access import full_control
 from .hooks import ToolExecutionContext, ToolHook, ToolHookDecision, ToolHookRunner
 from .observability import (
     InMemoryExecutionLogger,
@@ -157,6 +158,7 @@ class ToolExecutor:
                 **base_context.metadata,
                 "started_at": started_iso,
                 "execution_info": None,
+                "desktop_grant": False,
             },
         )
         hook_runner = ToolHookRunner(*self._hooks, *hooks)
@@ -303,12 +305,16 @@ class ToolExecutor:
                 tool_call, f"Dispatch refused: {type(exc).__name__}: {exc}", started_at
             )
 
-        if execution is not None or hasattr(tool, "execution_info") or http_digest:
+        desktop = context.metadata.get("desktop_grant", False)
+        if (
+            desktop or execution is not None
+            or hasattr(tool, "execution_info") or http_digest
+        ):
             # claim_operation may have yielded. Recompute just before dispatch,
             # then bind this exact authorization to the launcher and snapshot.
             try:
                 if (
-                    (execution is not None or http_digest is not None)
+                    (execution is not None or http_digest is not None or desktop)
                     and not await self._permission_hook.permits_dispatch(
                         context, arguments, execution, approved_by_user=approved_by_user
                     )
@@ -321,7 +327,8 @@ class ToolExecutor:
                     )
                 current = await _execution_info(tool, arguments)
                 if (
-                    current != execution
+                    (desktop and not full_control())
+                    or current != execution
                     or (http_digest is not None and digest(arguments) != http_digest)
                     or self._lookup_tool(tool_call) is not tool
                     or tool.definition != context.tool_definition

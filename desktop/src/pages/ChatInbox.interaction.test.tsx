@@ -111,6 +111,29 @@ async function open(initial: Partial<ChatInbox> = {}) {
   }
 }
 
+it('完全控制需要确认，只随手动发送提交，切换会话后重置', async () => {
+  useEventsStore.setState({ connected: true })
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+  vi.stubGlobal('confirm', confirm)
+  const { switchTo } = await open({ run_id: null })
+  const picker = () => screen.getByLabelText('权限模式') as HTMLSelectElement
+  const change = (value: string) => fireEvent.change(picker(), { target: { value } })
+  expect(picker().value).toBe('standard')
+  change('full')
+  expect(picker().value).toBe('standard')
+  change('full')
+  expect(picker().value).toBe('full')
+  change('standard')
+  expect(confirm).toHaveBeenCalledTimes(2)
+  change('full')
+  type('读取工作区')
+  enter()
+  await waitFor(() => expect(call.mock.calls.some(([method, args]) =>
+    method === 'conversation.send' && args.full_control === true)).toBe(true))
+  switchTo('c2')
+  await waitFor(() => expect(picker().value).toBe('standard'))
+})
+
 it('首条消息的长请求仍未返回时，Enter 排队、Ctrl+Enter 插话，中文候选和换行不提交', async () => {
   const { state } = await open({ run_id: null })
   type('第一轮')

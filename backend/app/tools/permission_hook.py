@@ -22,6 +22,7 @@ from .approval import (
     ApprovalResponse,
     ApprovalScope,
 )
+from .desktop_access import full_control
 from .hooks import ToolExecutionContext, ToolHook, ToolHookDecision
 from .permissions.models import PermissionEffect, PermissionRule
 from .permissions.policy import PermissionPolicyEngine
@@ -115,16 +116,20 @@ class PermissionHook(ToolHook):
                         "by a stored permission rule."
                     )
                 )
-            # 桌面输入和携带敏感参数的请求保留旧拒绝规则，每次重新确认。
-            if not request.reusable:
+            if verdict.rule_id and verdict.effect is PermissionEffect.ASK:
                 return ToolHookDecision(approval_request=request)
-            if verdict.effect is PermissionEffect.ALLOW and verdict.rule_id:
+            if (
+                request.reusable
+                and verdict.effect is PermissionEffect.ALLOW
+                and verdict.rule_id
+            ):
                 return ToolHookDecision(
                     approval_request=request,
                     matched_rule=verdict.rule,
                 )
-            if verdict.rule_id:  # Explicit ASK takes priority over a default grant.
-                return ToolHookDecision(approval_request=request)
+        if full_control():
+            context.metadata["desktop_grant"] = True
+            return None
 
         if permission is ToolPermission.ALLOWED:
             return None
@@ -149,6 +154,11 @@ class PermissionHook(ToolHook):
         )
         if verdict.effect is PermissionEffect.DENY:
             return False
+        if (
+            not verdict.rule_id and context.metadata.get("desktop_grant")
+            and full_control()
+        ):
+            return True
         if approved_by_user or verdict.effect is PermissionEffect.ALLOW:
             return True
         return (

@@ -120,6 +120,7 @@ export async function sendMessage(
   delivery?: DeliveryRequirement,
   input?: ChatInput,
   model?: ChatModel,
+  fullControl = false,
 ): Promise<SendMessageResponse> {
   // conversation.send 可能长时间运行（Agent 多步 / 等待审批），不设客户端
   // 固定超时（timeoutMs: 0 = 无客户端超时；WebSocket 断线仍会 reject）。
@@ -131,6 +132,7 @@ export async function sendMessage(
       mode,
       ...(delivery ? { delivery_requirement: delivery } : {}),
       ...input,
+      ...(fullControl && mode === 'normal' ? { full_control: true } : {}),
       ...(model ? { model_selection: model } : {}),
     },
     { timeoutMs: 0 },

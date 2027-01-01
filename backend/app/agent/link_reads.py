@@ -8,6 +8,7 @@ from collections.abc import Iterable
 
 from app.models.types import Message, MessageRole, ToolCall, ToolDefinition
 from app.tools.builtin import HttpRequestTool, ShellCommandTool
+from app.tools.desktop_access import full_control
 from app.tools.http_access import request_url
 from app.tools.registry import ToolRegistry
 
@@ -78,7 +79,7 @@ def route_link_reads(
     registry: ToolRegistry,
 ) -> Message:
     """Both built-ins must be present in this exact model request."""
-    if not links or not message.tool_calls:
+    if not links or not message.tool_calls or full_control():
         return message
     if not {"http_request", "run_shell_command"} <= {tool.name for tool in tools}:
         return message

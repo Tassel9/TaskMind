@@ -35,6 +35,7 @@ from app.memory.preferences.store import PreferenceError
 from app.memory.profile import ProfileError
 from app.models.selection import ModelSelection, select_model
 from app.models.types import AgentMode
+from app.tools.desktop_access import desktop_access
 from app.verification import DeliveryRequirement
 
 from ..dispatcher import RpcContext, RpcDispatcher
@@ -162,6 +163,12 @@ async def conversation_send(
                 f"invalid mode: {raw_mode}",
             ) from exc
 
+    full = params.get("full_control", False)
+    desktop = _session(ctx) if full is True and hasattr(ctx, "connection") else None
+    if type(full) is not bool or (full and (not desktop or mode != AgentMode.NORMAL)):
+        raise JsonRpcError(
+            RpcErrorCode.INVALID_PARAMS, "完全控制仅适用于本机桌面普通对话。"
+        )
     application = ctx.application
     conversation = await application.conversation_store.get(conversation_id)
     if conversation is None:
@@ -244,6 +251,10 @@ async def conversation_send(
                 scope,
                 team_request(conversation_id, content, worker),
                 select_model(selection),
+                desktop_access(
+                    conversation_id,
+                    (lambda: _session(ctx) == desktop) if full else None,
+                ),
             ):
                 dispatch = await application.conversation_service.dispatch(
                     conversation_id=conversation_id,

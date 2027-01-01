@@ -77,9 +77,12 @@ function ConversationPane({
   const setFiles = (files: File[]) => setDrafts(prev => ({
     ...prev, [draftKey]: { ...(prev[draftKey] ?? draft), files, retryInbox: undefined, retryInput: undefined, retryAfter: undefined },
   }))
-  const setMode = (mode: AgentMode) => setDrafts(prev => ({
-    ...prev, [draftKey]: { ...(prev[draftKey] ?? draft), mode, retryInput: undefined, retryInbox: undefined, skipPreferenceOnce: false },
-  }))
+  const setMode = (mode: AgentMode) => {
+    if (mode === 'plan') submission.setFullControl(false)
+    setDrafts(prev => ({
+      ...prev, [draftKey]: { ...(prev[draftKey] ?? draft), mode, retryInput: undefined, retryInbox: undefined, skipPreferenceOnce: false },
+    }))
+  }
   const skipOnce = (skipPreferenceOnce: boolean) => {
     setDrafts(prev => ({ ...prev, [draftKey]: { ...draft, skipPreferenceOnce, retryInput: undefined } }))
     root.current?.querySelector<HTMLTextAreaElement>('.composer__input')?.focus()
@@ -366,6 +369,8 @@ function ConversationPane({
                 await queue.enqueue(...args)
               } : undefined}
               mode={mode} onModeChange={setMode} commands={commands}
+              fullControl={submission.fullControl} onFullControlChange={window.taskmind && connected
+                ? submission.setFullControl : undefined}
               onOpenModel={models.choices ? () => models.setMenu('model') : undefined}
               onOpenExtensions={kind => onSettings ? onSettings(kind === 'mcp' ? 'mcp' : 'extensions') : onNavigate('settings')}
               workspaceRoot={workspace?.current.root} files={draft.files} onFilesChange={setFiles}
@@ -383,6 +388,7 @@ function ConversationPane({
                     ...(draft.skipPreferenceOnce ? { skip_preference_once: true } : replyTo ? { reply_to_result_id: replyTo } : {}),
                   } : undefined
                 await submission.submit({ content, mode, delivery, review, input, model: models.selection,
+                  fullControl: mode === 'normal' && submission.fullControl,
                   previousRun: activeId, previousCount: stored.length })
               }} />
           </ChatEmptyState>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AgentMode, DeliveryRequirement } from '../api/types'
 import type { InboxDelivery } from '../api/conversations'
-import { ArrowUp, ChevronDown, ClipboardCheck, ListPlus, Pause, Play, SlidersHorizontal } from 'lucide-react'
+import { ArrowUp, ChevronDown, ClipboardCheck, ListPlus, Pause, Play, ShieldCheck, ShieldAlert, SlidersHorizontal } from 'lucide-react'
 
 import { suggestDelivery, type DeliveryDraft } from '../agent/deliveryDraft'
 import { profileEdit, type ProfileEdit } from '../agent/profileEdit'
@@ -38,6 +38,8 @@ export interface ComposerProps {
   files?: File[]
   onFilesChange?: (files: File[]) => void
   modelPicker?: ReactNode
+  fullControl?: boolean
+  onFullControlChange?: (on: boolean) => void
   onOpenModel?: () => void
   onOpenExtensions?: (kind?: Capability['kind']) => void
   /** 轻量 Command palette 项（CtrlK）。 */
@@ -64,6 +66,7 @@ export default function Composer({
   files = [],
   onFilesChange,
   modelPicker,
+  fullControl, onFullControlChange,
   onOpenModel,
   onOpenExtensions,
   commands,
@@ -241,6 +244,23 @@ export default function Composer({
             </select>
             <ChevronDown size={13} aria-hidden="true" />
           </label>
+          {mode === 'normal' && onFullControlChange && (
+            <label className={`composer__mode${fullControl ? ' composer__mode--full' : ''}`}
+              title={fullControl ? '命令可直接访问本机和网络。切换会话或断开连接后重置。' : '命令在离线沙箱中执行，敏感操作需要审批'}>
+              {fullControl ? <ShieldAlert size={15} /> : <ShieldCheck size={15} />}
+              <select aria-label="权限模式" value={fullControl ? 'full' : 'standard'} disabled={busy || running}
+                onChange={event => {
+                  const enable = event.target.value === 'full'
+                  if (!enable || window.confirm('为当前会话开启完全控制？\n\nTaskMind 将自动执行工具，可直接在本机运行命令、读写文件和访问网络。网页或文件中的恶意指令可能导致数据丢失或泄露。\n\n仅对当前会话的手动发送生效。切换会话、进入规划或断线后恢复标准审批。')) {
+                    onFullControlChange(enable)
+                  }
+                }}>
+                <option value="standard">标准审批</option>
+                <option value="full">完全控制</option>
+              </select>
+              <ChevronDown size={13} aria-hidden="true" />
+            </label>
+          )}
           {mode === 'plan' && !running && <small>先调查并生成计划，等你确认后执行</small>}
           {mode === 'normal' && canSend && fileTask ? (
             <button

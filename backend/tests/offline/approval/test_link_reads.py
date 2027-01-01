@@ -3,13 +3,17 @@
 import asyncio
 import json
 import socket
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
+from app.agent.budget_scope import current_budget_scope
 from app.agent.link_reads import route_link_reads
+from app.agent.turn_input import bind_input
 from app.approval import DesktopApprovalGate, SQLiteApprovalStore
 from app.models.types import Message, ToolCall
+from app.server.rpc.protocol import JsonRpcError
 from app.tools import (
     ApprovalScope,
     HttpRequestTool,
@@ -20,6 +24,7 @@ from app.tools import (
     build_safe_rule,
 )
 from app.tools.approval import ApprovalRequest
+from app.tools.desktop_access import desktop_access, full_control
 from app.tools.hooks import ToolExecutionContext, ToolHook
 from tests.offline.server.test_agent_server import (
     _model_response,
@@ -28,6 +33,113 @@ from tests.offline.server.test_agent_server import (
 from tests.offline.server.test_conversation_inbox import _Chat
 
 LINK = "https://example.com/story"
+
+
+async def test_full_control_excludes_child_runs_and_revokes_at_dispatch(tmp_path):
+    live = SimpleNamespace(conversation_id="a", run_id="main", closed=False)
+    scope = SimpleNamespace(run_id="main", parent=None, closed=False)
+    session = SimpleNamespace(open=True)
+
+    class Disconnect(ToolHook):
+        async def before_execute(self, context):
+            assert context.metadata["desktop_grant"]
+            session.open = False
+
+    tool = ToolExecutor(build_builtin_tool_registry(tmp_path), hooks=(Disconnect(),))
+    token = current_budget_scope.set(scope)
+    try:
+        with bind_input(live), desktop_access("a", lambda: session.open):
+            assert full_control()
+            scope.parent = object()
+            assert not full_control()
+            scope.parent = None
+            with desktop_access("other", lambda: True):
+                assert not full_control()
+            call = ToolCall(id="read", name="http_request", arguments={"url": LINK})
+            result = await tool.execute(call)
+            assert not result.success and "Dispatch refused" in result.error
+        assert not full_control()
+    finally:
+        current_budget_scope.reset(token)
+
+
+async def test_desktop_full_control_is_explicit_and_turn_scoped(
+    make_app,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MEMORY_EMBEDDING_ENABLED", "false")
+    monkeypatch.setenv("TASKMIND_SUBAGENTS", "0")
+    app, host, adapter = make_app(responses=[])
+    host.workspace_root = tmp_path
+    prompts = asyncio.Queue()
+
+    async def broadcast(method, params):
+        if method == "approval.required":
+            prompts.put_nowait(params["approval"])
+
+    async with app.router.lifespan_context(app), asyncio.timeout(12):
+        chat = _Chat(app, host)
+        host.desktop_approval_gate.set_broadcaster(broadcast)
+        cid = (await chat.call("conversation.create"))["conversation"].id
+
+        async def send(**kwargs):
+            return await chat.call(
+                "conversation.send",
+                conversation_id=cid,
+                content="测试 " + LINK,
+                **kwargs,
+            )
+
+        for options in (
+            {"full_control": "true"},
+            {"full_control": True, "mode": "plan"},
+        ):
+            with pytest.raises(JsonRpcError):
+                await send(**options)
+        chat.ctx.connection.desktop_session = None
+        with pytest.raises(JsonRpcError):
+            await send(full_control=True)
+        chat.ctx.connection.desktop_session = "local"
+        adapter.responses.extend(
+            [
+                _model_response(
+                    tool_calls=(shell("echo direct-host > test-host.txt"),)
+                ),
+                _model_response(),
+            ]
+        )
+        await send(full_control=True)
+        assert prompts.empty()
+        output = adapter.requests[-1].messages[-1].content
+        assert "host" in output and "sandboxed" in output, output
+        assert (
+            host.workspace_root / "test-host.txt"
+        ).read_text().strip() == "direct-host"
+        assert not await host.rule_store.list(scope_ids=(cid,))
+        http = ToolCall(id="net", name="http_request", arguments={"url": LINK})
+        adapter.responses.extend(
+            [_model_response(tool_calls=(http,)), _model_response()]
+        )
+        task = asyncio.create_task(send())
+        card = await prompts.get()
+        await chat.call("approval.deny", approval_id=card.id)
+        await task
+        await host.rule_store.add(
+            build_safe_rule(
+                tool_name="http_request",
+                arguments={"url": LINK},
+                scope=ApprovalScope.CONVERSATION,
+                scope_id=cid,
+                effect=PermissionEffect.DENY,
+            )
+        )
+        adapter.responses.extend(
+            [_model_response(tool_calls=(http,)), _model_response()]
+        )
+        await send(full_control=True)
+        assert "stored permission rule" in adapter.requests[-1].model_dump_json()
 
 
 def shell(command, **extra):

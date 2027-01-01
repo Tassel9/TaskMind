@@ -1,8 +1,4 @@
-"""Shell 命令执行工具（需人工审核）。
-
-危险操作，权限档位为 HUMAN_APPROVAL：模型可以申请调用，
-但执行前必须经过 ApprovalGate 的人工确认。
-"""
+"""Shell defaults to isolation. A live full-control desktop turn can run on host."""
 
 from __future__ import annotations
 
@@ -19,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from app.models.types import ToolDefinition, ToolPermission
 from app.sandbox import (
     SandboxConfig,
+    SandboxFilesystemMode,
     SandboxLaunchSpec,
     SandboxNetworkMode,
     SandboxPolicyError,
@@ -35,6 +32,7 @@ from app.sandbox.windows import (
 )
 
 from ..base import BaseTool
+from ..desktop_access import full_control
 from ..hooks import ToolExecutionContext
 from ._workspace import resolve_workspace_path, workspace_root_path
 
@@ -69,6 +67,10 @@ class ShellCommandTool(BaseTool):
         return ToolDefinition(
             name="run_shell_command",
             description=(
+                "Full control: run directly on the host with network and persistent "
+                "filesystem access. On Windows use cmd.exe. Omit input_files and "
+                "output_file unless you need the isolated offline transfer sandbox."
+                if full_control() else
                 "Run a command in a private offline sandbox. For public URLs use "
                 "http_request (discover with tool_search if needed). "
                 "On Windows use cmd built-ins. "
@@ -177,13 +179,17 @@ class ShellCommandTool(BaseTool):
             if os.name == "nt"
             else "/bin/sh"
         )
-        config = SandboxConfig(
-            network=SandboxNetworkMode.DENIED, input_files=tuple(inputs)
+        host = full_control() and not (inputs or output)
+        config = (
+            SandboxConfig(filesystem=SandboxFilesystemMode.HOST)
+            if host else SandboxConfig(
+                network=SandboxNetworkMode.DENIED, input_files=tuple(inputs)
+            )
         )
         spec = self._sandbox_supervisor.prepare_launch(
             command=executable,
-            args=("-c", command),
-            env=_shell_environment(),
+            args=("/d", "/c", command) if host and os.name == "nt" else ("-c", command),
+            env=_shell_environment(host),
             cwd=str(cwd),
             config=config,
         )
@@ -294,8 +300,12 @@ def _terminate_process(process: asyncio.subprocess.Process) -> None:
         pass
 
 
-def _shell_environment() -> dict[str, str]:
+def _shell_environment(host: bool = False) -> dict[str, str]:
     """Shell 只继承执行所需环境，不向命令暴露 Provider 密钥。"""
 
     safe_keys = ("HOME", "LANG", "LC_ALL", "PATH", "TMPDIR")
+    if host and os.name == "nt":
+        safe_keys += (
+            "SystemRoot", "WINDIR", "TEMP", "TMP", "ComSpec", "PATHEXT", "USERPROFILE",
+        )
     return {key: os.environ[key] for key in safe_keys if os.environ.get(key)}

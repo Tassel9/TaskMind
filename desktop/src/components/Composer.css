@@ -83,6 +83,10 @@
   background: var(--surface-hover);
   color: var(--text);
 }
+.composer__mode--full, .composer__mode--full:hover {
+  color: var(--danger, #c14429);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
 .composer__send {
   color: #fff;
   border: none;

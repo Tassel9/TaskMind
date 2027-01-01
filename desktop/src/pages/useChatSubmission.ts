@@ -1,5 +1,5 @@
 import { useIsMutating, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 
 import { createConversation, sendMessage, type ChatInput, type InboxAction } from '../api/conversations'
 import { modelKey, rememberModel, type ChatModel } from '../api/chatModel'
@@ -29,6 +29,7 @@ interface Submission {
   previousCount: number
   input?: ChatInput
   model?: ChatModel
+  fullControl?: boolean
 }
 
 // 恢复会生成新的运行 ID，同一运行的终态不能被迟到的进行中快照覆盖。
@@ -56,6 +57,13 @@ export function useChatSubmission(
   setDrafts: Dispatch<SetStateAction<Drafts>>,
 ) {
   const client = useQueryClient()
+  const connected = useEventsStore(state => state.connected)
+  // No storage, retries or queue entries carry this grant across sessions.
+  const [granted, setGranted] = useState<string | null>()
+  const fullControl = connected && granted === selectedId
+  useEffect(() => {
+    if (!connected || granted !== selectedId) setGranted(undefined)
+  }, [connected, selectedId, granted])
   const active = useRef<string | null | undefined>(selectedId)
   useEffect(() => {
     active.current = selectedId
@@ -87,7 +95,8 @@ export function useChatSubmission(
     mutationKey: sendKey,
     retry: false,
     gcTime: 0,
-    mutationFn: ({ id, content, mode, delivery, input, model }: Submission) => sendMessage(id, content, mode, delivery, input, model),
+    mutationFn: ({ id, content, mode, delivery, input, model, fullControl }: Submission) =>
+      sendMessage(id, content, mode, delivery, input, model, fullControl),
     onSuccess: (data, { id }) => {
       rememberRuns([data.run])
       // 旧的 run.list 快照可能仍在路上，不能覆盖刚返回的运行。
@@ -118,7 +127,10 @@ export function useChatSubmission(
         setDrafts(prev => ({ ...prev, '': { text: '', mode: 'normal' }, [conversation.id]: { text: '', mode: params.mode } }))
         client.setQueryData(['conversation', id], { conversation, messages: [] })
         // 用户已切走时仍发送已确认的原请求，但不夺回焦点。
-        if (active.current === null) onConversationChange(id)
+        if (active.current === null) {
+          if (params.fullControl) setGranted(current => current === null ? id : current)
+          onConversationChange(id)
+        }
         void client.invalidateQueries({ queryKey: ['conversations'] })
       } catch (cause) {
         failed('', params, cause)
@@ -128,5 +140,6 @@ export function useChatSubmission(
     await send.mutateAsync({ ...params, id })
   }
 
-  return { submit, pending, sending: selectedId ? !!pending : creating }
+  return { submit, pending, sending: selectedId ? !!pending : creating, fullControl,
+    setFullControl: (on: boolean) => setGranted(on ? selectedId : undefined) }
 }
