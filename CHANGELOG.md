@@ -18,6 +18,18 @@
 - Windows 隔离命令新增只读和可写副本、Python 与 Node.js 脚本。同一任务可从中间文件继续或分叉，并将多份结果打包为一个新 ZIP。审批卡展示脚本的注册表读取能力和恢复文件版本。
 - 修复 Windows 客户端内置 Python 的标准库以 ZIP 形式提供时，隔离脚本无法启动的问题。
 
+### 已知问题
+
+- Windows 隔离环境下，Node.js 脚本通过管道读取子进程的标准输出时可能超时。详情见 [#28](https://github.com/Tassel9/TaskMind/issues/28)。
+
+### 安装与校验
+
+从发布附件下载 Windows x64 安装包和 **SHA256SUMS.txt**。安装包未做代码签名，Windows 可能提示发布者未知。在下载目录打开 PowerShell，运行以下命令，核对结果与校验文件中的同名条目一致。升级前请退出 TaskMind，安装程序会保留会话和设置。
+
+~~~powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath .\TaskMind-Setup-0.2.0-x64.exe
+~~~
+
 ## [0.1.0] - 2026-12-31
 
 ### Windows x64 客户端
