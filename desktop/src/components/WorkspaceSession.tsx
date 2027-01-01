@@ -1,8 +1,7 @@
 import { QueryClient, QueryClientProvider, useIsMutating } from '@tanstack/react-query'
 import { Check, ChevronDown, FolderOpen, FolderPlus, SquareArrowOutUpRight } from 'lucide-react'
 import {
-  createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState,
-  type Dispatch, type ReactNode, type SetStateAction,
+  useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode,
 } from 'react'
 import type { Drafts } from '../pages/useChatSubmission'
 import { rpcClient } from '../rpc'
@@ -10,38 +9,14 @@ import { RpcMethods } from '../rpc/methods'
 import { resetWorkspaceEvents, useEventsStore } from '../stores/events'
 import { toast, useToastsStore } from '../stores/toasts'
 import { ChoicePopover } from './ChoicePopover'
+import {
+  ChatContext, DraftContext, WorkspaceContext, useWorkspace,
+  type ChatState, type DraftState, type Scope, type Workspace,
+} from './workspaceContext'
 
-interface Workspace {
-  root: string
-  default: string
-  recent: string[]
-  switchable: boolean
-  live_switch?: boolean
-  background?: string[]
-}
-interface Scope {
-  current: Workspace
-  select: (path: string) => Promise<void>
-}
-const Context = createContext<Scope | null>(null)
-export const useWorkspace = () => useContext(Context)
-type DraftState = [Drafts, Dispatch<SetStateAction<Drafts>>]
-const DraftContext = createContext<DraftState | null>(null)
-type ChatState = [string | null, Dispatch<SetStateAction<string | null>>]
-const ChatContext = createContext<ChatState | null>(null)
 const newCache = () => new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },
 })
-
-export function useWorkspaceDrafts(): DraftState {
-  const fallback = useState<Drafts>({})
-  return useContext(DraftContext) ?? fallback
-}
-
-export function useWorkspaceChat(): ChatState {
-  const fallback = useState<string | null>(null)
-  return useContext(ChatContext) ?? fallback
-}
 
 function DesktopSession({ children }: { children: ReactNode }) {
   const connected = useEventsStore(state => state.connected)
@@ -129,13 +104,13 @@ function DesktopSession({ children }: { children: ReactNode }) {
     ...previous, [root]: typeof change === 'function' ? change(previous[root] ?? {}) : change,
   }))]
   return <>
-    {current && <Context.Provider value={{ current, select }}>
+    {current && <WorkspaceContext.Provider value={{ current, select }}>
       <DraftContext.Provider value={drafts}>
         <ChatContext.Provider value={chat}>
           <QueryClientProvider key={root} client={cache}>{children}</QueryClientProvider>
         </ChatContext.Provider>
       </DraftContext.Provider>
-    </Context.Provider>}
+    </WorkspaceContext.Provider>}
     {current && pending && !problem && <div className="tm-workspace-progress" role="status">
       <span className="spinner" />正在切换工作区…
     </div>}
