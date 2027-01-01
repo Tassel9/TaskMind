@@ -103,6 +103,12 @@ class ApprovalRequest:
         ]
         if info is not None:
             mode = "隔离执行" if info.sandboxed else "在本机用户权限下执行"
+            if info.script_runtime:
+                lines.append(f"{info.script_runtime} · 受限注册表读取 registryRead")
+            for item in info.snapshot_inputs:
+                lines.append(
+                    f"恢复副本 {item.path} ({item.size} B, {item.sha256[:12]})"
+                )
             inputs = ", ".join(
                 f"{item.path} ({item.size} B, {item.sha256[:12]})"
                 for item in info.input_files

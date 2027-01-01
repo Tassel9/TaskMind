@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(slots=True, eq=False)
@@ -16,6 +16,9 @@ class RunScope:
     run_id: str | None = None
     committing: bool = False
     pause_requested: bool = False
+    sandbox_files: dict[str, tuple[tuple[str, bytes], ...]] = field(
+        default_factory=dict, repr=False
+    )
 
 
 current_run_scope: ContextVar[RunScope | None] = ContextVar(

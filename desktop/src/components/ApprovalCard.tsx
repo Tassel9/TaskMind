@@ -54,11 +54,17 @@ export function ExecutionDetails({ approval }: { approval: ApprovalRequest }): R
     <section className="approval-card__command" aria-label="执行信息">
       <strong>{info.sandboxed ? '隔离执行' : '在本机用户权限下执行'} · {info.backend}</strong>
       <div>{fileModes[info.filesystem] ?? info.filesystem} · {info.network === 'denied' ? '禁止联网' : '网络不受限'}</div>
+      {info.script_runtime && (
+        <div>{info.script_runtime} · 允许读取 Windows 为 registryRead 开放的注册表项</div>
+      )}
       <code>程序 {info.program} · SHA-256 {info.program_sha256.slice(0, 12)}</code>
       <code>工作区 {info.workspace}</code>
       <code>工作目录 {info.working_directory}</code>
       {info.sandboxed && (
         <>
+          {info.snapshot_inputs?.map((file) => (
+            <code key={file.path}>恢复副本 {file.path} · {file.size} B · SHA-256 {file.sha256.slice(0, 12)}</code>
+          ))}
           <div>点名输入 {info.input_files.length} 个</div>
           {info.input_files.map((file) => (
             <code key={file.path}>{file.path} · {file.size} B · SHA-256 {file.sha256.slice(0, 12)}</code>

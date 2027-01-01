@@ -350,6 +350,32 @@ def main():
             launch(home, host, stop, record)
 
 
+class Capability(c.Structure):
+    _fields_ = [("sid", P), ("attributes", DWORD)]
+
+
+def script_capabilities():
+    # Windows marks selected system registry entries for LPAC registryRead.
+    # Interpreters need these during DLL and Winsock initialization. No
+    # internet/private-network capability is requested. This single-use
+    # launcher retains the SID buffers until the process exits.
+    capabilities, groups = c.POINTER(P)(), c.POINTER(P)()
+    count, ngroups = DWORD(), DWORD()
+    derive = api(
+        c.WinDLL("kernelbase", use_last_error=True),
+        "DeriveCapabilitySidsFromName", w.BOOL, w.LPCWSTR, P, P, P, P,
+    )
+    checked(derive(
+        "registryRead", c.byref(groups), c.byref(ngroups),
+        c.byref(capabilities), c.byref(count),
+    ))
+    if not count.value:
+        raise OSError("script capability unavailable")
+    return (Capability * count.value)(
+        *(Capability(capabilities[i], 4) for i in range(count.value))
+    )
+
+
 def launch(home, host, stop, record):
     sid = P()
     hr = api(u, "DeriveAppContainerSidFromAppContainerName", w.LONG, w.LPCWSTR, P)(
@@ -359,6 +385,10 @@ def launch(home, host, stop, record):
         raise OSError(f"Cannot open sandbox identity: {hr:#x}")
     job = make_job()
     security = Security(sid=sid)
+    if Path(sys.argv[3]) in (home / "bin/python.exe", home / "bin/node.exe"):
+        caps = script_capabilities()
+        security.capabilities = c.addressof(caps)
+        security.count = len(caps)
     low_privilege = DWORD(1)
     handles = (P * 3)()
     current = P(-1)
