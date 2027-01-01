@@ -145,6 +145,7 @@ class ArtifactService:
         if managed_dir is None:
             managed_dir = self.workspace_root.parent / "artifacts"
         self.managed_dir = Path(managed_dir).expanduser().resolve()
+        self.export_lock = asyncio.Lock()
         self._broadcaster: Broadcaster | None = None
         self.dependencies: TaskDependencies | None = None
 
@@ -325,28 +326,42 @@ class ArtifactService:
     ) -> FileSnapshot:
         """Re-read managed bytes and check their digest against the receipt."""
 
+        if not artifact.source_path or not artifact.source_version:
+            raise ValueError("missing or invalid artifact source evidence")
+        snapshot = await asyncio.to_thread(
+            self.read_managed, artifact, max_content_bytes=max_content_bytes
+        )
+        return replace(snapshot, version=artifact.source_version)
+
+    def read_managed(
+        self,
+        artifact: Artifact,
+        *,
+        max_content_bytes: int = 0,
+        destination: BinaryIO | None = None,
+    ) -> FileSnapshot:
+        """Stream verified bytes, including legacy copies without source evidence."""
         if (
             artifact.kind is not ArtifactKind.FILE
             or not _ARTIFACT_ID_RE.fullmatch(artifact.id)
             or not artifact.filename
             or artifact.filename != _safe_filename(artifact.filename)
-            or not artifact.source_path
-            or not artifact.source_version
+            or (os.name == "nt" and ":" in artifact.filename)
         ):
             raise ValueError("missing or invalid artifact source evidence")
         path = self.managed_dir / artifact.id / artifact.filename
-        snapshot = await asyncio.to_thread(
-            _read_snapshot,
+        snapshot = _read_snapshot(
             path,
-            artifact.source_path,
+            artifact.source_path or artifact.filename,
             max_content_bytes=max_content_bytes,
+            destination=destination,
         )
         if (
             snapshot.size_bytes != artifact.size_bytes
             or snapshot.sha256 != artifact.sha256
         ):
             raise ArtifactDigestMismatch("managed artifact digest or size mismatch")
-        return replace(snapshot, version=artifact.source_version)
+        return snapshot
 
     async def file_path(self, artifact_id: str) -> Path | None:
         """file Artifact 的内部文件路径（调用方负责再次校验在 managed_dir 内）。"""

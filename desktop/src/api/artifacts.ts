@@ -2,7 +2,6 @@
 
 import { rpcClient } from '../rpc'
 import { RpcMethods } from '../rpc/methods'
-import { SERVER_URL } from './config'
 
 export type ArtifactKind = 'file' | 'url'
 
@@ -49,7 +48,15 @@ export async function getArtifact(id: string): Promise<Artifact> {
   return data.artifact
 }
 
-/** 下载地址只由 opaque artifact id 构造，绝不接收 storage_path。 */
-export function buildArtifactDownloadUrl(id: string): string {
-  return `${SERVER_URL}/artifacts/${encodeURIComponent(id)}/content`
+export type ArtifactPreview =
+  | { kind: 'markdown' | 'text' | 'extracted'; text: string; truncated: boolean }
+  | { kind: 'image'; format: 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp'; data: string }
+  | { kind: 'too_large' | 'unsupported' }
+
+export function previewArtifact(id: string, root: string): Promise<ArtifactPreview> {
+  return rpcClient.call(RpcMethods.artifactPreview, { id, workspace_root: root })
+}
+
+export function saveArtifact(id: string, root: string): Promise<{ path: string; created: boolean }> {
+  return rpcClient.call(RpcMethods.artifactSave, { id, workspace_root: root })
 }
