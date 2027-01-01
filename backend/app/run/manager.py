@@ -15,6 +15,7 @@ import asyncio
 import inspect
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -39,6 +40,13 @@ _STALE_RUN_ERROR = "process restarted; run did not reach a terminal state"
 _STALE_PENDING_ERROR = "process restarted; run never started"
 logger = logging.getLogger("taskmind.run.manager")
 RunFinalizer = Callable[[str], Awaitable[object] | object]
+
+
+@dataclass(slots=True)
+class RunResultSlot:
+    """Caller-owned result for one attempt. Read after wait(), never reused."""
+
+    value: AgentResult | None = None
 
 
 class RunManager:
@@ -69,7 +77,7 @@ class RunManager:
         # 进程内正在执行的 Run → asyncio.Task（用于 cancel / wait）。
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._scopes: dict[str, RunScope] = {}
-        # 会话内最近一次执行完成的 AgentResult（供 CLI 读取，不持久化）。
+        # Only direct start/recover callers using result(id) need this cache.
         self._last_results: dict[str, AgentResult] = {}
 
     # ------------------------------------------------------------------
@@ -199,6 +207,7 @@ class RunManager:
         history: tuple[Any, ...] = (),
         summary_state: ConversationSummaryState | None = None,
         event_handler: AgentEventHandler | None = None,
+        result_slot: RunResultSlot | None = None,
         recovery_run_id: str | None = None,
         recovered_from_run_id: str | None = None,
         source: str | None = None,
@@ -213,6 +222,9 @@ class RunManager:
         Run 生命周期：PENDING → RUNNING →（执行结束后）COMPLETED / FAILED /
         CANCELLED / INTERRUPTED。调用方通过 ``wait()`` 等待完成，或通过
         ``cancel()`` 主动取消。
+
+        传入本次调用专用的 ``result_slot`` 时，完整结果由调用方持有，
+        等待完成后读取。省略时保留 ``result(run_id)`` 查询方式。
 
         ``source / source_id / scheduled_for / triggered_at`` 是触发来源
         provenance（如 automation_id），随 Run 一起持久化；``mode`` 是本次
@@ -258,6 +270,7 @@ class RunManager:
                     history=history,
                     summary_state=summary_state,
                     event_handler=event_handler,
+                    result_slot=result_slot,
                     recovery_run_id=recovery_run_id,
                     mode=mode,
                     delivery_requirement=delivery_requirement,
@@ -512,6 +525,7 @@ class RunManager:
         history: tuple[Any, ...] = (),
         summary_state: ConversationSummaryState | None = None,
         event_handler: AgentEventHandler | None = None,
+        result_slot: RunResultSlot | None = None,
     ) -> tuple[str, asyncio.Task[None]]:
         """恢复一个 INTERRUPTED Run。
 
@@ -541,6 +555,7 @@ class RunManager:
             history=history,
             summary_state=summary_state,
             event_handler=event_handler,
+            result_slot=result_slot,
             recovery_run_id=run_id,
             recovered_from_run_id=run_id,
             # 恢复后的新 Run 沿用旧 Run 的执行模式。
@@ -560,6 +575,7 @@ class RunManager:
         history: tuple[Any, ...],
         summary_state: ConversationSummaryState | None,
         event_handler: AgentEventHandler | None,
+        result_slot: RunResultSlot | None,
         recovery_run_id: str | None,
         mode: AgentMode,
         delivery_requirement: DeliveryRequirement | None,
@@ -635,7 +651,12 @@ class RunManager:
                     error="agent produced no result",
                 )
                 return
-            self._last_results[run_id] = result
+            # A conversation consumes its own result, including failed attempts.
+            # If the waiter goes away, no process-wide entry outlives the task.
+            if result_slot is None:
+                self._last_results[run_id] = result
+            else:
+                result_slot.value = result
             if result.ok:
                 await self._run_store.mark_completed(
                     run_id,
@@ -665,4 +686,4 @@ class RunManager:
                     ready.set_result(False)
 
 
-__all__ = ["RunManager"]
+__all__ = ["RunManager", "RunResultSlot"]

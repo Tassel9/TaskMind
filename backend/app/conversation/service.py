@@ -36,6 +36,7 @@ from app.memory.preferences import mandate
 from app.memory.preferences.diagnostics import note
 from app.memory.preferences.service import current_turn
 from app.models.types import AgentMode, Message, MessageRole
+from app.run.manager import RunResultSlot
 from app.run.models import RunStatus
 from app.trace import SQLiteTraceEventHandler, SQLiteTraceStore
 from app.verification import DeliveryRequirement
@@ -241,6 +242,7 @@ class ConversationService:
 
         # 3) 启动 Run（携带 provenance + mode）并等待完成。
         # The run task inherits this binding. Reset it before other callbacks.
+        output = RunResultSlot()
         with decision_context.bind(task):
             run_id, _ = await self._run_manager.start(
                 content,
@@ -248,6 +250,7 @@ class ConversationService:
                 history=history,
                 summary_state=summary_state,
                 event_handler=handler,
+                result_slot=output,
                 source=trigger.source.value,
                 source_id=trigger.automation_id,
                 scheduled_for=trigger.scheduled_for,
@@ -271,7 +274,7 @@ class ConversationService:
             except (ValueError, KeyError):
                 pass
             raise
-        result = self._run_manager.result(run_id)
+        result = output.value
         if task and result is not None:
             task.observe(result.content or "", result.ok)
         if result is None:
@@ -432,11 +435,13 @@ class ConversationService:
         )
 
         # 3) 由 RunManager 启动恢复后的新 Run 并等待完成。
+        output = RunResultSlot()
         new_run_id, _ = await self._run_manager.recover(
             run_id,
             history=history,
             summary_state=summary_state,
             event_handler=handler,
+            result_slot=output,
         )
         if channel:
             channel.started(new_run_id)
@@ -451,7 +456,7 @@ class ConversationService:
             except (ValueError, KeyError):
                 pass
             raise
-        result = self._run_manager.result(new_run_id)
+        result = output.value
         if result is None:
             result = await self._stopped_result(
                 recovered_run, conversation_id, handler, history,

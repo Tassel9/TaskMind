@@ -708,6 +708,8 @@ def test_run_recover_keeps_old_interrupted(make_app) -> None:
             assert result["recovered_from_run_id"] == old_run_id
             new_run_id = result["run"]["id"]
             assert new_run_id != old_run_id
+            assert application.run_manager.result(new_run_id) is None
+            assert result["result"]["messages"]
             assert result["run"]["status"] == "completed"
 
             old = _require_result(

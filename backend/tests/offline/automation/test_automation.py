@@ -917,6 +917,7 @@ class _IntegrationRunManager:
         history=(),
         summary_state=None,
         event_handler=None,
+        result_slot,
         recovery_run_id=None,
         source=None,
         source_id=None,
@@ -925,6 +926,7 @@ class _IntegrationRunManager:
         mode=None,
     ) -> tuple[str, None]:
         self.started.append(user_message)
+        result_slot.value = self._result
         return "run-auto", None
 
     async def wait(self, run_id: str):
@@ -933,9 +935,6 @@ class _IntegrationRunManager:
             stop_reason="final_answer",
             status=SimpleNamespace(value="completed"),
         )
-
-    def result(self, run_id: str):
-        return self._result
 
     async def get_run(self, run_id: str):
         return None
