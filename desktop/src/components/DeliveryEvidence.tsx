@@ -1,6 +1,7 @@
 import type { VerificationReport, VerificationStatus } from '../api/types'
 import { deliveryLabel } from '../agent/turnPresentation'
-import { buildArtifactDownloadUrl, type Artifact } from '../api/artifacts'
+import type { Artifact } from '../api/artifacts'
+import { ArtifactActions } from './ArtifactLayout'
 import ResultCard from './ResultCard'
 import { Icon } from './Icon'
 import './ConversationTurn.css'
@@ -63,9 +64,9 @@ function VerificationCard({ report }: { report: VerificationReport }): React.JSX
         )}
       </details>
       {verified && report.artifact_id && (
-        <a href={buildArtifactDownloadUrl(report.artifact_id)} download>
-          <Icon name="download" size={15} />下载已核实副本
-        </a>
+        <div className="tm-proof-actions">
+          <ArtifactActions id={report.artifact_id} name={report.path || '已核实副本'} verified />
+        </div>
       )}
     </section>
   )

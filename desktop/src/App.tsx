@@ -17,6 +17,7 @@ import { createDesktopNotificationController } from './notifications/desktop'
 import { startMandateDelivery } from './notifications/mandates'
 import { mandateKey, openMandate, type ReminderLink } from './api/mandates'
 import ConversationList from './components/ConversationList'
+import { ArtifactLayout } from './components/ArtifactLayout'
 import Sidebar from './components/Sidebar'
 import { ToastViewport } from './components/ToastViewport'
 import ApprovalsPage from './pages/ApprovalsPage'
@@ -238,7 +239,7 @@ function WorkspacePage(): React.JSX.Element {
           onRetry={conversations.isError ? () => void conversations.refetch() : undefined}
         />
       </Sidebar>
-      <div className="workspace-main">
+      <ArtifactLayout scope={page + '/' + (selectedRunId ?? selectedConversationId ?? '')}>
         {!sidebarOpen && page !== 'chat' && (
           <div className="workspace-toolbar">
             <button type="button" aria-label="展开侧栏" onClick={toggleSidebar} title="展开侧栏">
@@ -287,7 +288,7 @@ function WorkspacePage(): React.JSX.Element {
         {page === 'computer' && <ComputerPage />}
         {page === 'memory' && <MemoryPage />}
         {page === 'settings' && <SettingsPage initialSection={settingsSection} />}
-      </div>
+      </ArtifactLayout>
       <ToastViewport />
     </div>
   )

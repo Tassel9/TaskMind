@@ -7,8 +7,8 @@ FastAPI 不是业务架构，只负责：
 - ``GET /health``（供 Electron / 开发环境判断 Host 是否启动）
 - ``GET /computer/screenshots/{observation_id}.png``（只读 media transport，
   不是业务 API：供 Desktop Computer View 读取本地截图）
-- ``GET /artifacts/{artifact_id}/content``（只读 media transport：供 Desktop
-  下载 / 打开 Agent 发布的 file Artifact）
+- ``GET /artifacts/{artifact_id}/content``（兼容旧客户端的只读文件下载。
+  桌面主窗口通过 artifact.preview 和 artifact.save 预览和保存文件）
 
 Renderer 的正常业务全部走 ``WS /rpc``（JSON-RPC 2.0，一条连接双向通信），
 不再使用 REST CRUD。
