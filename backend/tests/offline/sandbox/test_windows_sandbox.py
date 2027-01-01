@@ -170,25 +170,27 @@ def test_native_grants_match_icacls_including_inheritance(tmp_path, access):
             sd, 1, flags
         )
 
+    def canonical(value):
+        # Windows Server may duplicate pre-existing host grants and put
+        # inherited allows in different orders. Only compare as an unordered
+        # collection for allow-only DACLs. Keep all sandbox flags and labels.
+        dacl, label = value.split("S:", 1)
+        prefix, *entries = dacl.split("(")
+        if not all(entry.startswith("A;") for entry in entries):
+            return value
+        for principal in ("SY", "BA", "OW"):
+            for flags in ("OICI", ""):
+                inherited = f"A;{flags}ID;FA;;;{principal})"
+                if inherited in entries:
+                    explicit = f"A;{flags};FA;;;{principal})"
+                    entries = [e for e in entries if e not in (inherited, explicit)]
+                    entries.append(inherited)
+        return prefix, sorted(entries), label
+
     for name in (".", "sub", "sub/old", "sub/new"):
         reference = descriptor(baseline / name)
         actual = descriptor(candidate / name)
-        # Some icacls versions duplicate the existing inherited SYSTEM,
-        # administrators and owner grants as explicit grants. Only remove
-        # such a copy when both trees retain the matching inherited grant.
-        # On existing descendants either API can produce this duplication.
-        for principal in ("SY", "BA", "OW"):
-            for flags in ("OICI", ""):
-                inherited = f"(A;{flags}ID;FA;;;{principal})"
-                explicit = f"(A;{flags};FA;;;{principal})"
-                if inherited in reference and inherited in actual:
-                    reference = reference.replace(explicit, "")
-                    actual = actual.replace(explicit, "")
-                    for _ in range(reference.count(inherited) - 1):
-                        reference = reference.replace(inherited, "", 1)
-                    for _ in range(actual.count(inherited) - 1):
-                        actual = actual.replace(inherited, "", 1)
-        assert actual == reference
+        assert canonical(actual) == canonical(reference)
 
 
 def test_cumulative_writes_stop_job_even_if_child_exits_zero(tmp_path, probe):
