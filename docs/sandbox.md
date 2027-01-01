@@ -9,6 +9,25 @@ Windows 下，TaskMind 通过内置的 [Windows 启动器](../backend/app/sandbo
 - stdio MCP 支持无网络、无需自定义环境变量的独立原生 exe。发现阶段不加载用户输入。每次授权调用都启动独立会话，重新复制输入，结束后释放目录和身份，MCP 文件不自动回写。对运行库、子进程或外部网络有依赖的服务可能无法启动。系统拒绝不支持的策略，保留原有配置中的显式 host 选项。
 - 文件工具、HTTP 与桌面操作仍由各自的授权和校验流程管理。此处的隔离仅覆盖上述进程。其他平台缺少执行后端时继续拒绝隔离请求。
 
+## 脚本、文件快照和打包
+
+在 Windows 使用 `run_shell_command`。省略新增参数沿用原有行为。选择 `runtime`、`access`、快照或打包选项会要求隔离执行，无法启用时拒绝调用。
+
+- `access=read_only` 让命令只读点名文件副本，临时缓存仍可写，不能导出或保存快照。默认 `workspace_write` 允许修改本次副本，源文件保持不变。
+- `runtime=cmd` 使用系统内建命令。`python` 使用 Host 基础安装内的 Python 和精简标准库，可使用 csv 和 json，不加载用户目录或第三方包。`node` 使用 Program Files 下 nodejs 目录中的 node.exe，禁止原生扩展。两者都把 command 解释为内联代码，最长 16 KiB。解释器和支持文件会复制到只读目录。受限脚本增加 Windows registryRead 能力，可读取系统为该能力开放的注册表项。网络仍受限，脚本启动失败不会切换到宿主。
+- `save_files` 保存本次成功执行后点名的常规文件，返回 `snapshot.id`、文件大小和摘要。下一步用 `resume_snapshot` 取独立副本。对同一 ID 多次取副本即可并行试验或退回旧版本。副本和新输入合计最多 32 份、8 MiB，路径不可重复。每个运行尝试保留最多 16 份快照、合计 32 MiB，存在内存中，结束、暂停退出或重启后释放，子任务不能直接使用。进程和内存状态不会恢复。
+- 保存中间文件时省略 output_file。交付多份结果时，使用 `bundle_files` 和一个新的 .zip 输出路径。宿主在进程退出后核验全部指定文件，再一次性导入压缩包，包含目录信息和 ZIP 头的成品上限为 8 MiB。任一输入缺失或取消都会阻止导入。原有目标不会覆盖。
+
+下面两次调用在同一任务中执行。第二次把占位符替换为第一次返回的 snapshot.id。路径使用工作区相对路径及正斜杠。
+
+```json
+{"runtime":"python","command":"import csv, json; rows=list(csv.reader(open('data.csv', encoding='utf-8'))); open('count.json','w').write(json.dumps({'rows':len(rows)}))","input_files":["data.csv"],"save_files":["count.json"]}
+```
+
+```json
+{"runtime":"cmd","command":"type count.json > report.txt","resume_snapshot":"<snapshot.id>","bundle_files":["count.json","report.txt"],"output_file":"report.zip"}
+```
+
 ## 添加 MCP 服务
 
 1. 在桌面扩展设置中选择本地独立可执行文件。Windows 新建隔离服务时默认断网，无文件需求选择 none。有输入时指定工作区相对路径，优先使用 read_only。最多 32 项，合计不超过 8 MiB。workspace_write 允许改动本次快照，改动随进程退出丢弃。

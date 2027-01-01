@@ -73,6 +73,9 @@ class SandboxLaunchSpec(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     backend: str
     sandboxed: bool
+    script_runtime: str = ""
+    python_image: str = ""
+    snapshot_id: str = ""
 
 
 __all__ = [

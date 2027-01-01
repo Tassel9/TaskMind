@@ -41,6 +41,21 @@ const execution: ExecutionInfo = {
 afterEach(cleanup)
 
 describe('ApprovalCard', () => {
+  it('列出脚本的注册表读取能力与本次恢复的文件版本', () => {
+    const info = {
+      ...execution, script_runtime: 'python',
+      snapshot_inputs: [{ path: 'part.csv', size: 42, sha256: 'abc123' }],
+    }
+    render(
+      <ApprovalCard
+        approval={{ ...approval, tool_name: 'run_shell_command', execution_info: info }}
+        onApprove={vi.fn()} onDeny={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/python · .*registryRead/)).toBeTruthy()
+    expect(screen.getByText(/恢复副本 part.csv · 42 B · SHA-256 abc123/)).toBeTruthy()
+  })
+
   it('显示隔离进程的实际文件范围，并区分单次和会话授权', () => {
     const onApprove = vi.fn()
     render(

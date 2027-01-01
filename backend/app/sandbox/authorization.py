@@ -47,6 +47,8 @@ class ExecutionInfo(BaseModel):
     launch_sha256: str
     arguments_sha256: str
     configuration_sha256: str
+    script_runtime: str = ""
+    snapshot_inputs: tuple[InputVersion, ...] = ()
 
     @property
     def signature(self) -> str:
@@ -106,8 +108,18 @@ def describe_execution(
     # actually stages, while also binding the entire compiled launch spec.
     program = Path(spec.args[5] if spec.backend == BACKEND else spec.command)
     directory = workspace / spec.args[4] if spec.backend == BACKEND else Path(spec.cwd)
+    restored = ()
+    if spec.snapshot_id:
+        from .snapshots import load, manifest
+
+        restored = tuple(
+            InputVersion(**entry)
+            for entry in manifest(load(workspace, spec.snapshot_id))
+        )
     return ExecutionInfo(
         policy_version=POLICY_VERSION,
+        script_runtime=spec.script_runtime,
+        snapshot_inputs=restored,
         workspace=str(workspace),
         working_directory=str(directory),
         program=str(program),
