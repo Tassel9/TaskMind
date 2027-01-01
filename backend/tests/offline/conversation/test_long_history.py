@@ -172,3 +172,45 @@ async def test_compact_connection_never_mutates_legacy_or_internal_results():
             assert ("messages" in wire) == bool(i)
             assert wire["final_message"]["content"] == "answer 1"
     assert event.result.messages == result.messages == pair(1)
+
+
+async def test_snapshot_batch_preserves_order_fields_and_independent_values(store):
+    empty = (await store.create()).id
+    assert (await store.snapshot(empty)).messages == ()
+    with pytest.raises(KeyError):
+        await store.snapshot("unknown")
+    calls = (
+        ToolCall(id="a", name="lookup", arguments={"data": [1, False, None, "中文"]}),
+        ToolCall(id="b", name="raw", arguments='{"literal":"\\n"}'),
+    )
+    rows = (
+        Message(role="system", content="rules"),
+        *(m for i in range(1000) for m in pair(i)),
+        Message(role="user", content='引号"、换行\n、空字符\x00和🧪'),
+        Message(role="assistant", tool_calls=calls, reasoning="reason"),
+        Message(role="tool", name="lookup", tool_call_id="a", content=None),
+        Message(role="tool", tool_call_id="b", content=""),
+        Message(role="assistant", name="source", content="done"),
+    )
+    cid = (await store.create(messages=rows)).id
+    await store.create(messages=pair("another"))
+    state = await store.snapshot(cid)
+    assert state.messages == rows
+    assert state.revision == str((await ids(store, cid))[-1])
+    state.messages[-4].tool_calls[0].arguments["data"].append(2)
+    assert (await store.load_with_reply(cid))[0] == rows
+    assert (await store.snapshot(empty)).messages == ()
+
+
+async def test_snapshot_batch_still_validates_nested_tool_calls(store):
+    from pydantic import ValidationError
+
+    cid = (await store.create(messages=pair(1))).id
+    async with store._connect() as db:
+        await db.execute(
+            "UPDATE messages SET tool_calls_json=? WHERE conversation_id=?",
+            ('[{"name":"missing-id"}]', cid),
+        )
+        await db.commit()
+    with pytest.raises(ValidationError):
+        await store.snapshot(cid)

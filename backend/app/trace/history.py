@@ -5,13 +5,10 @@ from __future__ import annotations
 import json
 
 import aiosqlite
-from pydantic import TypeAdapter
 
 from app.agent.events import AgentEvent
+from app.conversation.message_batch import MESSAGE_BATCH, decode_messages
 from app.conversation.store import Transcript
-from app.models.types import Message
-
-_MESSAGES = TypeAdapter(list[Message])
 
 # A generation starts at sequence zero. Its AUTOINCREMENT IDs are immutable,
 # but can be interleaved with IDs from other conversations. On a rewrite keep
@@ -95,7 +92,7 @@ async def split_event(
     )
 
 
-async def read_prefix(db: aiosqlite.Connection, row: aiosqlite.Row) -> str:
+async def read_prefix(db: aiosqlite.Connection, row: aiosqlite.Row) -> bytes:
     """Fetch a single ordered JSON array in the same snapshot as its event.
 
     Aggregate in the SQLite worker, avoiding one Python Row, JSON decode and
@@ -105,11 +102,7 @@ async def read_prefix(db: aiosqlite.Connection, row: aiosqlite.Row) -> str:
     bounds = (row["conversation_id"], row["first_id"], row["last_id"])
     for table in ("messages", "trace_archive"):
         (batch,) = await db.execute_fetchall(
-            f"""SELECT COUNT(*), json_group_array(json_object(
-                    'role', role, 'content', content, 'name', name,
-                    'tool_call_id', tool_call_id, 'tool_calls', json(tool_calls_json),
-                    'reasoning', reasoning
-                )) FROM (
+            f"""SELECT COUNT(*), {MESSAGE_BATCH} FROM (
                     SELECT role, content, name, tool_call_id, tool_calls_json, reasoning
                     FROM {table}
                     WHERE conversation_id=? AND id BETWEEN ? AND ?
@@ -123,7 +116,7 @@ async def read_prefix(db: aiosqlite.Connection, row: aiosqlite.Row) -> str:
 
 
 def restore_event(
-    row: aiosqlite.Row, prefix: tuple[str, str] | None,
+    row: aiosqlite.Row, prefix: tuple[str, bytes] | None,
 ) -> AgentEvent:
     if prefix is None:
         return AgentEvent.model_validate_json(row["payload_json"])
@@ -131,6 +124,6 @@ def restore_event(
     cid, messages = prefix
     if data["conversation_id"] != cid:
         raise ValueError("Trace 会话与历史引用不一致")
-    data["result"]["messages"][:0] = _MESSAGES.validate_json(messages)
+    data["result"]["messages"][:0] = decode_messages(messages)
     # Revalidate and redact the assembled result exactly like an inline event.
     return AgentEvent.model_validate(data)

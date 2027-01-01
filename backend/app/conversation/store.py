@@ -17,6 +17,7 @@ from app.models.types import Message, MessageRole, ToolCall
 from app.paths import BACKEND_HOME
 
 from .inputs import InboxItem
+from .message_batch import MESSAGE_BATCH, decode_messages
 from .models import Conversation, ConversationMessageRecord
 
 DEFAULT_DATABASE_PATH = (
@@ -241,17 +242,16 @@ class SQLiteConversationStore:
                 raise KeyError(f"会话不存在：{conversation_id}")
             revision = await _revision(database, conversation_id)
             receipt = await _feedback(database, conversation_id, owner)
-            cursor = await database.execute(
-                """
-                SELECT role, content, name, tool_call_id, tool_calls_json, reasoning
-                FROM messages
-                WHERE conversation_id = ?
-                ORDER BY sequence ASC
-                """,
+            # The worker aggregates in sequence order in this same snapshot.
+            # Release the read transaction before constructing Python models.
+            (batch,) = await database.execute_fetchall(
+                f"""SELECT {MESSAGE_BATCH} FROM (
+                    SELECT role, content, name, tool_call_id, tool_calls_json, reasoning
+                    FROM messages WHERE conversation_id=? ORDER BY sequence
+                )""",
                 (conversation_id,),
             )
-            rows = await cursor.fetchall()
-        messages = tuple(_message_from_row(row) for row in rows)
+        messages = decode_messages(batch[0])
         state = Transcript(conversation_id, messages, revision, self.database_path)
         return state, receipt
 
