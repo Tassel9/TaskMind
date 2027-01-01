@@ -7,11 +7,14 @@ import os
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.conversation.store import DEFAULT_DATABASE_PATH
 from app.skill_learning.config import SkillLearningSettings
 from app.tools.builtin._workspace import workspace_root_path
+
+if TYPE_CHECKING:
+    from .workspace_host import WorkspaceHost
 
 
 class WorkspaceCatalog:
@@ -22,6 +25,7 @@ class WorkspaceCatalog:
         self.root = self.default
         self.recent: list[Path] = []
         self.pending = False
+        self.host: WorkspaceHost | None = None
         self._restore()
 
     def _restore(self) -> None:
@@ -31,7 +35,8 @@ class WorkspaceCatalog:
             return
         if not isinstance(values, list):
             return
-        for i, entry in enumerate(values[:10]):
+        seen = set()
+        for i, entry in enumerate(values):
             try:
                 root = self.validate(entry)
             except (OSError, ValueError):
@@ -39,7 +44,8 @@ class WorkspaceCatalog:
             # A missing project never silently selects the next recent folder.
             if i == 0:
                 self.root = root
-            if root != self.default and root not in self.recent:
+            if (root != self.default or root != self.root) and root not in seen:
+                seen.add(root)
                 self.recent.append(root)
 
     def validate(self, path: object) -> Path:
@@ -70,10 +76,12 @@ class WorkspaceCatalog:
             "root": str(self.root),
             "default": str(self.default),
             "recent": [str(p) for p in self.recent],
+            "live_switch": self.host is not None,
+            "background": self.host.background() if self.host else [],
         }
 
     def remember(self, root: Path) -> None:
-        paths = list(dict.fromkeys([root, *self.recent]))[:10]
+        paths = list(dict.fromkeys([root, self.root, *self.recent]))
         self.index.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(
             dir=self.index.parent, delete=False, mode="w", encoding="utf-8",
@@ -84,14 +92,17 @@ class WorkspaceCatalog:
         finally:
             Path(tmp.name).unlink(missing_ok=True)
 
-    def application_kwargs(self) -> dict[str, Any]:
+        self.recent = [p for p in paths if p != self.default or p != root]
+
+    def application_kwargs(self, root: Path | None = None) -> dict[str, Any]:
         """Never load project code, credentials or runtime state from this folder."""
-        if self.root == self.default:
+        root = root or self.root
+        if root == self.default:
             return {"workspace_root": self.default, "database": self.base}
-        key = sha256(os.path.normcase(str(self.root)).encode()).hexdigest()[:32]
+        key = sha256(os.path.normcase(str(root)).encode()).hexdigest()[:32]
         home = self.base.parent / (self.base.name + ".workspaces") / key
         return {
-            "workspace_root": self.root,
+            "workspace_root": root,
             "database": home / "taskmind.db",
             "tasks_dir": home / "tasks",
             "memory_dir": home / "memory",

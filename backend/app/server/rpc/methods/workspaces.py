@@ -1,4 +1,4 @@
-"""Switch the local desktop at a quiescent boundary, before rebuilding the Host."""
+"""Switch the verified desktop to a separate workspace application."""
 
 from __future__ import annotations
 
@@ -26,14 +26,16 @@ def register(dispatcher: RpcDispatcher, catalog: WorkspaceCatalog | None) -> Non
         }
         return {
             **info,
-            "switchable": bool(catalog and ctx.application.host_restart_callback),
+            "switchable": bool(
+                catalog and (catalog.host or ctx.application.host_restart_callback)
+            ),
         }
 
     async def switch(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
         _require_desktop(ctx)
         app = ctx.application
         restart = app.host_restart_callback
-        if not catalog or not restart:
+        if not catalog or not (catalog.host or restart):
             raise JsonRpcError(INVALID_STATE, "当前服务不支持切换工作区。")
         if params.get("current") != str(catalog.root) or catalog.pending:
             raise JsonRpcError(INVALID_STATE, "工作区已变更，重新连接后再试。")
@@ -43,6 +45,15 @@ def register(dispatcher: RpcDispatcher, catalog: WorkspaceCatalog | None) -> Non
             raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, str(exc)) from exc
         if target == catalog.root:
             return {"root": str(target), "switching": False}
+        if catalog.host:
+            catalog.pending = True
+            try:
+                await catalog.host.select(target, ctx.connection)
+                return {
+                    **catalog.describe(), "switchable": True, "switching": False,
+                }
+            finally:
+                catalog.pending = False
         if (
             app.run_manager.active_run_ids
             or app.conversation_service.inboxes.busy

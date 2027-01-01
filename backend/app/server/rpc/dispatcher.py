@@ -35,6 +35,7 @@ class RpcContext:
     ) -> None:
         self.application = application
         self.connection = connection
+        self.hub = getattr(connection, "hub", None)
 
 
 class RpcDispatcher:
@@ -74,7 +75,19 @@ class RpcDispatcher:
                 f"Method not found: {method}",
             )
         if self._catalog and self._catalog.pending:
+            if self._catalog.host:
+                raise JsonRpcError(INVALID_STATE, "正在切换工作区，请稍后再试。")
             raise JsonRpcError(INVALID_STATE, "正在切换工作区，请等待重连。")
+        if self._catalog and self._catalog.host:
+            if ctx.application is not self._catalog.host.current:
+                raise JsonRpcError(INVALID_STATE, "工作区已变更，请重新连接。")
+            if method == "system.restart" and self._catalog.host.background():
+                raise JsonRpcError(
+                    INVALID_STATE, "其他工作区有任务进行中，请稍后重启。"
+                )
+        host = self._catalog.host if self._catalog else None
+        if host and method != "workspace.switch":
+            host.requests[ctx.application] += 1
         self.in_flight += 1
         try:
             return await handler(params, ctx)
@@ -88,6 +101,10 @@ class RpcDispatcher:
             ) from exc
         finally:
             self.in_flight -= 1
+            if host and method != "workspace.switch":
+                host.requests[ctx.application] -= 1
+                if not host.requests[ctx.application]:
+                    del host.requests[ctx.application]
 
 
 def rpc_method(name: str) -> Callable[[Handler], Handler]:

@@ -26,7 +26,6 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import FileResponse
 
 from app.application import Application
-from app.models.basalt import discover_basalt
 from app.paths import MANAGED_DESKTOP
 
 from .desktop_session import verified_session
@@ -39,6 +38,7 @@ from .rpc import (
 )
 from .rpc.methods import approvals
 from .version import __version__
+from .workspace_host import WorkspaceHost, start_workspace
 from .workspaces import WorkspaceCatalog
 
 logger = logging.getLogger("taskmind.server")
@@ -140,6 +140,7 @@ def create_app(
     *,
     restart_callback: Callable[[], None] | None = None,
     workspaces: WorkspaceCatalog | None = None,
+    workspace_factory: Callable[[Path], Application] | None = None,
     discover_local: bool = False,
 ) -> FastAPI:
     """构造 TaskMind Host 应用。
@@ -168,28 +169,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        await application.start()
-        # Async Approval：把 WebSocket hub 注入审批门作为通知广播器
-        # （approval.required / approval.resolved）。
-        approval_gate = application.desktop_approval_gate
-        if approval_gate is not None:
-            approval_gate.set_broadcaster(hub.broadcast)
-        artifact_service = application.artifact_service
-        if artifact_service is not None:
-            artifact_service.set_broadcaster(hub.broadcast)
-        logger.info(
-            "TaskMind Host started · provider=%s · model=%s",
-            application.provider,
-            application.model,
-        )
         try:
-            if discover_local:
-                await discover_basalt(
-                    application.registry, application.model_capabilities,
-                )
+            await start_workspace(application, hub, discover_local)
             yield
         finally:
-            await application.close()
+            if workspaces and workspaces.host:
+                await workspaces.host.close()
+            else:
+                await application.close()
             logger.info("TaskMind Host stopped")
 
     app = FastAPI(
@@ -201,6 +188,10 @@ def create_app(
     app.state.hub = hub
     app.state.dispatcher = dispatcher
     app.state.desktop_token = None
+    if workspaces and workspace_factory:
+        workspaces.host = WorkspaceHost(
+            app, workspaces, workspace_factory, discover_local
+        )
 
     @app.get("/health")
     async def health(request: Request) -> dict[str, object]:
@@ -226,6 +217,7 @@ def create_app(
 
     @app.websocket("/rpc")
     async def rpc_endpoint(websocket: WebSocket) -> None:
+        active = app.state.application
         token = app.state.desktop_token
         session = verified_session(websocket, token)
         methods = dispatcher
@@ -239,14 +231,17 @@ def create_app(
             await websocket.close(code=1008)
             return
         await websocket.accept()
+        if active is not app.state.application:
+            await websocket.close(code=1012)
+            return
         connection = RpcConnection(
-            websocket, methods, application, hub, desktop_session=session,
+            websocket, methods, active, app.state.hub, desktop_session=session,
         )
-        await hub.register(connection)
+        await connection.hub.register(connection)
         try:
             await connection.run()
         finally:
-            await hub.unregister(connection)
+            await connection.hub.unregister(connection)
 
     return app
 

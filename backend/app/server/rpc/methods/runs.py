@@ -71,7 +71,7 @@ async def run_cancel(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
     if run.conversation_id and updated.status is RunStatus.CANCELLED:
         box = application.conversation_service.inboxes.get(run.conversation_id)
         await box.stopped(run_id)
-    await ctx.connection.hub.broadcast(
+    await ctx.hub.broadcast(
         "run.status",
         {"run_id": run_id, "status": updated.status.value},
     )
@@ -94,7 +94,7 @@ async def run_interrupt(params: dict[str, Any], ctx: RpcContext) -> dict[str, An
     if run.conversation_id and updated.status is RunStatus.INTERRUPTED:
         box = application.conversation_service.inboxes.get(run.conversation_id)
         await box.stopped(run_id)
-    await ctx.connection.hub.broadcast(
+    await ctx.hub.broadcast(
         "run.status",
         {"run_id": run_id, "status": updated.status.value},
     )

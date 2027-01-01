@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
 import { useEventsStore } from './stores/events'
@@ -13,6 +13,7 @@ vi.mock('./rpc', () => ({
 
 const home = 'D:\\work'
 const other = 'D:\\研究'
+const paths = [other, 'D:\\一组\\报告', 'D:\\二组\\报告', 'D:\\归档']
 const cloud = { provider: 'deepseek', model: 'deepseek-flash' }
 const local = { provider: 'local-qwen4', model: 'qwen4:35b-a3b-q3' }
 const choices = { default: cloud, options: [
@@ -31,10 +32,10 @@ beforeEach(async () => {
   })
   call.mockImplementation(async (method, params) => {
     switch (method) {
-      case 'workspace.get': return { root, default: home, recent: [other], switchable: true }
+      case 'workspace.get': return { root, default: home, recent: paths, switchable: true, live_switch: true }
       case 'workspace.switch':
         root = params.path
-        return { switching: true, root }
+        return { switching: false, root, default: home, recent: [other], switchable: true, live_switch: true }
       case 'model_settings.options':
         return params.model ? { ...choices, custom: { ...params, efforts: [] } } : choices
       case 'extension.commands': return {
@@ -132,14 +133,7 @@ it('不能设置深度的自定义模型不会带上一个模型的参数', asyn
   expect(readModel(modelKey(null, home))).toEqual({ provider: 'deepseek', model: 'private-model' })
 })
 
-async function reconnect() {
-  await screen.findByText('正在切换工作区…')
-  act(() => useEventsStore.setState({ connected: false }))
-  act(() => useEventsStore.setState({ connected: true }))
-  await waitFor(() => expect(screen.queryByText('正在切换工作区…')).toBeNull())
-}
-
-it('切换前可打开当前目录，重连后隔离历史、模型和附件草稿，切回后恢复', async () => {
+it('选择新目录和点击历史目录直接切换，不断线，隔离模型和附件草稿', async () => {
   type('原来草稿')
   fireEvent.change(screen.getByLabelText('选择附件'), { target: { files: [new File(['x'], '原件.csv')] } })
   click(/切换模型/)
@@ -149,21 +143,48 @@ it('切换前可打开当前目录，重连后隔离历史、模型和附件草�
   expect(window.taskmind?.openWorkspaceDirectory).toHaveBeenCalledWith(home)
   click(/切换工作区/)
   click('选择其他文件夹…')
-  await screen.findByRole('dialog', { name: /切换到/ })
-  click('切换工作区')
-  expect(call).toHaveBeenCalledWith('workspace.switch', { path: other, current: home })
-  await reconnect()
+  await waitFor(() => expect(call).toHaveBeenCalledWith(
+    'workspace.switch', { path: other, current: home }, { timeoutMs: 0 },
+  ))
   await screen.findByText('另一个会话')
   expect(screen.queryByText('原来会话')).toBeNull()
   expect(draft().value).toBe('')
   expect(screen.queryByText('原件.csv')).toBeNull()
+  expect(screen.getByRole('button', { name: '添加附件' })).toBeTruthy()
   await screen.findByLabelText('切换模型，当前为deepseek-flash')
-  click(/切换工作区/)
-  click(/本地工作区/)
-  click('切换工作区')
-  await reconnect()
+  click('本地工作区')
   await screen.findByText('原来会话')
   expect(draft().value).toBe('原来草稿')
   expect(screen.getByText('原件.csv')).toBeTruthy()
+  expect(screen.getByRole('button', { name: '添加附件' })).toBeTruthy()
   await screen.findByLabelText('切换模型，当前为qwen4:35b-a3b-q3')
+  expect(call.mock.calls.filter(([method]) => method === 'workspace.get')).toHaveLength(1)
+  expect(useEventsStore.getState().connected).toBe(true)
+})
+
+it('展开历史列表可区分同名目录，并能直接打开靠后的项目', async () => {
+  const history = within(screen.getByRole('region', { name: '历史工作区' }))
+  fireEvent.click(await history.findByRole('button', { name: /全部工作区/ }))
+  expect(history.getByRole('button', { name: '一组/报告' }).title).toBe(paths[1])
+  fireEvent.click(history.getByRole('button', { name: '二组/报告' }))
+  await waitFor(() => expect(root).toBe(paths[2]))
+})
+
+it('历史工作区保留上次会话，运行中仍能切换，失败保留当前页面', async () => {
+  click('原来会话')
+  await waitFor(() => expect(call.mock.calls.some(([method]) => method === 'conversation.get')).toBe(true))
+  await waitFor(() => expect(draft().disabled).toBe(false))
+  type('只属于这个项目')
+  act(() => useEventsStore.setState({ runStatuses: { r1: 'running' } }))
+  const history = () => within(screen.getByRole('region', { name: '历史工作区' }))
+  call.mockRejectedValueOnce(new Error('文件夹已移动'))
+  fireEvent.click(history().getByRole('button', { name: '研究' }))
+  await waitFor(() => expect(screen.queryByText('正在切换工作区…')).toBeNull())
+  expect(draft().value).toBe('只属于这个项目')
+  fireEvent.click(history().getByRole('button', { name: '研究' }))
+  await screen.findByText('另一个会话')
+  expect(draft().value).toBe('')
+  fireEvent.click(history().getByRole('button', { name: '本地工作区' }))
+  await screen.findByText('原来会话')
+  expect(draft().value).toBe('只属于这个项目')
 })
