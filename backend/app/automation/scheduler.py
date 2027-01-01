@@ -75,19 +75,19 @@ class AutomationScheduler:
     # 生命周期
     # ------------------------------------------------------------------
 
-    async def start(self) -> None:
+    async def start(self, *, paused: bool = False) -> None:
         """建表并恢复所有 ACTIVE Automation（应用 misfire 规则）后启动调度器。"""
 
         access = acquire_guard(
             self._store.database_path, self._database_owner, shared=True
         )
         try:
-            await self._start()
+            await self._start(paused=paused)
         finally:
             if access is not None:
                 access.release()
 
-    async def _start(self) -> None:
+    async def _start(self, *, paused: bool) -> None:
         self._stopping = False
         await self._store.initialize()
         guard = DatabaseOwner(self._dispatch_lock)
@@ -108,7 +108,7 @@ class AutomationScheduler:
                         await self._restore(automation)
             finally:
                 guard.release()
-        self._scheduler.start()
+        self._scheduler.start(paused=paused)
 
     @property
     def busy(self) -> bool:
@@ -118,6 +118,14 @@ class AutomationScheduler:
         """Seal delivery until Host shutdown after an idle workspace switch."""
         self._stopping = True
         self._scheduler.pause()
+
+    def set_foreground(self, active: bool) -> None:
+        """Pause new triggers without cancelling active deliveries or rescheduling."""
+        if not self._stopping:
+            if active:
+                self._scheduler.resume()
+            else:
+                self._scheduler.pause()
 
     async def shutdown(self) -> None:
         """停掉入口，等待在途回调退出后再让宿主释放执行权。"""

@@ -33,6 +33,7 @@ class MandateService:
         self.store = MandateStore(connectors.store, lambda: clock().astimezone(UTC))
         self._worker: asyncio.Task[None] | None = None
         self._scan_lock = asyncio.Lock()
+        self.foreground = True
         self.goals = MandateGoals(self.store)
         self.reviews: DeliveryReviews | None = None
 
@@ -67,7 +68,8 @@ class MandateService:
         while True:
             next_poll = loop.time() + _POLL_SECONDS
             try:
-                await self.scan()
+                if self.foreground:
+                    await self.scan()
             except Exception as exc:
                 # 不记录来源参数、对象标识或第三方异常原文。
                 logger.error("Mandate scan failed (%s)", type(exc).__name__)

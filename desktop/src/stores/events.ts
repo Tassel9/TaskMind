@@ -48,6 +48,16 @@ let pendingText: PendingStreamDelta[] = []
 let pendingReasoning: PendingStreamDelta[] = []
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 
+export function resetWorkspaceEvents(): void {
+  if (flushTimer !== null) clearTimeout(flushTimer)
+  flushTimer = null
+  pendingText = []
+  pendingReasoning = []
+  useEventsStore.setState({
+    eventsByRun: {}, streamTextByRun: {}, reasoningByRun: {}, runStatuses: {}, verifications: {},
+  })
+}
+
 type StoreApi = EventsState
 
 function flushPending(api: {

@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import threading
+from pathlib import Path
 from typing import Any
 
 
@@ -113,21 +114,26 @@ async def _serve(args: argparse.Namespace) -> int:
             WorkspaceCatalog(args.database)
             if args.host in {"127.0.0.1", "localhost"} else None
         )
-        try:
+
+        def make_workspace(root: Path | None = None) -> Application:
             kwargs = _application_kwargs(args)
             if workspaces:
-                kwargs.update(workspaces.application_kwargs())
-            application = Application(
+                kwargs.update(workspaces.application_kwargs(root))
+            return Application(
                 provider=args.provider,
                 model=args.model,
                 **kwargs,
             )
+
+        try:
+            application = make_workspace()
         except ValueError as exc:
             print(f"启动失败：{exc}", file=sys.stderr)
             return 2
 
         app = create_app(
             application, restart_callback=request_restart, workspaces=workspaces,
+            workspace_factory=make_workspace if workspaces else None,
             discover_local=workspaces is not None,
         )
         config = uvicorn.Config(

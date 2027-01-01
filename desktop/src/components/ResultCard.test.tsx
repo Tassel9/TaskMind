@@ -1,4 +1,4 @@
-/** ResultCard：Artifact 交付卡片渲染测试（下载地址只用 opaque id）。 */
+/** ResultCard：文件保留在桌面端，网页链接单独打开。 */
 
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -23,13 +23,14 @@ const base: Artifact = {
 }
 
 describe('ResultCard', () => {
-  it('file artifact：下载链接用 id 构造，不含 storage_path', () => {
+  it('文件可预览或保存到工作区，不提供网页下载地址', () => {
     const html = renderToStaticMarkup(<ResultCard artifact={base} />)
     expect(html).toContain('Market Report')
     expect(html).toContain('report.md')
     expect(html).toContain('text/markdown')
-    expect(html).toContain('下载')
-    expect(html).toContain(`/artifacts/${base.id}/content`)
+    expect(html).toContain('保存到工作区')
+    expect(html).toContain('预览 report.md')
+    expect(html).not.toContain('href=')
     expect(html).not.toContain('storage_path')
     expect(html).not.toContain('打开链接')
   })
@@ -47,6 +48,6 @@ describe('ResultCard', () => {
     expect(html).toContain('打开链接')
     expect(html).toContain('https://example.com/result')
     expect(html).not.toContain('target="_blank"')
-    expect(html).not.toContain('下载')
+    expect(html).not.toContain('保存到工作区')
   })
 })

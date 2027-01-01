@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -78,6 +79,20 @@ class RpcConnection:
     @property
     def is_closed(self) -> bool:
         return self._closed
+
+    def switch_workspace(self, application: Application, hub: RpcHub) -> None:
+        """Move this desktop connection while existing requests retain their app."""
+        if self.desktop_session:
+            self._application.connectors.clear_session(self.desktop_session)
+            self.desktop_session = uuid4().hex
+        self._application = application
+        self._hub = hub
+
+    async def reconnect(self) -> None:
+        async with self._send_lock:
+            if not self._closed:
+                self._closed = True
+                await self._websocket.close(code=1012)
 
     # ------------------------------------------------------------------
     # 接收循环

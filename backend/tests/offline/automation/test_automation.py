@@ -492,6 +492,24 @@ async def _wait_for_job(scheduler):
         scheduler._scheduler.remove_listener(on_executed)
 
 
+async def test_workspace_only_delivers_due_job_when_foreground(make_scheduler):
+    store, scheduler, service = await make_scheduler()
+    when = datetime.now(UTC) - timedelta(seconds=1)
+    await store.create(
+        title="提醒", prompt="执行", conversation_id="conv-1",
+        schedule=Schedule(kind=ScheduleKind.ONCE, run_at=when), next_run_at=when,
+    )
+    await scheduler.start(paused=True)
+    await asyncio.sleep(0)
+    assert not service.dispatched
+    async with _wait_for_job(scheduler):
+        scheduler.set_foreground(True)
+    assert len(service.dispatched) == 1
+    scheduler.set_foreground(False)
+    scheduler.set_foreground(True)
+    assert not scheduler._scheduler.get_jobs()
+
+
 async def _run_due_job(scheduler, schedule):
     async with _wait_for_job(scheduler):
         return await scheduler.create_automation(
