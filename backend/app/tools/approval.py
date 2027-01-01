@@ -22,6 +22,8 @@ from pydantic import BaseModel, ConfigDict
 
 from app.sandbox.authorization import ExecutionInfo
 
+ONCE_ONLY_TOOLS = frozenset({"computer_type", "fetch_sandbox_input"})
+
 _CREDENTIAL_FIELD = re.compile(
     r"token|secret|password|passwd|api[_-]?key|authorization|cookie|"
     r"credential|private[_-]?key|access[_-]?key",
@@ -165,7 +167,7 @@ class ConsoleApprovalGate(ApprovalGate):
         self._rule_label_factory = rule_label_factory
 
     async def request_approval(self, request: ApprovalRequest) -> ApprovalResponse:
-        if request.tool_name == "computer_type":
+        if request.tool_name in ONCE_ONLY_TOOLS:
             prompt = (
                 f"\n{self._prompt_prefix}\n{request.summary()}\n"
                 "1. 仅允许这一次\n4. 拒绝\n请选择 [1/4] "

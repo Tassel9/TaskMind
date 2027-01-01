@@ -9,6 +9,26 @@ Windows 下，TaskMind 通过内置的 [Windows 启动器](../backend/app/sandbo
 - stdio MCP 支持无网络、无需自定义环境变量的独立原生 exe。发现阶段不加载用户输入。每次授权调用都启动独立会话，重新复制输入，结束后释放目录和身份，MCP 文件不自动回写。对运行库、子进程或外部网络有依赖的服务可能无法启动。系统拒绝不支持的策略，保留原有配置中的显式 host 选项。
 - 文件工具、HTTP 与桌面操作仍由各自的授权和校验流程管理。此处的隔离仅覆盖上述进程。其他平台缺少执行后端时继续拒绝隔离请求。
 
+## 宿主代读固定的 JSON 数据源
+
+Windows 默认关闭。适合把一个可信服务的只读数据交给离线脚本。宿主只发送一次 GET，沙箱进程继续断网。与通用 HTTP 工具的审批独立。
+
+1. 在启动宿主前设置 `TASKMIND_SANDBOX_FEED_URL`，例如 `https://data.example.org/v1/items`。使用小写公网域名和固定路径，默认端口 443。地址会出现在工具定义和审批记录中，必须可以公开，禁止包含密钥、用户信息、查询串或片段。无效配置不会启用工具。
+2. 默认匿名。如需 Bearer 认证，设置 `TASKMIND_SANDBOX_FEED_AUTH=bearer`。在 Windows 凭据管理器中添加普通凭据，地址为 `com.taskmind.desktop.sandbox-feed/<摘要>`，用户名可填服务名，密码为专用只读令牌。摘要为完整配置地址的 ASCII 字节的 SHA-256 小写十六进制值。可用以下命令打印凭据地址，令牌只在凭据管理器中输入。
+
+   ```powershell
+   python -c "import hashlib, os; print('com.taskmind.desktop.sandbox-feed/' + hashlib.sha256(os.environ['TASKMIND_SANDBOX_FEED_URL'].encode('ascii')).hexdigest())"
+   ```
+
+3. 重启宿主。调用 `fetch_sandbox_input` 时参数为 `{}`。每次单独审批，包括重复读取。宿主连接已核验的公网 IP，使用原域名验证 TLS 证书。禁止跳转、代理、任意请求头和上传。触发取消、读取失败或缺少所需凭据时不交付副本。
+4. 结果为快照清单。传给 `run_shell_command` 的示例参数如下。脚本的输出可以进入对话，请核对脚本及数据范围后再批准。
+
+   ```json
+   {"runtime":"python","access":"read_only","resume_snapshot":"<snapshot.id>","command":"import json; print(len(json.load(open('service.json', encoding='utf-8'))))"}
+   ```
+
+只接收 200、未压缩、至多 1 MiB 的 UTF-8 JSON 对象或数组。拒绝重复键、常见凭据字段和原令牌回显。服务必须可信，业务敏感字段及经过变换的值无法靠通用过滤精确识别。请求头、响应头和响应正文不会随清单返回。删除凭据可阻止后续认证读取，清除配置并重启可停用入口。已读入的快照随当前任务结束释放。
+
 ## 脚本、文件快照和打包
 
 在 Windows 使用 `run_shell_command`。省略新增参数沿用原有行为。选择 `runtime`、`access`、快照或打包选项会要求隔离执行，无法启用时拒绝调用。
