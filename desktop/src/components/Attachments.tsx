@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type HTMLAttributes } from 'react'
 import { FileText, Image, Paperclip, X } from 'lucide-react'
 
 import { attachmentError, uploadAttachments } from '../api/attachments'
+import { getModelSettings } from '../api/modelSettings'
 import './Attachments.css'
 
 function sizeLabel(bytes: number): string {
@@ -32,6 +33,22 @@ export function useAttachments(
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
   const locked = disabled || busy || !workspaceRoot
+  const [target, setTarget] = useState('')
+  const [consent, setConsent] = useState<File[]>()
+  const hasImages = files.some(file => /\.(png|jpe?g|webp|gif)$/i.test(file.name))
+  useEffect(() => {
+    setTarget('')
+    setConsent(undefined)
+    if (!window.taskmind || !workspaceRoot || !hasImages) return
+    let active = true
+    void getModelSettings().then(settings => {
+      const role = settings.active_roles?.vision
+      if (active && role?.enabled && role.provider && role.model && !role.provider.startsWith('local-')) {
+        setTarget(role.provider + ' / ' + role.model)
+      }
+    }).catch(() => {})
+    return () => { active = false }
+  }, [workspaceRoot, hasImages])
 
   useEffect(() => {
     setError('')
@@ -43,7 +60,10 @@ export function useAttachments(
   function update(next: File[]) {
     const problem = attachmentError(next)
     setError(problem)
-    if (!problem) onChange(next)
+    if (!problem) {
+      setConsent(undefined)
+      onChange(next)
+    }
   }
 
   const handlers: HTMLAttributes<HTMLDivElement> = {
@@ -85,7 +105,7 @@ export function useAttachments(
     setBusy(true)
     setError('')
     try {
-      const message = await uploadAttachments(text, files, workspaceRoot)
+      const message = await uploadAttachments(text, files, workspaceRoot, files === consent ? target : undefined)
       return pending.current === token ? message : null
     } catch (err) {
       if (pending.current === token) setError(err instanceof Error ? err.message : '附件上传失败，请重试。')
@@ -129,6 +149,11 @@ export function useAttachments(
           </span>
         )
       })}
+      {target && hasImages && <label>
+        <input type="checkbox" disabled={locked} checked={files === consent}
+          onChange={event => setConsent(event.target.checked ? files : undefined)} />
+        本次发送原图给 {target} 识别文字（PNG、JPEG、WebP、GIF，单张 ≤ 4 MiB，可能计费）
+      </label>}
       {dragging && <span className="attachment-drop" role="status">松开以添加附件</span>}
       {busy && <span role="status">正在保存附件并提取文字…</span>}
       {error && <span role="alert">{error}</span>}

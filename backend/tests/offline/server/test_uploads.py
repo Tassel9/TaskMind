@@ -7,6 +7,7 @@ import re
 import sys
 from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from zipfile import ZipFile
 
 import pytest
@@ -46,6 +47,26 @@ async def _upload(ctx, *files, **params):
         "workspace.upload", {**request, **params}, ctx
     )
     return result["files"]
+
+
+async def test_explicit_attachment_vision_checks_target(ctx, tmp_path, monkeypatch):
+    read = AsyncMock(return_value="模型转写".encode())
+    ctx.application.image_reader = SimpleNamespace(
+        target=lambda: ("cloud", "vision"), attachment=read,
+    )
+    monkeypatch.setattr(uploads, "_readable", lambda name, data: b"local")
+    photo = _file("shot.png", b"original")
+    local, = await _upload(ctx, photo)
+    assert (tmp_path / local["text_path"]).read_bytes() == b"local"
+    with pytest.raises(JsonRpcError):
+        await _upload(ctx, photo, vision_target="cloud / changed")
+    read.assert_not_awaited()
+    result, = await _upload(ctx, photo, vision_target="cloud / vision")
+    read.assert_awaited_once_with(b"original")
+    assert (tmp_path / result["text_path"]).read_text("utf8") == "模型转写"
+    read.side_effect = ValueError("private")
+    with pytest.raises(JsonRpcError, match="识别失败"):
+        await _upload(ctx, photo, vision_target="cloud / vision")
 
 
 def test_websocket_auth_and_agent_read(make_app, tmp_path, monkeypatch):  # noqa: F811

@@ -64,4 +64,6 @@ def http_preview(args: dict[str, Any]) -> dict[str, Any]:
         preview["body_bytes"] = len(args["body"].encode("utf-8", errors="replace"))
     if isinstance(args.get("timeout_seconds"), (int, float)):
         preview["timeout_seconds"] = args["timeout_seconds"]
+    if args.get("extract_images") is True:
+        preview["extract_images"] = True
     return preview

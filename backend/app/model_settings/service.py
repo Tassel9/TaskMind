@@ -51,6 +51,7 @@ class EffectiveModelConfiguration:
     reflection: MemoryReflectionConfig | None
     maintenance: MemoryMaintenanceConfig | None
     summary: ContextSummaryModelConfig | None
+    vision: ModelRoleSettings | None = None
 
 
 class ModelSettingsService:
@@ -108,6 +109,7 @@ class ModelSettingsService:
             "reflection": stored.reflection.model_dump(mode="json"),
             "maintenance": stored.maintenance.model_dump(mode="json"),
             "summary": stored.summary.model_dump(mode="json"),
+            "vision": stored.vision.model_dump(mode="json"),
             "active_provider": active_provider,
             "active_model": active_model,
             "active_roles": current_roles,
@@ -125,7 +127,9 @@ class ModelSettingsService:
         default_item = submitted[update.default_provider]
         if not default_item.api_key and not existing_keys[update.default_provider]:
             raise ValueError("default provider requires an API key")
-        for role in (update.reflection, update.maintenance, update.summary):
+        for role in (
+            update.reflection, update.maintenance, update.summary, update.vision
+        ):
             if (
                 role.enabled
                 and not role.inherit_main
@@ -148,6 +152,7 @@ class ModelSettingsService:
             reflection=update.reflection,
             maintenance=update.maintenance,
             summary=update.summary,
+            vision=update.vision,
         )
         for item in update.providers:
             if item.api_key:
@@ -230,7 +235,9 @@ def load_effective_model_configuration(
     reflection = _reflection_config(stored.reflection)
     maintenance = _maintenance_config(stored.maintenance)
     summary = _summary_config(stored.summary)
-    return EffectiveModelConfiguration(settings, reflection, maintenance, summary)
+    return EffectiveModelConfiguration(
+        settings, reflection, maintenance, summary, stored.vision
+    )
 
 
 def _defaults(settings: ModelSettings) -> StoredModelSettings:
@@ -302,6 +309,7 @@ def _resolved_saved_roles(
             "model": main_model,
         },
         "summary": resolve(stored.summary),
+        "vision": resolve(stored.vision),
         "reflection": resolve(stored.reflection),
         "maintenance": resolve(stored.maintenance),
     }

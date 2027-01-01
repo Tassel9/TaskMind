@@ -54,6 +54,7 @@ class _Upload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     workspace_root: str
     files: list[_File] = Field(min_length=1, max_length=_MAX_FILES)
+    vision_target: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 def _decode(files: list[_File]) -> list[tuple[str, bytes]]:
@@ -130,13 +131,14 @@ def _check_directory(folder: Path) -> None:
 
 
 def _save(
-    ctx: RpcContext, session: str, root: Path, files: list[_File]
+    ctx: RpcContext, session: str, root: Path,
+    decoded: list[tuple[str, bytes]], recognized: dict[int, bytes],
 ) -> list[dict[str, str | None]]:
-    decoded = _decode(files)
     prepared = []
-    for name, raw in decoded:
+    for i, (name, raw) in enumerate(decoded):
         _check_session(ctx, session, root)
-        prepared.append((name, raw, _readable(name, raw)))
+        text = recognized[i] if i in recognized else _readable(name, raw)
+        prepared.append((name, raw, text))
     _check_session(ctx, session, root)
 
     uploads = root / "uploads"
@@ -192,7 +194,25 @@ async def _upload(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
         request = _Upload.model_validate(params)
         if request.workspace_root != str(root):
             raise JsonRpcError(INVALID_STATE, "工作区已变更，请重新发送附件。")
-        items = await asyncio.to_thread(_save, ctx, session, root, request.files)
+        decoded = await asyncio.to_thread(_decode, request.files)
+        recognized = {}
+        if request.vision_target:
+            reader = ctx.application.image_reader
+            if request.vision_target != " / ".join(reader.target()):
+                raise JsonRpcError(INVALID_STATE, "识别模型已变更，请重新确认。")
+            for i, (name, data) in enumerate(decoded):
+                if Path(name).suffix.lower() in {
+                    ".png", ".jpg", ".jpeg", ".webp", ".gif",
+                }:
+                    _check_session(ctx, session, root)
+                    try:
+                        recognized[i] = await reader.attachment(data)
+                    except ValueError:
+                        raise JsonRpcError(
+                            INVALID_STATE,
+                            "图片识别失败，请检查视觉模型与图片格式，单张上限 4 MiB。",
+                        ) from None
+        items = await asyncio.to_thread(_save, ctx, session, root, decoded, recognized)
     except ValueError:
         raise JsonRpcError(
             RpcErrorCode.INVALID_PARAMS, "请检查附件名称、数量、大小及编码。"

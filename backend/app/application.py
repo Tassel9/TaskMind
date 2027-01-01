@@ -107,6 +107,7 @@ from app.model_settings import (
     ModelSettingsService,
     load_effective_model_configuration,
 )
+from app.model_settings.models import ModelRoleSettings
 from app.models.config import ModelSettings
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import ModelProvider
@@ -146,6 +147,7 @@ from app.tools import (
     describe_safe_rule,
 )
 from app.tools.builtin._workspace import workspace_root_path
+from app.tools.builtin.web_images import WebImageReader
 from app.trace import SQLiteTraceStore
 
 if TYPE_CHECKING:
@@ -334,6 +336,10 @@ class Application:
             else ModelSettings()
         )
         self.model_settings_service = ModelSettingsService()
+        self.vision = (
+            getattr(effective_model_configuration, "vision", None)
+            or ModelRoleSettings()
+        )
         self.active_model_roles: dict[str, dict[str, object]] = {}
         self.host_restart_callback: Callable[[], None] | None = None
         self.needs_model_setup = (
@@ -492,6 +498,15 @@ class Application:
             self.workspace_root,
             sandbox_supervisor=sandbox_supervisor,
         )
+        reader = WebImageReader(
+            self.registry,
+            self.provider if self.vision.inherit_main else self.vision.provider.value,
+            self.model if self.vision.inherit_main else self.vision.model,
+            self.vision.inherit_main,
+            self.vision.enabled and not self.needs_model_setup,
+        )
+        self.image_reader = reader
+        tool_registry.get("http_request").image_reader = reader
 
         artifact_store = SQLiteArtifactStore(database)
         await artifact_store.initialize()
@@ -866,6 +881,11 @@ class Application:
         self.memory_maintenance_enabled = maintenance_config.enabled
         self.context_summarizer = context_summarizer
         self.active_model_roles = {
+            "vision": {
+                "enabled": reader.enabled,
+                "provider": reader.provider,
+                "model": reader.model,
+            },
             "main": {
                 "enabled": not self.needs_model_setup,
                 "provider": self.provider,

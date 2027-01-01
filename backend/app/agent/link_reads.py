@@ -72,6 +72,16 @@ def _curl_read(call: ToolCall, links: set[str]) -> ToolCall:
     return ToolCall(id=call.id, name="http_request", arguments=arguments)
 
 
+def asks_for_image_text(content: str) -> bool:
+    return bool(
+        re.search(r"\bocr\b|图片文字|图中文字|图上[的]*字|文字识别", content, re.I)
+        or (
+            re.search(r"图片|图中|配图|图上|截图|图文|image", content, re.I)
+            and re.search(r"提取文字|识别文字|转写|读图|文字|transcribe", content, re.I)
+        )
+    )
+
+
 def route_link_reads(
     message: Message,
     links: set[str],

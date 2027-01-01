@@ -53,16 +53,17 @@ function encode(file: File): Promise<string> {
   })
 }
 
-export async function uploadAttachments(text: string, files: File[], workspaceRoot: string): Promise<string> {
+export async function uploadAttachments(text: string, files: File[], workspaceRoot: string, visionTarget?: string): Promise<string> {
   const error = attachmentError(files)
   if (error) throw new Error(error)
   const response = await rpcClient.call<{ files: UploadedFile[] }>(
     RpcMethods.workspaceUpload,
     {
       workspace_root: workspaceRoot,
+      ...(visionTarget ? { vision_target: visionTarget } : {}),
       files: await Promise.all(files.map(async file => ({ name: file.name, data: await encode(file) }))),
     },
-    { timeoutMs: 90_000 },
+    { timeoutMs: visionTarget ? 90_000 + files.length * 60_000 : 90_000 },
   )
   const lines = response.files.map(({ path, text_path }) => {
     const detail = !text_path ? ' （未提取到文字）' : path !== text_path ? ' （可读文本 ' + text_path + '）' : ''

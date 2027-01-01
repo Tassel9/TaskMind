@@ -42,6 +42,23 @@ class AnthropicAdapter(ModelAdapter):
             client_kwargs["base_url"] = config.base_url
         self._client = client or AsyncAnthropic(**client_kwargs)
 
+    async def read_images(
+        self, model: str, prompt: str, images: list[tuple[str, str]]
+    ) -> tuple[str, ModelUsage]:
+        content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+        content.extend(
+            {"type": "image", "source": {
+                "type": "base64", "media_type": mime, "data": data,
+            }}
+            for mime, data in images
+        )
+        response = await self._client.messages.create(
+            model=model, messages=[{"role": "user", "content": content}],
+            max_tokens=8192,
+        )
+        result = _normalize_anthropic_response(response, self.provider)
+        return result.message.content or "", result.usage
+
     async def complete(self, request: ModelRequest) -> ModelResponse:
         kwargs = self._request_kwargs(request)
 

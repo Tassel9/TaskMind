@@ -28,6 +28,7 @@ function Harness({ running = false, workspaceRoot = root } = {}) {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   vi.resetAllMocks()
 })
 
@@ -55,6 +56,28 @@ it('选择、拖入和粘贴只修改草稿，移除后不会上传', () => {
   }
   expect(call).not.toHaveBeenCalled()
   expect((screen.getByLabelText('发送') as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('只有勾选的当前批次把原图发给已选模型，换图后重新确认', async () => {
+  vi.stubGlobal('taskmind', { platform: 'win32' })
+  call.mockResolvedValueOnce({
+    active_roles: { vision: { enabled: true, provider: 'cloud', model: 'vision' } },
+  }).mockResolvedValueOnce(uploaded)
+  render(<Harness />)
+  select(new File(['bytes'], '图片.png'))
+  const box = await screen.findByLabelText(/本次发送原图给 cloud \/ vision/) as HTMLInputElement
+  expect(box.checked).toBe(false)
+  fireEvent.click(box)
+  expect(box.checked).toBe(true)
+  select(new File(['bytes'], '图片2.png'))
+  expect(box.checked).toBe(false)
+  fireEvent.click(screen.getByLabelText('移除附件 图片.png'))
+  fireEvent.click(box)
+  submit()
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+  expect(call).toHaveBeenCalledWith('workspace.upload', expect.objectContaining({
+    vision_target: 'cloud / vision',
+  }), expect.anything())
 })
 
 it('允许单独发送附件，RPC 包含当前工作区，消息只带相对路径', async () => {

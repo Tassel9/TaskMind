@@ -43,9 +43,10 @@ export interface ModelSettingsView {
   reflection: ModelRoleSettings
   maintenance: ModelRoleSettings
   summary: ModelRoleSettings
+  vision?: ModelRoleSettings
   active_provider: string
   active_model: string
-  active_roles: Record<'main' | 'summary' | 'reflection' | 'maintenance', ActiveModelRole>
+  active_roles: Record<'main' | 'summary' | 'reflection' | 'maintenance', ActiveModelRole> & { vision?: ActiveModelRole }
   restart_required: boolean
   restart_supported: boolean
   restart_blocked_by_run_ids: string[]
@@ -58,6 +59,7 @@ export interface ModelSettingsUpdate {
   reflection: ModelRoleSettings
   maintenance: ModelRoleSettings
   summary: ModelRoleSettings
+  vision?: ModelRoleSettings
 }
 
 export interface ModelConnectionResult {

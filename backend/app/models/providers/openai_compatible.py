@@ -48,6 +48,28 @@ class OpenAICompatibleAdapter(ModelAdapter):
             client_kwargs["base_url"] = config.base_url
         self._client = client or AsyncOpenAI(**client_kwargs)
 
+    async def read_images(
+        self, model: str, prompt: str, images: list[tuple[str, str]]
+    ) -> tuple[str, ModelUsage]:
+        urls = [f"data:{mime};base64,{data}" for mime, data in images]
+        if self.config.api_style is ApiStyle.RESPONSES:
+            parts = [{"type": "input_text", "text": prompt}]
+            parts.extend({"type": "input_image", "image_url": url} for url in urls)
+            result = await self._client.responses.create(
+                model=model, input=[{"role": "user", "content": parts}], store=False
+            )
+            return result.output_text, _responses_usage(getattr(result, "usage", None))
+        content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+        content.extend(
+            {"type": "image_url", "image_url": {"url": url}} for url in urls
+        )
+        result = await self._client.chat.completions.create(
+            model=model, messages=[{"role": "user", "content": content}]
+        )
+        return result.choices[0].message.content, _chat_usage(
+            getattr(result, "usage", None)
+        )
+
     async def complete(self, request: ModelRequest) -> ModelResponse:
         try:
             if self.config.api_style is ApiStyle.RESPONSES:

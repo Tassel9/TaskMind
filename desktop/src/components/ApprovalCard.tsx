@@ -113,7 +113,8 @@ function networkTarget(args: ApprovalRequest['arguments']): URL | undefined {
 function NetworkRequest({ approval, url }: { approval: ApprovalRequest; url?: URL }): ReactElement {
   const args = approval.arguments
   const method = String(args.method ?? 'GET').toUpperCase()
-  const action = method === 'HEAD' ? '检查链接' : method === 'GET' ? '读取网页' : '发送请求'
+  const images = args.extract_images === true
+  const action = images ? '识别图片文字' : method === 'HEAD' ? '检查链接' : method === 'GET' ? '读取网页' : '发送请求'
   const notes = [
     url?.search && '含查询参数',
     args.headers && '含自定义请求头',
@@ -131,6 +132,9 @@ function NetworkRequest({ approval, url }: { approval: ApprovalRequest; url?: UR
           <strong>{method} · {action}</strong> {url.origin}{url.pathname}{url.search ? '?…' : ''}
         </code>}
         {notes && <div className="approval-card__desc">{notes}</div>}
+        {images && <div className="approval-card__desc">
+          将读取页面及其引用的公开图片（可能跨站，最多 16 张），发送给 <strong>{approval.reason}</strong> 识别文字。可能产生模型费用。
+        </div>}
         <details className="approval-card__details">
           <summary>查看技术详情</summary>
           <div className="approval-card__tech">工具 · http_request</div>

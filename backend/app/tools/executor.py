@@ -49,7 +49,7 @@ class ToolExecutor:
         self,
         registry: ToolRegistry,
         *,
-        timeout_seconds: float = 30.0,
+        timeout_seconds: float | None = None,
         max_output_chars: int = MAX_TOOL_OUTPUT_CHARS,
         approval_gate: ApprovalGate | None = None,
         logger: ToolExecutionLogger | None = None,
@@ -59,7 +59,7 @@ class ToolExecutor:
         rule_factory: Any = build_safe_rule,
         output_recorder: ToolOutputRecorder | None = None,
     ) -> None:
-        if timeout_seconds <= 0:
+        if timeout_seconds is not None and timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be greater than zero")
         if max_output_chars <= 0:
             raise ValueError("max_output_chars must be greater than zero")
@@ -162,6 +162,12 @@ class ToolExecutor:
             },
         )
         hook_runner = ToolHookRunner(*self._hooks, *hooks)
+        if (
+            isinstance(tool, HttpRequestTool) and tool.image_reader
+            and arguments and arguments.get("extract_images") is True
+        ):
+            provider, model = tool.image_reader.target()
+            execution_context.metadata["image_target"] = f"{provider} / {model}"
         execution = None
         if definition and definition.permission is not ToolPermission.FORBIDDEN:
             try:
@@ -342,10 +348,15 @@ class ToolExecutor:
                     started_at,
                 )
 
+        images = (
+            isinstance(tool, HttpRequestTool)
+            and arguments.get("extract_images") is True
+        )
+        timeout = self._timeout_seconds or (240.0 if images else 30.0)
         try:
             ensure_active()
             with dispatch_scope(execution, context.metadata.get("operation_id")):
-                async with asyncio.timeout(self._timeout_seconds):
+                async with asyncio.timeout(timeout):
                     output = await tool.execute_with_context(arguments, context)
         except ToolNotApplied as exc:
             context.metadata["operation_no_effect"] = True
@@ -353,7 +364,7 @@ class ToolExecutor:
         except TimeoutError:
             return self._failure(
                 tool_call,
-                f"Tool timed out after {self._timeout_seconds:g} seconds.",
+                f"Tool timed out after {timeout:g} seconds.",
                 started_at,
             )
         except (KeyError, TypeError, ValueError) as exc:

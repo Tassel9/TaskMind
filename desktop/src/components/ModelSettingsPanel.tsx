@@ -42,6 +42,7 @@ export default function ModelSettingsPanel(): React.JSX.Element {
   const [reflection, setReflection] = useState<ModelRoleSettings>(defaultRole())
   const [maintenance, setMaintenance] = useState<ModelRoleSettings>(defaultRole())
   const [summary, setSummary] = useState<ModelRoleSettings>(defaultRole())
+  const [vision, setVision] = useState<ModelRoleSettings>(defaultRole())
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -60,6 +61,7 @@ export default function ModelSettingsPanel(): React.JSX.Element {
     setReflection(query.data.reflection)
     setMaintenance(query.data.maintenance)
     setSummary(query.data.summary ?? defaultRole())
+    setVision(query.data.vision ?? defaultRole())
   }, [query.data])
 
   const current = useMemo(
@@ -127,6 +129,7 @@ export default function ModelSettingsPanel(): React.JSX.Element {
       reflection: normalizedRole(reflection),
       maintenance: normalizedRole(maintenance),
       summary: normalizedRole(summary),
+      vision: normalizedRole(vision),
     })
   }
 
@@ -233,6 +236,8 @@ export default function ModelSettingsPanel(): React.JSX.Element {
           <div><h3>后台模型</h3><p>非交互任务默认继承主模型，也可使用更轻量的独立模型</p></div>
         </header>
         <RoleEditor title="会话摘要" value={summary} active={query.data.active_roles?.summary} providers={providers} onChange={setSummary} />
+        <RoleEditor title="网页图片识别" value={vision} active={query.data.active_roles?.vision} providers={providers} onChange={setVision} />
+        <p>网页默认使用当前对话模型。主模型只支持文本或在本地运行时，请取消继承并选择支持图片输入的云端模型。附件勾选发送原图后使用这里显示的模型。服务商可能按用量计费。</p>
         <RoleEditor title="记忆反思" value={reflection} active={query.data.active_roles?.reflection} providers={providers} onChange={setReflection} />
         <RoleEditor title="容量维护" value={maintenance} active={query.data.active_roles?.maintenance} providers={providers} onChange={setMaintenance} />
       </section>

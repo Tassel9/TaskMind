@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 
 from .config import ProviderConfig
-from .types import ModelRequest, ModelResponse
+from .types import ModelRequest, ModelResponse, ModelUsage
 
 
 class ModelAdapter(ABC):
@@ -24,6 +24,12 @@ class ModelAdapter(ABC):
     @abstractmethod
     async def complete(self, request: ModelRequest) -> ModelResponse:
         """返回一次统一格式的模型响应。"""
+
+    async def read_images(
+        self, model: str, prompt: str, images: list[tuple[str, str]]
+    ) -> tuple[str, ModelUsage]:
+        """Transcribe ephemeral (media type, base64) inputs outside chat history."""
+        raise NotImplementedError("This provider does not support image inputs")
 
     async def complete_stream(
         self,

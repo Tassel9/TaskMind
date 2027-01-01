@@ -90,6 +90,12 @@ def _update() -> ModelSettingsUpdate:
             "provider": "qwen",
             "model": "qwen-summary",
         },
+        vision={
+            "enabled": True,
+            "inherit_main": False,
+            "provider": "qwen",
+            "model": "qwen-vision",
+        },
     )
 
 
@@ -139,6 +145,8 @@ def test_effective_configuration_merges_roles_and_credentials(tmp_path: Path) ->
     assert effective.summary.enabled is True
     assert effective.summary.provider == "qwen"
     assert effective.summary.model == "qwen-summary"
+    assert effective.vision.model == "qwen-vision"
+    assert effective.vision.inherit_main is False
 
 
 def test_view_compares_saved_and_current_model_roles(tmp_path: Path) -> None:
@@ -150,6 +158,7 @@ def test_view_compares_saved_and_current_model_roles(tmp_path: Path) -> None:
     service.save(_update())
     active_roles = {
         "main": {"enabled": True, "provider": "qwen", "model": "qwen-test"},
+        "vision": {"enabled": True, "provider": "qwen", "model": "qwen-vision"},
         "summary": {
             "enabled": True,
             "provider": "qwen",
@@ -201,6 +210,7 @@ def test_old_settings_without_summary_use_inherited_enabled_default(
     ).save(_update())
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload.pop("summary")
+    payload.pop("vision")
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     stored = ModelSettingsStore(path).load()
@@ -208,6 +218,7 @@ def test_old_settings_without_summary_use_inherited_enabled_default(
     assert stored is not None
     assert stored.summary.enabled is True
     assert stored.summary.inherit_main is True
+    assert stored.vision.enabled and stored.vision.inherit_main
 
 
 @pytest.mark.asyncio

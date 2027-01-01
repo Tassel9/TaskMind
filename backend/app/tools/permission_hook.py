@@ -95,7 +95,7 @@ class PermissionHook(ToolHook):
                 if execution or context.tool_call.name == "http_request"
                 else context.arguments
             ) or {},
-            description=definition.description,
+            description=context.metadata.get("image_target", definition.description),
             run_id=context.run_id,
             conversation_id=context.conversation_id,
             ui_scope=definition.ui_scope.value,
