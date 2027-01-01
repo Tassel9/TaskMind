@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.run_scope import RunScope, current_run_scope
-from app.sandbox import SandboxPolicyError, SandboxSupervisor, snapshots
+from app.sandbox import SandboxPolicyError, SandboxSupervisor, runtimes, snapshots
 from app.sandbox.authorization import dispatch_scope
 from app.tools.builtin.shell import ShellCommandTool
 
@@ -75,6 +75,31 @@ def test_snapshots_are_scoped_to_workspace_and_attempt(tmp_path, run):
 def test_snapshot_names_rejected(bad):
     with pytest.raises(SandboxPolicyError):
         snapshots.names(bad)
+
+
+def test_embedded_stdlib_keeps_only_selected_bytecode(tmp_path):
+    allowed = ["encodings/__init__.pyc", "json/decoder.pyc", "csv.pyc"]
+    denied = [
+        "sitecustomize.pyc", "extra.pth", "usercustomize.pyc", "extra.pyc",
+        "encodings/../../csv.pyc", "json/extra.pyd", "/csv.pyc", "json/.pyc",
+        "Lib/site-packages/unrelated.pyc", "importlib/nested/other.pyc",
+    ]
+    with zipfile.ZipFile(tmp_path / "python313.zip", "w") as archive:
+        for name in allowed + denied:
+            archive.writestr(name, name.encode())
+    assert dict(runtimes._stdlib(tmp_path, "python313")) == {
+        name: name.encode() for name in allowed
+    }
+
+
+def test_full_installation_uses_standard_library_directory(tmp_path):
+    library = tmp_path / "Lib" / "encodings"
+    library.mkdir(parents=True)
+    (library / "__init__.py").write_bytes(b"source")
+    (tmp_path / "python313.zip").write_bytes(b"unrelated")
+    assert dict(runtimes._stdlib(tmp_path, "python313")) == {
+        "encodings/__init__.py": b"source"
+    }
 
 
 @windows
