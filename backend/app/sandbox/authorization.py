@@ -11,7 +11,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .errors import SandboxPolicyError
 from .models import SandboxConfig, SandboxLaunchSpec
@@ -47,8 +47,10 @@ class ExecutionInfo(BaseModel):
     launch_sha256: str
     arguments_sha256: str
     configuration_sha256: str
-    script_runtime: str = ""
-    snapshot_inputs: tuple[InputVersion, ...] = ()
+    script_runtime: str = Field(default="", exclude_if=lambda v: not v)
+    snapshot_inputs: tuple[InputVersion, ...] = Field(
+        default=(), exclude_if=lambda v: not v
+    )
 
     @property
     def signature(self) -> str:

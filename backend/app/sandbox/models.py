@@ -73,9 +73,10 @@ class SandboxLaunchSpec(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     backend: str
     sandboxed: bool
-    script_runtime: str = ""
-    python_image: str = ""
-    snapshot_id: str = ""
+    # Keep existing request signatures stable for commands without extensions.
+    script_runtime: str = Field(default="", exclude_if=lambda v: not v)
+    python_image: str = Field(default="", exclude_if=lambda v: not v)
+    snapshot_id: str = Field(default="", exclude_if=lambda v: not v)
 
 
 __all__ = [
