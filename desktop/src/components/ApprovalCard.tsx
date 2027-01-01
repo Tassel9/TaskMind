@@ -1,6 +1,6 @@
 /** 统一审批卡片视觉：Chat 与 ApprovalsPage 均可复用。 */
 
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import type { ApprovalRequest, ApprovalScope } from '../api/types'
 import {
   computerActionDescription,
@@ -33,9 +33,6 @@ function sandboxApprovalDescription(approval: ApprovalRequest): string {
   }
   if (['run_shell_command', 'run_command'].includes(approval.tool_name)) {
     return 'TaskMind 需要在本地终端执行以下命令。请确认命令内容和影响后再允许。'
-  }
-  if (approval.tool_name === 'http_request') {
-    return 'TaskMind 需要向外部服务发送网络请求。请确认目标和参数后再允许。'
   }
   return '这项操作可能修改本地环境或访问外部资源，请确认后再继续。'
 }
@@ -80,19 +77,73 @@ export function ExecutionDetails({ approval }: { approval: ApprovalRequest }): R
   )
 }
 
-export function RememberExecution({
-  approval, busy, onApprove,
-}: Omit<ApprovalCardProps, 'onDeny'>): ReactElement | null {
-  if (!approval.execution_info || !approval.conversation_id || approval.status !== 'pending') return null
+function ApprovalActions({ approval, busy, onApprove, onDeny, invalid = false }:
+  ApprovalCardProps & { invalid?: boolean }): ReactElement {
+  const [remember, setRemember] = useState(false)
+  const http = approval.tool_name === 'http_request'
+  const canRemember = !invalid && approval.status === 'pending' && approval.conversation_id &&
+    (http ? approval.can_remember_http : !!approval.execution_info)
+  const save = canRemember && remember
   return (
-    <Button
-      size="sm"
-      disabled={busy}
-      title="程序、调用参数、输入版本、输出目标和权限相同时自动允许"
-      onClick={() => onApprove(approval.id, 'conversation')}
-    >
-      本会话允许相同操作
-    </Button>
+    <div className="approval-card__actions">
+      {canRemember && (
+        <label className="approval-card__remember">
+          <input type="checkbox" checked={remember} disabled={busy}
+            onChange={(event) => setRemember(event.target.checked)} />
+          {http ? '本会话记住相同请求' : '本会话允许相同操作'}
+        </label>
+      )}
+      <Button size="sm" disabled={busy} onClick={() => onDeny(approval.id)}>拒绝</Button>
+      <Button variant="primary" size="sm" disabled={busy || invalid}
+        onClick={() => save ? onApprove(approval.id, 'conversation') : onApprove(approval.id)}>
+        {save ? '允许并记住' : (http || approval.execution_info) ? '允许这一次' : '允许执行'}
+      </Button>
+    </div>
+  )
+}
+
+function networkTarget(args: ApprovalRequest['arguments']): URL | undefined {
+  try {
+    const target = new URL(String(args.url))
+    if (/^https?:$/.test(target.protocol) && !target.username && !target.password) return target
+  } catch { /* Malformed requests have no displayable target. */ }
+  return undefined
+}
+
+function NetworkRequest({ approval, url }: { approval: ApprovalRequest; url?: URL }): ReactElement {
+  const args = approval.arguments
+  const method = String(args.method ?? 'GET').toUpperCase()
+  const action = method === 'HEAD' ? '检查链接' : method === 'GET' ? '读取网页' : '发送请求'
+  const notes = [
+    url?.search && '含查询参数',
+    args.headers && '含自定义请求头',
+    args.body != null && '含请求正文',
+    args.follow_redirects && '会跟随公开链接跳转',
+  ].filter(Boolean).join(' · ')
+  return (
+    <div className="approval-card__heading">
+      <span className="approval-card__icon"><Icon name="external" size={17} /></span>
+      <div>
+        <div className="approval-card__title">
+          {url ? <>允许访问 <bdi>{url.host}</bdi> 吗？</> : '请求地址无效'}
+        </div>
+        {url && <code className="approval-card__target" dir="ltr">
+          <strong>{method} · {action}</strong> {url.origin}{url.pathname}{url.search ? '?…' : ''}
+        </code>}
+        {notes && <div className="approval-card__desc">{notes}</div>}
+        <details className="approval-card__details">
+          <summary>查看技术详情</summary>
+          <div className="approval-card__tech">工具 · http_request</div>
+          {args.headers && typeof args.headers === 'object'
+            ? <div>请求头名称 · {Object.keys(args.headers).join('、')}</div> : null}
+          {typeof args.body_bytes === 'number' && <div>请求正文 · {args.body_bytes} 字节</div>}
+          {typeof args.timeout_seconds === 'number' && <div>超时上限 {Math.min(args.timeout_seconds, 60)} 秒</div>}
+          <div>{approval.can_remember_http
+            ? '记住后，地址、方法和参数全部相同的请求将自动获准。'
+            : '本次授权只适用于当前请求。'}</div>
+        </details>
+      </div>
+    </div>
   )
 }
 
@@ -111,6 +162,18 @@ export default function ApprovalCard({
   onDeny,
 }: ApprovalCardProps): ReactElement {
   const desktop = isDesktopApproval(approval)
+  const network = !desktop && approval.tool_name === 'http_request'
+  const url = network ? networkTarget(approval.arguments) : undefined
+  const actions = <ApprovalActions key={approval.id} approval={approval} busy={busy}
+    invalid={network && !url} onApprove={onApprove} onDeny={onDeny} />
+  if (network) {
+    return (
+      <div className="approval-card approval-card--network" data-testid="approval-card">
+        <NetworkRequest approval={approval} url={url} />
+        {actions}
+      </div>
+    )
+  }
   const title = desktop
     ? computerActionLabel(approval)
     : sandboxApprovalLabel(approval)
@@ -136,14 +199,14 @@ export default function ApprovalCard({
           <div className="approval-card__desc">{description}</div>
         </div>
       </div>
-      <ExecutionDetails approval={approval} />
       {command ? (
         <div className="approval-card__command">
           <span>即将执行</span>
           <code>{command}</code>
         </div>
       ) : null}
-      {approval.reason ? (
+      <ExecutionDetails approval={approval} />
+      {approval.reason && !(command && approval.execution_info) ? (
         <div className="approval-card__reason">{approval.reason}</div>
       ) : null}
       {argsText ? (
@@ -153,25 +216,7 @@ export default function ApprovalCard({
           <pre>{argsText}</pre>
         </details>
       ) : null}
-      <div className="approval-card__actions">
-        <Button
-          variant="danger"
-          size="sm"
-          disabled={busy}
-          onClick={() => onDeny(approval.id)}
-        >
-          拒绝
-        </Button>
-        <RememberExecution approval={approval} busy={busy} onApprove={onApprove} />
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={busy}
-          onClick={() => onApprove(approval.id)}
-        >
-          {approval.execution_info ? '允许这一次' : '允许执行'}
-        </Button>
-      </div>
+      {actions}
     </div>
   )
 }

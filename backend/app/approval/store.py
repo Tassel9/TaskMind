@@ -94,7 +94,7 @@ class SQLiteApprovalStore:
         )
         now = _now()
         arguments = arguments or {}
-        if execution_info is not None or tool_name == "computer_type":
+        if execution_info is not None or tool_name in {"computer_type", "http_request"}:
             # Raw commands, provider descriptions and inline arguments belong
             # to the pending interaction only. Persist host metadata instead.
             arguments = {}

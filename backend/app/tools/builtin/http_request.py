@@ -12,13 +12,13 @@ import ipaddress
 import socket
 from time import perf_counter
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
 from app.models.types import ToolDefinition, ToolPermission
 
 from ..base import BaseTool
+from ..http_access import anonymous_read, request_url
 
 MAX_HTTP_TIMEOUT_SECONDS = 60.0
 _ALLOWED_METHODS = {"GET", "POST", "HEAD"}
@@ -43,9 +43,9 @@ class HttpRequestTool(BaseTool):
         return ToolDefinition(
             name="http_request",
             description=(
-                "Make an HTTP GET/POST/HEAD request to a public URL and return "
-                "the status code, response headers, and body text. "
-                "Requires human approval."
+                "Use this tool to read public links. "
+                "HTTP GET/POST/HEAD returns status, headers and body text. "
+                "Only anonymous GET/HEAD follow public redirects. Requires approval."
             ),
             parameters={
                 "type": "object",
@@ -62,6 +62,11 @@ class HttpRequestTool(BaseTool):
                     "headers": {
                         "type": "object",
                         "description": "Optional request headers as string values.",
+                    },
+                    "follow_redirects": {
+                        "type": "boolean",
+                        "description": "Follow redirects on anonymous GET/HEAD.",
+                        "default": True,
                     },
                     "body": {
                         "type": "string",
@@ -107,20 +112,29 @@ class HttpRequestTool(BaseTool):
             raise ValueError("'timeout_seconds' must be a positive number")
         timeout = min(float(timeout), MAX_HTTP_TIMEOUT_SECONDS)
 
-        parsed = urlsplit(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValueError("'url' must be an http(s) URL")
+        request_url(url)
+        follow = arguments.get("follow_redirects", True)
+        if not isinstance(follow, bool):
+            raise ValueError("'follow_redirects' must be a boolean")
+        follow = follow and anonymous_read(arguments)
 
         if self._client is not None:
             return await self._do_request(
-                self._client, method, url, headers, body, timeout
+                self._client, method, url, headers, body, timeout, follow
             )
 
-        await self._assert_safe_url(parsed.hostname)
-        async with httpx.AsyncClient(follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            event_hooks={"request": [self._check_destination]},
+            max_redirects=8,
+        ) as client:
             return await self._do_request(
-                client, method, url, headers, body, timeout
+                client, method, url, headers, body, timeout, follow
             )
+
+    async def _check_destination(self, request: httpx.Request) -> None:
+        # HTTPX runs this hook before each send, including redirected requests.
+        url = request_url(str(request.url))
+        await self._assert_safe_url(url.raw_host.decode("ascii"))
 
     async def _do_request(
         self,
@@ -130,6 +144,7 @@ class HttpRequestTool(BaseTool):
         headers: dict[str, str] | None,
         body: str | None,
         timeout: float,
+        follow: bool,
     ) -> dict[str, Any]:
         started_at = perf_counter()
         content = bytearray()
@@ -143,6 +158,7 @@ class HttpRequestTool(BaseTool):
             headers=headers,
             content=body,
             timeout=timeout,
+            follow_redirects=follow,
         ) as response:
             status_code = response.status_code
             response_headers = dict(response.headers.items())
@@ -155,6 +171,7 @@ class HttpRequestTool(BaseTool):
         return {
             "method": method,
             "url": url,
+            "final_url": str(response.url),
             "status_code": status_code,
             "headers": response_headers,
             "text": bytes(content).decode(encoding, errors="replace"),
@@ -185,7 +202,8 @@ class HttpRequestTool(BaseTool):
 
 def _is_blocked_address(ip: ipaddress._BaseAddress) -> bool:
     return (
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_reserved

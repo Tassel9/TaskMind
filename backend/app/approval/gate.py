@@ -72,6 +72,11 @@ class DesktopApprovalGate(ApprovalGate):
                 update={
                     "arguments": preview.display_arguments,
                     "reason": preview.description,
+                    "can_remember_http": bool(
+                        preview.tool_name == "http_request"
+                        and preview.conversation_id
+                        and preview.reusable
+                    ),
                 }
             )
         return record
@@ -104,7 +109,7 @@ class DesktopApprovalGate(ApprovalGate):
         try:
             if (
                 request.execution_info is not None
-                or request.tool_name == "computer_type"
+                or request.tool_name in {"computer_type", "http_request"}
             ):
                 self._previews[approval_id] = request
             record = await self._store.create(
@@ -140,7 +145,7 @@ class DesktopApprovalGate(ApprovalGate):
             if (
                 scope is not ApprovalScope.CONVERSATION
                 or preview is None
-                or preview.tool_name == "computer_type"
+                or not preview.reusable
                 or not preview.conversation_id
             ):
                 raise ValueError("cannot remember this approval for the conversation")

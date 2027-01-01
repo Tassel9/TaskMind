@@ -72,6 +72,10 @@ def _matches(
         # Older rules knew nothing about the executable, input versions or grants.
         return False
     try:
+        if rule.matcher_type == "http_arguments_sha256":
+            return rule.tool_name == "http_request" and (
+                rule.matcher["sha256"] == digest(arguments)
+            )
         if rule.effect is PermissionEffect.DENY:
             # Legacy matchers are accepted exclusively for prohibitions.
             if rule.matcher_type == "command_prefix":

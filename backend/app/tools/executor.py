@@ -22,6 +22,7 @@ from app.sandbox.authorization import ExecutionInfo, digest, dispatch_scope
 
 from .approval import ApprovalDecision, ApprovalGate, DenyAllGate
 from .base import BaseTool, ToolNotApplied
+from .builtin.http_request import HttpRequestTool
 from .hooks import ToolExecutionContext, ToolHook, ToolHookDecision, ToolHookRunner
 from .observability import (
     InMemoryExecutionLogger,
@@ -32,6 +33,7 @@ from .observability import (
 )
 from .output import ToolOutputRecorder
 from .permission_hook import PermissionHook
+from .permissions.models import PermissionEffect
 from .permissions.policy import PermissionPolicyEngine
 from .permissions.rule_factory import build_safe_rule
 from .permissions.store import PermissionRuleStore
@@ -77,6 +79,7 @@ class ToolExecutor:
             else None
         )
         self._registry = registry
+        self._rule_store = resolved_store
         self._timeout_seconds = timeout_seconds
         self._max_output_chars = max_output_chars
         self.logger = logger or InMemoryExecutionLogger()
@@ -105,6 +108,20 @@ class ToolExecutor:
 
         return await self._permission_hook.clear_run_rules(run_id)
 
+    async def can_route_shell_read(
+        self, run_id: str, conversation_id: str | None
+    ) -> bool:
+        """Keep original dispatch for scoped Shell restrictions, even signatures."""
+        if self._rule_store is None:
+            return True
+        ids = (run_id, conversation_id) if conversation_id else (run_id,)
+        rules = await self._rule_store.list(scope_ids=ids)
+        return not any(
+            rule.tool_name == "run_shell_command"
+            and rule.effect is not PermissionEffect.ALLOW
+            for rule in rules
+        )
+
     async def execute(
         self,
         tool_call: ToolCall,
@@ -117,7 +134,16 @@ class ToolExecutor:
         started_iso = _now_iso()
 
         tool = self._lookup_tool(tool_call)
+        if isinstance(tool, HttpRequestTool):
+            # Keep the original request distinct from any observer's copy.
+            tool_call = tool_call.model_copy(deep=True)
         arguments = _safe_arguments(tool_call.arguments)
+        http_digest = None
+        if isinstance(tool, HttpRequestTool):
+            try:
+                http_digest = digest(arguments)
+            except (TypeError, ValueError):
+                return self._failure(tool_call, "Invalid HTTP arguments", started_at)
         base_context = context or ToolExecutionContext(tool_call=tool_call)
         definition = tool.definition if tool is not None else None
         if definition and hasattr(tool, "execution_info"):
@@ -173,6 +199,7 @@ class ToolExecutor:
             execution_context,
             started_at,
             execution,
+            http_digest=http_digest,
             approved_by_user=(
                 permission_check is not None
                 and permission_check.approval_request is not None
@@ -248,11 +275,12 @@ class ToolExecutor:
         started_at: float,
         execution: ExecutionInfo | None,
         *,
+        http_digest: str | None,
         approved_by_user: bool,
     ) -> ToolResult:
         try:
             arguments = _parse_arguments(tool_call.arguments)
-            if execution is not None:
+            if execution is not None or http_digest is not None:
                 # The caller and approval observers may still hold mutable JSON.
                 arguments = deepcopy(arguments)
         except (TypeError, ValueError) as exc:
@@ -275,12 +303,12 @@ class ToolExecutor:
                 tool_call, f"Dispatch refused: {type(exc).__name__}: {exc}", started_at
             )
 
-        if execution is not None or hasattr(tool, "execution_info"):
+        if execution is not None or hasattr(tool, "execution_info") or http_digest:
             # claim_operation may have yielded. Recompute just before dispatch,
             # then bind this exact authorization to the launcher and snapshot.
             try:
                 if (
-                    execution is not None
+                    (execution is not None or http_digest is not None)
                     and not await self._permission_hook.permits_dispatch(
                         context, arguments, execution, approved_by_user=approved_by_user
                     )
@@ -294,6 +322,7 @@ class ToolExecutor:
                 current = await _execution_info(tool, arguments)
                 if (
                     current != execution
+                    or (http_digest is not None and digest(arguments) != http_digest)
                     or self._lookup_tool(tool_call) is not tool
                     or tool.definition != context.tool_definition
                 ):

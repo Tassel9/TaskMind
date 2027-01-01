@@ -52,8 +52,41 @@
 .approval-card .approval-card__command > span { font-size: 13px; }
 .approval-card .approval-card__actions {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 14px;
 }
+
+.approval-card .approval-card__remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: auto;
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+.approval-card .approval-card__remember input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--text);
+}
+.approval-card--network .approval-card__title { margin: 0; }
+.approval-card__target {
+  display: block;
+  margin: 6px 0;
+  max-height: 6.4em;
+  overflow: auto;
+  font: 13px/1.6 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.approval-card__target strong { color: var(--text-secondary); }
+.approval-card--network .approval-card__details {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.approval-card--network .approval-card__details summary { cursor: pointer; }

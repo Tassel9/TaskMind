@@ -74,11 +74,12 @@ export function ApprovalItem({
         {pending ? <p>请在独立浮窗核对目标并决定是否允许本次电脑操作。</p> : null}
         <details>
           <summary>查看详情</summary>
-          {approval.reason && <p>{approval.reason}</p>}
+          {approval.reason && approval.tool_name !== 'http_request' && <p>{approval.reason}</p>}
           {summary && pending && <pre>{summary}</pre>}
           <p>工具 · {approval.tool_name}{approval.run_id && `　执行 · ${approval.run_id.slice(0, 8)}`}</p>
           <ExecutionDetails approval={approval} />
-          {!approval.execution_info && !pending && <pre>{formatArguments(approval.arguments)}</pre>}
+          {!approval.execution_info && !pending && approval.tool_name !== 'http_request' &&
+            <pre>{formatArguments(approval.arguments)}</pre>}
         </details>
       </div>
       <time>{formatTime(approval.resolved_at ?? approval.created_at)}</time>

@@ -17,6 +17,18 @@ function renderItem(input: Partial<ApprovalRequest>) {
 }
 
 describe('审批管理', () => {
+  it('联网请求在待处理列表显示方法和目标，历史记录隐藏旧请求的参数', () => {
+    const network = { tool_name: 'http_request', can_remember_http: true,
+      arguments: { method: 'HEAD', url: 'https://example.org/story' } }
+    const html = renderItem(network)
+    expect(html).toContain('HEAD')
+    expect(html).toContain('example.org')
+    expect(html).toContain('本会话记住相同请求')
+    const history = renderItem({ ...network, status: 'approved' })
+    expect(history).not.toContain('example.org')
+    expect(history).not.toContain('<button')
+  })
+
   it('电脑授权交给独立浮窗，列表保留操作和目标', () => {
     const html = renderItem({ ui_scope: 'desktop' })
     expect(html).toContain('独立浮窗')

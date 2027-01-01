@@ -137,10 +137,9 @@ def test_rule_factory_conversation_http_uses_exact_arguments() -> None:
         scope_id="conv-1",
     )
 
-    assert rule.matcher_type == "exact_arguments"
-    assert rule.matcher == {
-        "arguments": {"url": "https://example.com/a"}
-    }
+    assert rule.matcher_type == "http_arguments_sha256"
+    assert len(rule.matcher["sha256"]) == 64
+    assert "example.com" not in rule.model_dump_json()
 
 
 def test_describe_safe_rule() -> None:

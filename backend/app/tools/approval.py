@@ -22,6 +22,8 @@ from pydantic import BaseModel, ConfigDict
 
 from app.sandbox.authorization import ExecutionInfo
 
+from .http_access import http_preview, remember_http
+
 _CREDENTIAL_FIELD = re.compile(
     r"token|secret|password|passwd|api[_-]?key|authorization|cookie|"
     r"credential|private[_-]?key|access[_-]?key",
@@ -82,7 +84,15 @@ class ApprovalRequest:
     execution_info: ExecutionInfo | None = None
 
     @property
+    def reusable(self) -> bool:
+        if self.tool_name == "http_request":
+            return remember_http(self.arguments)
+        return self.tool_name != "computer_type"
+
+    @property
     def display_arguments(self) -> dict[str, Any]:
+        if self.tool_name == "http_request":
+            return http_preview(self.arguments)
         if self.execution_info is not None:
             return _preview(self.arguments)
         return self.arguments
@@ -159,7 +169,7 @@ class ConsoleApprovalGate(ApprovalGate):
         self._rule_label_factory = rule_label_factory
 
     async def request_approval(self, request: ApprovalRequest) -> ApprovalResponse:
-        if request.tool_name == "computer_type":
+        if not request.reusable:
             prompt = (
                 f"\n{self._prompt_prefix}\n{request.summary()}\n"
                 "1. 仅允许这一次\n4. 拒绝\n请选择 [1/4] "

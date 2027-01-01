@@ -58,7 +58,59 @@ describe('ApprovalCard', () => {
     ]) expect(details).toContain(text)
     fireEvent.click(screen.getByText('允许这一次'))
     fireEvent.click(screen.getByText('本会话允许相同操作'))
+    fireEvent.click(screen.getByText('允许并记住'))
     expect(onApprove.mock.calls).toEqual([[approval.id], [approval.id, 'conversation']])
+  })
+
+  it('把地址与方法放在首屏，拒绝始终为本次，切换请求后恢复单次授权', () => {
+    const onApprove = vi.fn()
+    const onDeny = vi.fn()
+    const request = {
+      ...approval, tool_name: 'http_request', can_remember_http: true,
+      reason: 'Make an HTTP GET/POST/HEAD request',
+      arguments: { url: 'https://example.com:8443/article', follow_redirects: true },
+    }
+    const renderCard = (id: string) => <ApprovalCard approval={{ ...request, id }}
+      onApprove={onApprove} onDeny={onDeny} />
+    const { rerender } = render(renderCard('a'))
+    expect(screen.getByText('example.com:8443').closest('details')).toBeNull()
+    expect(screen.getByText('GET · 读取网页')).toBeTruthy()
+    expect(screen.getByText('会跟随公开链接跳转')).toBeTruthy()
+    expect(screen.queryByText(request.reason)).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByText('拒绝'))
+    expect(onDeny.mock.calls).toEqual([['a']])
+    expect(onApprove).not.toHaveBeenCalled()
+    rerender(renderCard('b'))
+    fireEvent.click(screen.getByText('允许这一次'))
+    rerender(renderCard('c'))
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByText('允许并记住'))
+    expect(onApprove.mock.calls).toEqual([['b'], ['c', 'conversation']])
+  })
+
+  it('旧版服务的原始 URL、请求头与正文不会泄漏到审批卡片', () => {
+    const html = renderToStaticMarkup(<ApprovalCard approval={{
+      ...approval, tool_name: 'http_request',
+      arguments: { method: 'POST', url: 'https://example.com/path?key=hidden-value',
+        headers: { Authorization: 'hidden-value' }, body: 'hidden-value' },
+    }} onApprove={() => {}} onDeny={() => {}} />)
+    expect(html).toContain('POST')
+    expect(html).toContain('含查询参数 · 含自定义请求头 · 含请求正文')
+    expect(html).not.toContain('hidden-value')
+    expect(html).not.toContain('checkbox')
+  })
+
+  it('无法核对目标时保留拒绝入口，禁止确认', () => {
+    const onApprove = vi.fn()
+    const onDeny = vi.fn()
+    render(<ApprovalCard approval={{ ...approval, tool_name: 'http_request',
+      arguments: { url: 'https://someone:secret@example.com' } }}
+      onApprove={onApprove} onDeny={onDeny} />)
+    fireEvent.click(screen.getByText('允许这一次'))
+    fireEvent.click(screen.getByText('拒绝'))
+    expect(onApprove).not.toHaveBeenCalled()
+    expect(onDeny).toHaveBeenCalledWith(approval.id)
   })
 
   it('宿主权限和网络直接可见，缺少会话时只允许单次审批', () => {

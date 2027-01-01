@@ -360,6 +360,7 @@ export interface ApprovalRequest {
   tool_call_id: string
   arguments: Record<string, unknown>
   execution_info?: ExecutionInfo | null
+  can_remember_http?: boolean
   reason: string
   /** 声明式审批落点：desktop（跟随用户注意力，可进浮窗）/ sandbox（进 Chat）。 */
   ui_scope?: 'desktop' | 'sandbox'

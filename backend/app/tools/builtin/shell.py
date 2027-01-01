@@ -69,7 +69,9 @@ class ShellCommandTool(BaseTool):
         return ToolDefinition(
             name="run_shell_command",
             description=(
-                "Run a command in a private sandbox. On Windows use cmd built-ins. "
+                "Run a command in a private offline sandbox. For public URLs use "
+                "http_request (discover with tool_search if needed). "
+                "On Windows use cmd built-ins. "
                 "Only named inputs are copied in. To keep a new file, declare "
                 "output_file. Other changes are discarded. Requires approval."
             ),

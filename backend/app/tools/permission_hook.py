@@ -90,7 +90,9 @@ class PermissionHook(ToolHook):
             tool_call_id=context.tool_call.id,
             tool_name=context.tool_call.name,
             arguments=(
-                deepcopy(context.arguments) if execution else context.arguments
+                deepcopy(context.arguments)
+                if execution or context.tool_call.name == "http_request"
+                else context.arguments
             ) or {},
             description=definition.description,
             run_id=context.run_id,
@@ -113,9 +115,8 @@ class PermissionHook(ToolHook):
                         "by a stored permission rule."
                     )
                 )
-            # 同一组输入参数在新观察里可能指向另一控件。保留旧拒绝规则，
-            # 每次输入都需要重新确认，不能复用按参数记住的许可。
-            if request.tool_name == "computer_type":
+            # 桌面输入和携带敏感参数的请求保留旧拒绝规则，每次重新确认。
+            if not request.reusable:
                 return ToolHookDecision(approval_request=request)
             if verdict.effect is PermissionEffect.ALLOW and verdict.rule_id:
                 return ToolHookDecision(
@@ -133,7 +134,7 @@ class PermissionHook(ToolHook):
         self,
         context: ToolExecutionContext,
         arguments: dict,
-        execution_info: ExecutionInfo,
+        execution_info: ExecutionInfo | None,
         *,
         approved_by_user: bool,
     ) -> bool:
@@ -167,7 +168,7 @@ class PermissionHook(ToolHook):
         response = await self._approval_gate.request_approval(request)
         if (
             response.decision is ApprovalDecision.APPROVED
-            and request.tool_name != "computer_type"
+            and request.reusable
             and response.scope in (ApprovalScope.RUN, ApprovalScope.CONVERSATION)
             and context is not None
         ):

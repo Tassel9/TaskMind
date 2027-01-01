@@ -61,6 +61,7 @@ from .errors import (
 from .event_stream import EventEmitter
 from .events import AgentEventType
 from .input_verification import ComputerInputChecks, public_input
+from .link_reads import pasted_links, route_link_reads
 from .preference_delivery import verify as verify_preference_delivery
 from .profile_context import current_profile
 from .result import (
@@ -325,6 +326,7 @@ class AgentLoop:
             ),
         )
         activated_tools: set[str] = set()
+        links = pasted_links((*initial, user_message), self._tool_registry)
         ensure_tool_search_registered(self._tool_registry)
         # Plan Mode：本轮是否创建/更新了 PENDING Task，以及最新 Task ID。
         plan_task_created = False
@@ -535,6 +537,7 @@ class AgentLoop:
             )
             if channel and (batch := await channel.take(before)):
                 messages.extend(batch)
+                links.update(pasted_links(batch, self._tool_registry))
                 pending_selections.extend(selections(batch))
                 steered = True
                 if draft_only:
@@ -586,6 +589,8 @@ class AgentLoop:
             # Active Skill 的 allowed-tools 只能收窄当前 Run 的工具集合；
             # 未声明的 Skill 不约束（兼容旧格式）。
             skill_tool_scope = context_session.active_skill_tool_scope
+            if links and mode is AgentMode.NORMAL:
+                activated_tools.add("http_request")
             if csv_tools:
                 skill_tool_scope = self._tool_registry.allowed_names_for_mode(
                     mode, allowed_tools=skill_tool_scope,
@@ -1284,6 +1289,13 @@ class AgentLoop:
             assistant_message = response.message.model_copy(
                 update={"reasoning": None}
             )
+            routed = route_link_reads(
+                assistant_message, links, request.tools, self._tool_registry
+            )
+            if routed is not assistant_message and (
+                await self._tool_executor.can_route_shell_read(run_id, conversation_id)
+            ):
+                assistant_message = routed
             tool_calls_in_message = assistant_message.tool_calls
             typing = any(c.name == "computer_type" for c in tool_calls_in_message)
             if deferred_text and not typing:

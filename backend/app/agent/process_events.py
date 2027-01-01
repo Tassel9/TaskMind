@@ -14,7 +14,9 @@ from .result import AgentResult, ToolCallRecord
 
 
 def _process(name: str | None) -> bool:
-    return name == "run_shell_command" or bool(name and name.startswith("mcp__"))
+    return name in {"run_shell_command", "http_request"} or bool(
+        name and name.startswith("mcp__")
+    )
 
 
 def _call(call: ToolCall) -> ToolCall:
@@ -57,7 +59,9 @@ def _receipt(result: ToolResult) -> ToolResult:
     return result.model_copy(
         update={
             "output": _shell_receipt(result.output) if shell else None,
-            "error": "进程调用失败" if result.error else None,
+            "error": (
+                "网络请求失败" if result.tool_name == "http_request" else "进程调用失败"
+            ) if result.error else None,
             "evidence_error": "证据保存失败" if result.evidence_error else None,
         }
     )

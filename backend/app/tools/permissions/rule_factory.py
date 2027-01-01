@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from app.sandbox.authorization import ExecutionInfo
+from app.sandbox.authorization import ExecutionInfo, digest
 
 from ..approval import ApprovalRequest
 from .models import ApprovalScope, PermissionEffect, PermissionRule
@@ -31,6 +31,10 @@ def build_safe_rule(
         description = (
             f"{tool_name}（{execution_info.backend}，参数、程序、文件和权限相同）"
         )
+    elif tool_name == "http_request":
+        matcher_type = "http_arguments_sha256"
+        matcher = {"sha256": digest(arguments)}
+        description = "允许相同的 HTTP 请求（完整参数相同）"
     else:
         matcher_type = "exact_arguments"
         matcher = {"arguments": arguments}
