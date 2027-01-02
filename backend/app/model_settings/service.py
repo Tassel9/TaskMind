@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 from urllib.parse import urlparse
 
@@ -13,6 +14,7 @@ from app.context import ContextSummaryModelConfig
 from app.memory import MemoryMaintenanceConfig, MemoryReflectionConfig
 from app.models.config import ModelSettings, ProviderConfig
 from app.models.providers import AnthropicAdapter, OpenAICompatibleAdapter
+from app.models.selection import OFFICIAL_HOSTS, model_presets
 from app.models.types import Message, MessageRole, ModelProvider, ModelRequest
 
 from .models import (
@@ -37,12 +39,6 @@ _KEY_FIELDS = {
     ModelProvider.DEEPSEEK: "deepseek_api_key",
     ModelProvider.ANTHROPIC: "anthropic_api_key",
 }
-_OFFICIAL_TEST_HOSTS = {
-    ModelProvider.OPENAI: "api.openai.com",
-    ModelProvider.QWEN: "dashscope.aliyuncs.com",
-    ModelProvider.DEEPSEEK: "api.deepseek.com",
-    ModelProvider.ANTHROPIC: "api.anthropic.com",
-}
 
 
 @dataclass(frozen=True)
@@ -64,6 +60,14 @@ class ModelSettingsService:
         self.store = store or ModelSettingsStore()
         self.secrets = secrets or WindowsCredentialSecretStore()
         self.base_settings = base_settings or ModelSettings()
+        self.has_pending_changes = False
+
+    @cached_property
+    def active_configuration(self) -> EffectiveModelConfiguration:
+        """One immutable-by-convention snapshot per Host, including new workspaces."""
+        return load_effective_model_configuration(
+            store=self.store, secrets=self.secrets, base_settings=self.base_settings,
+        )
 
     def view(
         self,
@@ -90,6 +94,8 @@ class ModelSettingsService:
                 {
                     **item.model_dump(mode="json"),
                     "label": _PROVIDER_LABELS[provider],
+                    "official_host": OFFICIAL_HOSTS[provider],
+                    "preset_models": list(model_presets(provider)),
                     "configured": source != "none",
                     "key_source": source,
                 }
@@ -153,6 +159,9 @@ class ModelSettingsService:
             if item.api_key:
                 self.secrets.set(item.provider.value, item.api_key)
         self.store.save(stored)
+        # The running registry also holds keys and non-default providers.
+        # A new Host builds a fresh service after loading the saved snapshot.
+        self.has_pending_changes = True
         return stored
 
     async def test(self, item: ProviderSettingsUpdate) -> dict[str, Any]:
@@ -250,8 +259,12 @@ def _defaults(settings: ModelSettings) -> StoredModelSettings:
             base_url=base_url,
             api_style=api_style,
         )
+    # Match the Host's sole-provider fallback before the first explicit save.
+    configured = settings.configured_providers()
     return StoredModelSettings(
-        default_provider=settings.model_default_provider,
+        default_provider=(
+            configured[0] if len(configured) == 1 else settings.model_default_provider
+        ),
         providers=providers,
     )
 
@@ -316,7 +329,7 @@ def _secret_value(secret: SecretStr | None) -> str | None:
 def _validate_connection_test_endpoint(item: ProviderSettingsUpdate) -> None:
     """仅允许设置页把密钥发送到内置 Provider 的官方 HTTPS 端点。"""
 
-    expected_host = _OFFICIAL_TEST_HOSTS[item.provider]
+    expected_host = OFFICIAL_HOSTS[item.provider]
     if item.base_url is None:
         if item.provider in {ModelProvider.OPENAI, ModelProvider.ANTHROPIC}:
             return
