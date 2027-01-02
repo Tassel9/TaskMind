@@ -40,10 +40,11 @@ export function useChatModel(id: string | null, root: string) {
   const options = data?.options ?? []
   const current = selection ?? data?.default
   const option = current && options.find(item => sameModel(item, current))
+  const needsCustom = !!data && !!selection && !isLocal(selection) && !option
+    && (!custom || !sameModel(custom, selection))
   const extra = useQuery({
     queryKey: ['chat-custom-model', current?.provider, current?.model],
-    enabled: connected && !!data && !!selection && !isLocal(selection) && !option
-      && (!custom || !sameModel(custom, selection)),
+    enabled: connected && needsCustom,
     queryFn: () => availableModels(selection),
     retry: false,
   })
@@ -59,11 +60,12 @@ export function useChatModel(id: string | null, root: string) {
     rememberModel(key, next)
     setSelection(next)
   }
-  const all = custom ?? extra.data?.custom
+  const all = custom ?? (needsCustom ? extra.data?.custom : undefined)
   return {
     current, selection, selected, choose, choices: data, menu, setMenu, activating, setActivating,
     options: all && !options.some(row => sameModel(row, all)) ? [...options, all] : options,
-    error: missingLocal || extra.isError || choices.isError,
+    // A disabled query can retain an error from before a local switch.
+    error: missingLocal || (!selected && (choices.isError || (needsCustom && extra.isError))),
   }
 }
 
@@ -156,7 +158,10 @@ export function ChatModelPicker({ state, disabled, running, openSettings }: {
       {activating && <div className="tm-choices-title" role="status">
         {local.some(item => item.local_state === 'loaded') ? '正在切换至' : '正在加载'} {localLabel(activating)}…
       </div>}
-      {!activating && error && <div className="tm-choices-title">当前模型不可用，请重新选择。</div>}
+      {!activating && error && <div className="tm-choices-title">
+        {local.some(item => sameModel(item, current) && item.local_state === 'stopped')
+          ? '上次选择的本机模型未加载，点击可重新加载。' : '当前模型不可用，请重新选择。'}
+      </div>}
       {[...local, ...cloud].map(item => <button type="button" key={item.provider + '/' + item.model}
         disabled={!!activating || checking || (running && item.local_state === 'stopped')}
         aria-pressed={sameModel(item, current) && item.local_state !== 'stopped'}
