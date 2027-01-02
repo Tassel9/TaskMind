@@ -4,7 +4,7 @@
 本模块只做 React 封装。
 */
 
-import { useCallback, useEffect, useMemo, useReducer } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
 import mark from '../../design/taskmind-mark.svg'
 
 import { approveApproval, denyApproval, listApprovals } from '../api/approvals'
@@ -52,13 +52,18 @@ export function useComputerApprovalQueue(): ApprovalQueueState {
     initialFloatingApprovalState,
   )
 
-  // 浮窗是独立 Renderer，必须自行维护 RPC 连接；重连后重新同步 pending。
+  // 工作区切换会重建连接，旧连接的审批列表和提交回执随之失效。
+  const connectionEpoch = useRef(0)
   useEffect(() => {
-    let cancelled = false
     const disconnect = connectComputerApprovalStream(rpcClient, {
+      onDisconnected: () => {
+        connectionEpoch.current++
+        dispatch({ type: 'disconnected' })
+      },
       syncPending: async () => {
+        const epoch = connectionEpoch.current
         const approvals = await listApprovals('pending')
-        if (cancelled) return
+        if (epoch !== connectionEpoch.current) return
         dispatch({ type: 'sync_pending', approvals })
       },
       onRequired: (approval) =>
@@ -73,7 +78,7 @@ export function useComputerApprovalQueue(): ApprovalQueueState {
       },
     })
     return () => {
-      cancelled = true
+      connectionEpoch.current++
       disconnect()
     }
   }, [])
@@ -81,15 +86,18 @@ export function useComputerApprovalQueue(): ApprovalQueueState {
   const resolve = useCallback(
     async (decision: 'approve' | 'deny'): Promise<void> => {
       if (!state.current) return
+      const epoch = connectionEpoch.current
       dispatch({ type: 'submit_started' })
       try {
         const approval =
           decision === 'approve'
             ? await approveApproval(state.current.id)
             : await denyApproval(state.current.id)
+        if (epoch !== connectionEpoch.current) return
         // approval resolved 只进入 executing/denied；真正完成等待 tool_completed。
         dispatch({ type: 'approval_resolved', approval })
       } catch (err) {
+        if (epoch !== connectionEpoch.current) return
         dispatch({
           type: 'submit_failed',
           error: err instanceof Error ? err.message : String(err),

@@ -237,6 +237,10 @@ def create_app(
         connection = RpcConnection(
             websocket, methods, active, app.state.hub, desktop_session=session,
         )
+        # The popup needs tool progress and run status, but its restricted
+        # dispatcher cannot negotiate client.compactResults.
+        if methods is approval_dispatcher:
+            connection.compact_results = True
         await connection.hub.register(connection)
         try:
             await connection.run()

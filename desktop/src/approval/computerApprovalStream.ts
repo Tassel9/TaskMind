@@ -14,6 +14,7 @@ export interface ApprovalStreamClient {
 
 export interface ApprovalStreamCallbacks {
   syncPending: () => Promise<void>
+  onDisconnected?: () => void
   onRequired: (approval: ApprovalRequest) => void
   onResolved: (approval: ApprovalRequest) => void
   onAgentEvent: (event: AgentEvent) => void
@@ -60,6 +61,7 @@ export function connectComputerApprovalStream(
   })
   const offStatus = client.setStatusListener((connected) => {
     if (connected) syncPending()
+    else callbacks.onDisconnected?.()
   })
 
   // 若连接原本已建立，状态不会再次变化，需要主动同步；否则等待 connected 回调。
