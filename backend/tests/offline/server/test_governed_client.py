@@ -43,6 +43,9 @@ def server(monkeypatch):
     ("command", "arguments", "expected"),
     [
         ("agent.list", [], {}),
+        ("writer.memory.get", [], {}),
+        ("writer.memory.set", ["0"], {"revision": 0, "text": "短句"}),
+        ("writer.memory.set", ["1", "--clear"], {"revision": 1, "text": ""}),
         ("agent.run", ["abc"], {"task_id": "abc"}),
         ("artifact.list", ["demo"], {"conversation_id": "demo"}),
         ("artifact.get", ["abc"], {"id": "abc"}),
@@ -59,6 +62,7 @@ def test_notification_before_result(
     server, monkeypatch, capsys, command, arguments, expected,
 ):
     requests, _ = server
+    monkeypatch.setattr("builtins.input", lambda _: "短句")
     messages = iter([
         {"jsonrpc": "2.0", "method": "task.created", "params": {"private": "event"}},
         {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}},
@@ -205,3 +209,9 @@ def test_watch_interrupt_logs_out(server, monkeypatch, capsys):
     assert client.main([*_ACCOUNT, "watch"]) == 130
     assert json.loads(capsys.readouterr().out) == {"method": "task.created"}
     assert requests[-1] == "/auth/logout"
+
+def test_blank_preference_does_not_clear_or_login(server, monkeypatch):
+    requests, _ = server
+    monkeypatch.setattr("builtins.input", lambda _: " ")
+    assert client.main([*_ACCOUNT, "writer.memory.set", "1"]) == 1
+    assert not requests

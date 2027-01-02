@@ -16,12 +16,18 @@ const sample: Job = {
 
 function setup(job?: Job) {
   const state = {
+    preference: { revision: 0, text: '' },
     job, offline: false, expired: false, writer: true, grants: [] as Grant[],
   }
   const rpc = vi.fn<Bridge['rpc']>(async (method, params) => {
     if (state.expired) throw new Error('登录已失效，请重新登录。')
     if (state.offline) throw new Error('无法连接服务器，操作结果未知。')
     switch (method) {
+      case 'writer.memory.get': return state.preference
+      case 'writer.memory.set':
+        if (params.revision !== state.preference.revision) throw new Error('服务器拒绝了操作')
+        state.preference = { revision: state.preference.revision + 1, text: String(params.text) }
+        return state.preference
       case 'job.list': return { jobs: state.job ? [{ ...state.job, draft: null }] : [] }
       case 'job.get': return { job: state.job }
       case 'job.audit': return {
@@ -269,4 +275,160 @@ it('退出后丢弃迟到的写操作回包，不能覆盖另一账号的内容'
   await act(async () => complete({ job: sample }))
   expect(field('任务名称').value).toBe('另一个账号')
   expect(screen.queryByText(sample.title)).toBeNull()
+})
+
+it('写作偏好按需读取，保存和清空都不改变任务内容', async () => {
+  const { state, bridge, writes } = setup()
+  await login()
+  fill('任务名称', sample.title)
+  fill('任务说明', sample.description)
+  expect(bridge.rpc).not.toHaveBeenCalledWith('writer.memory.get', {})
+  fireEvent.click(button('写作偏好'))
+  await screen.findByLabelText('偏好内容')
+  expect(bridge.rpc).toHaveBeenCalledWith('writer.memory.get', {})
+  expect(field('偏好内容').value).toBe('')
+  fill('偏好内容', '字'.repeat(1001))
+  expect(button('保存偏好').disabled).toBe(true)
+  expect(button('填入任务说明').disabled).toBe(true)
+  fill('偏好内容', '先写结论')
+  fireEvent.click(button('保存偏好'))
+  await screen.findByText('已保存到当前工作区。')
+  expect(bridge.rpc).toHaveBeenCalledWith('writer.memory.set', { revision: 0, text: '先写结论' })
+  expect(field('任务说明').value).toBe(sample.description)
+  fireEvent.click(button('清空偏好'))
+  expect(state.preference.text).toBe('先写结论')
+  fireEvent.click(button('确认清空'))
+  await screen.findByText('已清空服务器上的偏好。')
+  expect(bridge.rpc).toHaveBeenCalledWith('writer.memory.set', { revision: 1, text: '' })
+  expect(field('偏好内容').value).toBe('')
+  expect(writes()).toHaveLength(0)
+  fill('偏好内容', '仅在编辑器')
+  fireEvent.click(button('提交任务'))
+  await screen.findByRole('button', { name: '取消任务' })
+  expect(writes()[0][1].description).toBe(sample.description)
+  expect(JSON.stringify(writes())).not.toContain('仅在编辑器')
+})
+
+it('跨端冲突保留编辑，重新读取后可对照和采用最新版本', async () => {
+  const { state, bridge } = setup()
+  state.preference = { revision: 1, text: '短句' }
+  await login()
+  fireEvent.click(button('写作偏好'))
+  await screen.findByDisplayValue('短句')
+  fill('偏好内容', '当前窗口改稿')
+  state.preference = { revision: 2, text: '另一端改稿' }
+  fireEvent.click(button('保存偏好'))
+  await screen.findByText(/保存未确认/)
+  expect(field('偏好内容').value).toBe('当前窗口改稿')
+  expect(state.preference.text).toBe('另一端改稿')
+  fireEvent.click(button('重新读取'))
+  await screen.findByText('另一端改稿')
+  expect(field('偏好内容').value).toBe('当前窗口改稿')
+  fireEvent.click(screen.getByText('对照服务器版本'))
+  fireEvent.click(button('采用服务器版本'))
+  expect(field('偏好内容').value).toBe('另一端改稿')
+  fill('偏好内容', '合并后的文本')
+  fireEvent.click(button('保存偏好'))
+  await screen.findByText('已保存到当前工作区。')
+  expect(bridge.rpc).toHaveBeenLastCalledWith('writer.memory.set', { revision: 2, text: '合并后的文本' })
+})
+
+it('填入任务说明不截断原文，显式填入后使用新请求号', async () => {
+  const { state, writes } = setup()
+  state.preference = { revision: 1, text: '分组列出' }
+  await login()
+  fill('任务名称', sample.title)
+  fill('任务说明', '前'.repeat(4000))
+  fireEvent.click(button('写作偏好'))
+  await screen.findByDisplayValue('分组列出')
+  expect(button('填入任务说明').disabled).toBe(true)
+  expect(field('任务说明').value).toHaveLength(4000)
+  fill('任务说明', '前'.repeat(3994))
+  state.offline = true
+  fireEvent.click(button('提交任务'))
+  await screen.findByText(/连接中断/)
+  state.offline = false
+  fireEvent.click(button('重新连接'))
+  await screen.findByText('已连接')
+  expect(button('重试提交').disabled).toBe(false)
+  fireEvent.click(button('填入任务说明'))
+  expect(field('任务说明').value).toBe('前'.repeat(3994) + '\n\n分组列出')
+  fireEvent.click(button('提交任务'))
+  await screen.findByRole('button', { name: '取消任务' })
+  expect(writes()[1][1].description).toHaveLength(4000)
+  expect(writes()[0][1].request_key).not.toBe(writes()[1][1].request_key)
+})
+
+it('保存偏好时继续编辑，迟到的回包不覆盖新内容或任务说明', async () => {
+  const { bridge } = setup()
+  await login()
+  fireEvent.click(button('写作偏好'))
+  await screen.findByLabelText('偏好内容')
+  fill('偏好内容', '版本一')
+  let finish!: (value: unknown) => void
+  bridge.rpc.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  fireEvent.click(button('保存偏好'))
+  fill('偏好内容', '版本二')
+  fill('任务说明', '刚刚输入')
+  await act(async () => finish({ revision: 1, text: '版本一' }))
+  expect(field('偏好内容').value).toBe('版本二')
+  expect(field('任务说明').value).toBe('刚刚输入')
+  fireEvent.click(button('填入任务说明'))
+  expect(field('任务说明').value).toBe('刚刚输入\n\n版本二')
+})
+
+it('退出后旧账号偏好回包不会进入新工作区，过期会话回到登录页', async () => {
+  const { bridge, state } = setup()
+  await login()
+  let finish!: (value: unknown) => void
+  bridge.rpc.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  fireEvent.click(button('写作偏好'))
+  fireEvent.click(button('退出登录'))
+  await screen.findByRole('button', { name: '登录' })
+  await login('account-b')
+  fireEvent.click(button('写作偏好'))
+  await screen.findByLabelText('偏好内容')
+  await act(async () => finish({ revision: 1, text: '上一账号私有数据' }))
+  expect(field('偏好内容').value).toBe('')
+  expect(field('任务说明').value).toBe('')
+  state.expired = true
+  fireEvent.click(button('重新读取'))
+  await screen.findByRole('button', { name: '登录' })
+  expect(screen.queryByLabelText('偏好内容')).toBeNull()
+})
+
+it('撤销全部偏好编辑后，重新读取显示其他设备的新版本', async () => {
+  const { state } = setup()
+  state.preference = { revision: 1, text: '原文' }
+  await login()
+  fireEvent.click(button('写作偏好'))
+  await screen.findByDisplayValue('原文')
+  fill('偏好内容', '修改')
+  fill('偏好内容', '原文')
+  expect(button('保存偏好').disabled).toBe(true)
+  state.preference = { revision: 2, text: '另一个设备保存的版本' }
+  fireEvent.click(button('重新读取'))
+  await screen.findByDisplayValue('另一个设备保存的版本')
+  expect(button('保存偏好').disabled).toBe(true)
+})
+
+it('偏好和说明均以 Unicode 字符计数，千个表情可保存并完整填入', async () => {
+  const { state } = setup()
+  await login()
+  fill('任务名称', sample.title)
+  fireEvent.click(button('写作偏好'))
+  const editor = await screen.findByLabelText('偏好内容')
+  expect(editor.hasAttribute('maxlength')).toBe(false)
+  const symbols = '🌐'.repeat(1000)
+  fill('偏好内容', symbols)
+  fireEvent.click(button('保存偏好'))
+  await screen.findByText('已保存到当前工作区。')
+  expect(state.preference.text).toBe(symbols)
+  fill('任务说明', '字'.repeat(2998))
+  fireEvent.click(button('填入任务说明'))
+  expect([...field('任务说明').value]).toHaveLength(4000)
+  expect(field('任务说明').value.endsWith(symbols)).toBe(true)
+  expect(button('提交任务').disabled).toBe(false)
+  fill('任务说明', field('任务说明').value + '。')
+  expect(button('提交任务').disabled).toBe(true)
 })

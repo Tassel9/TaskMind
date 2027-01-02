@@ -231,7 +231,7 @@ export default function Workspace(props: Props) {
                   bridge={props.bridge} account={account} expired={space.expired} />
               : <p>{offline ? '重新连接后可查看详情。' : '正在读取任务…'}</p>
             : <Composer draft={draft} change={setDraft} busy={space.busy} connected={online}
-                grants={space.grants} writer={space.writer}
+                grants={space.grants} writer={space.writer} bridge={props.bridge} expired={space.expired}
                 submit={params => space.write('job.submit', params)} />}
           <div className="server-privacy"><ShieldCheck size={14} />仅显示当前账号的任务和交付物</div>
         </div>

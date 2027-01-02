@@ -1,9 +1,125 @@
-import { CalendarClock, FileText, Laptop, Paperclip, Send, X } from 'lucide-react'
+import { CalendarClock, ChevronDown, FileText, Laptop, Paperclip, PenLine, Send, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
-import { dateLabel, type Draft, type Grant } from './types'
+import { dateLabel, type Bridge, type Draft, type Grant } from './types'
+
+interface PreferenceProps {
+  bridge: Bridge
+  connected: boolean
+  expired: (error: unknown) => boolean
+  description: string
+  insert: (description: string) => void
+}
+
+interface Preference {
+  revision: number
+  text: string
+}
+
+function WriterPreferences({ bridge, connected, expired, description, insert }: PreferenceProps) {
+  const [open, setOpen] = useState(false)
+  const [saved, setSaved] = useState<Preference>()
+  // Keep edits separate from the last server version, including during reload.
+  const [edit, setEdit] = useState<string>()
+  const [pending, setPending] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [error, setError] = useState('')
+  const [status, setStatus] = useState('')
+  const turn = useRef(0)
+  useEffect(() => () => { ++turn.current }, [])
+
+  const value = edit ?? saved?.text ?? ''
+  const dirty = value !== saved?.text
+  const size = [...value].length
+  const combined = [description, value.trim()].filter(Boolean).join('\n\n')
+  const tooLong = [...combined].length > 4000
+
+  async function sync(text?: string) {
+    if (pending || !connected || (text !== undefined && (!saved || [...text].length > 1000))) return
+    const id = ++turn.current
+    setPending(true)
+    setConfirm(false)
+    setError('')
+    setStatus('')
+    try {
+      const reply = (text === undefined
+        ? await bridge.rpc('writer.memory.get', {})
+        : await bridge.rpc('writer.memory.set', { revision: saved!.revision, text })) as Preference
+      if (id !== turn.current) return
+      if (!Number.isSafeInteger(reply?.revision) || reply.revision < 0 ||
+          typeof reply.text !== 'string' || [...reply.text].length > 1000) throw new Error()
+      setSaved(reply)
+      if (text === undefined) {
+        // Typing and then undoing an edit should not shadow a newer server value.
+        setEdit(current => current === saved?.text || current === reply.text ? undefined : current)
+      } else {
+        // A later keystroke wins over an older save response.
+        setEdit(current => current === edit ? undefined : current)
+        setStatus(text ? '已保存到当前工作区。' : '已清空服务器上的偏好。')
+      }
+    } catch (reason) {
+      if (id !== turn.current || expired(reason)) return
+      setError(text === undefined ? '读取失败，请重新读取。'
+        : '保存未确认，其他设备可能已修改。请重新读取并核对，本次编辑已保留。')
+    } finally {
+      if (id === turn.current) setPending(false)
+    }
+  }
+
+  return <>
+    <button type="button" className="server-memory-toggle" aria-expanded={open}
+      onClick={() => {
+        setOpen(!open)
+        setConfirm(false)
+        if (!open && connected) void sync()
+      }}>
+      <PenLine size={14} />写作偏好<ChevronDown size={13} />
+    </button>
+    {open && <section className="server-memory" aria-label="个人写作偏好">
+      <small>偏好保存在当前工作区。只有填入任务说明并提交后才会发送给模型。清空不会更改已提交的任务。</small>
+      {saved && <>
+        <textarea aria-label="偏好内容" rows={3} value={value}
+          placeholder="例如，先写结论，再分条列出关键数据"
+          onChange={event => {
+            setEdit(event.target.value)
+            setConfirm(false)
+            setStatus('')
+          }} />
+        <div className="server-memory-actions">
+          <small>{size}/1000{dirty && ' · 未保存'}</small>
+          <button type="button" disabled={pending || !connected || !saved.text}
+            onClick={() => setConfirm(!confirm)}>{confirm ? '取消清空' : '清空偏好'}</button>
+          {confirm && <button type="button" disabled={!connected || pending}
+            onClick={() => void sync('')}>确认清空</button>}
+          <button type="button" disabled={pending || !connected || !dirty || size > 1000 || !value.trim()}
+            onClick={() => void sync(value)}>保存偏好</button>
+          <button type="button" disabled={tooLong || size > 1000 || !value.trim()}
+            onClick={() => insert(combined)}>填入任务说明</button>
+        </div>
+        {size > 1000 && <p role="alert">写作偏好最多 1000 字，请先缩短。</p>}
+        {tooLong && <p role="alert">填入后将超过 4000 字，请先缩短任务说明或偏好。</p>}
+      </>}
+      {pending && <small role="status">正在同步…</small>}
+      {!connected && <small>重新连接后可读取和保存偏好。</small>}
+      {status && <small role="status">{dirty ? '已同步之前的内容，新编辑待保存。' : status}</small>}
+      {error && <p role="alert">{error}</p>}
+      {connected && !pending && <div className="server-memory-actions">
+        {saved && dirty && <details>
+          <summary>对照服务器版本</summary>
+          <pre>{saved.text || '尚未保存偏好'}</pre>
+          <button type="button" onClick={() => { setEdit(undefined); setConfirm(false) }}>
+            采用服务器版本
+          </button>
+        </details>}
+        <button type="button" onClick={() => void sync()}>重新读取</button>
+      </div>}
+    </section>}
+  </>
+}
 
 interface Props {
+  bridge: Bridge
+  expired: PreferenceProps['expired']
   draft: Draft
   change: (draft: Draft) => void
   grants: Grant[]
@@ -13,8 +129,11 @@ interface Props {
   submit: (params: Record<string, unknown>) => void
 }
 
-export default function Composer({ draft, change, grants, writer, connected, busy, submit }: Props) {
+export default function Composer({
+  draft, change, grants, writer, connected, busy, submit, bridge, expired,
+}: Props) {
   const [error, setError] = useState('')
+  const descriptionTooLong = [...draft.description].length > 4000
   const [reading, setReading] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const loaded = useRef(false)
@@ -49,7 +168,7 @@ export default function Composer({ draft, change, grants, writer, connected, bus
 
   function send(event: FormEvent) {
     event.preventDefault()
-    if (!draft.title.trim() || busy || reading || !connected || !writer) return
+    if (!draft.title.trim() || descriptionTooLong || busy || reading || !connected || !writer) return
     const runAt = draft.schedule && new Date(draft.schedule).getTime() / 1000
     if (draft.schedule && (!runAt || (!draft.submittedKey && runAt * 1000 <= Date.now()))) {
       setError('请选择未来的执行时间，或清空时间立即执行。')
@@ -82,11 +201,15 @@ export default function Composer({ draft, change, grants, writer, connected, bus
           <input required maxLength={200} value={draft.title} placeholder="例如，整理本周项目进展"
             onChange={e => edit({ title: e.target.value })} />
         </label>
-        <label>任务说明
-          <textarea rows={6} maxLength={4000} value={draft.description}
+        <div className="server-instructions">
+          <label htmlFor="server-instructions">任务说明</label>
+          <textarea id="server-instructions" rows={6} value={draft.description}
             placeholder="写下目标、要点和希望交付的格式…"
             onChange={e => edit({ description: e.target.value })} />
-        </label>
+          <WriterPreferences bridge={bridge} connected={connected} expired={expired}
+            description={draft.description} insert={description => edit({ description })} />
+        </div>
+        {descriptionTooLong && <p role="alert">任务说明最多 4000 字，请先缩短。</p>}
         <div className="server-options">
           <label><span><CalendarClock size={15} /> 执行时间</span>
             <input type="datetime-local" value={draft.schedule}
@@ -139,7 +262,7 @@ export default function Composer({ draft, change, grants, writer, connected, bus
         <footer>
           <small>{connected ? writer && '写作 Agent · ' + writer : '未提交，草稿仅保留在本窗口'}</small>
           <button type="submit" className="server-primary"
-            disabled={!connected || !writer || !draft.title.trim() || (!!draft.file && !draft.consent)}>
+            disabled={!connected || !writer || descriptionTooLong || !draft.title.trim() || (!!draft.file && !draft.consent)}>
             <Send size={15} />{busy ? '正在提交…' : draft.submittedKey ? '重试提交' : '提交任务'}
           </button>
         </footer>

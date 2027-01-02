@@ -26,7 +26,7 @@ from app.server.rpc import (
     parse_message,
 )
 
-from . import devices
+from . import devices, writer_memory
 from .agent import ServerAgent
 from .identity import AuthenticationError, IdentityStore, Principal
 from .jobs import Jobs
@@ -147,6 +147,7 @@ def create_server(
     jobs = Jobs(accounts, store, spaces, agent, releases.lock)
     jobs.register(dispatcher)
     devices.register(dispatcher)
+    writer_memory.register(dispatcher, accounts)
     connections: set[RpcConnection] = set()
 
     @asynccontextmanager

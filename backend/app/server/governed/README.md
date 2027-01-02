@@ -67,6 +67,18 @@ python -m app.server.governed.client --username alice download 产物编号 ./we
 
 命令行另提供即时任务接口 `task.create`、`task.plan_accept`、`agent.run`。接受计划后手动执行，直接生成本人可见的文本文件。需要先审阅草稿再发布时使用上面的 `job.*` 流程。桌面服务器窗口展示最近 100 条 `job` 任务。
 
+### 跨端保存写作偏好
+
+桌面新建任务时展开「写作偏好」，可以保存、清空或将偏好填入任务说明。每个账号的私有工作区保存一份，最多 1000 个字符。管理员登录后也只能操作本人的偏好。服务不会自动将偏好附加到模型请求。填入后可编辑，提交时作为任务说明的一部分发送。清空偏好保留已提交任务中的文字和之前的备份。
+
+命令行先查看当前版本号，再用该版本号保存。下例从空偏好开始，保存时在提示后输入一行文本。若其他设备已更新，重新读取后再决定是否覆盖。
+
+~~~powershell
+python -m app.server.governed.client --username alice writer.memory.get
+python -m app.server.governed.client --username alice writer.memory.set 0
+python -m app.server.governed.client --username alice writer.memory.set 1 --clear
+~~~
+
 ## 4. 管理写作 Agent
 
 首次配置提供商后会发布默认写作版本。管理员可以保存新的指令草稿，检查版本后发布或停用。草稿不影响现行版本。发布替换会使旧版本任务在下一次调度或审批时失效，已有交付仍可查看。退回旧指令时用相同指令新建草稿并重新发布。改变服务器的模型名、提供商或地址后，使用新配置重新建草稿并发布。
@@ -83,7 +95,7 @@ python -m app.server.governed --data-dir $Data disable-user bob
 
 ## 5. 数据与运行边界
 
-- 单进程持有数据目录的独占锁。账号库包含身份、版本、调度状态、草稿及审计。各私有目录保存任务、设备授权、工作区文件和托管产物。数据库采用 SQLite，备份时保存整个数据目录。详见[备份、恢复与导入](MAINTENANCE.md)。
+- 单进程持有数据目录的独占锁。账号库包含身份、写作偏好、版本、调度状态、草稿及审计。各私有目录保存任务、设备授权、工作区文件和托管产物。数据库采用 SQLite，备份时保存整个数据目录。详见[备份、恢复与导入](MAINTENANCE.md)。
 - 进程中断时，对可能已调用模型的任务保留“待核实”状态，避免自动重复计费。审批后中断会核对唯一交付回执和实际文件。没有提交过的排队任务可继续调度。审批过期、输入不一致、账号停用或版本更换时不再发布。
 - 登录使用 `POST /auth/login`，会话查询和注销分别使用 `GET /auth/me`、`POST /auth/logout`。业务请求使用 `POST /rpc` 或 WebSocket `/rpc`，请求头为 `Authorization: Bearer <token>`。服务端从账号解析工作区，事件只发给当前工作区连接。桌面注销后不能再沿用旧会话。
 - 当前适合单节点、每人一个私有工作区。文本 Agent 没有终端、任意目录访问、邮箱和桌面控制权限。设备读取只针对用户选定并授权的文件。团队共享、跨节点接管和容量承诺需要独立的部署与验证。

@@ -230,16 +230,25 @@ class IdentityStore:
         return token, _principal(user)
 
     def authenticate(self, token: str) -> Principal:
+        with self.authorized(token) as (_, user):
+            return user
+
+    @contextmanager
+    def authorized(
+        self, token: str, *, write: bool = False
+    ) -> Iterator[tuple[sqlite3.Connection, Principal]]:
+        """Check identity inside the same transaction as account-scoped changes."""
         digest = _digest(token)
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             user = db.execute(
                 "SELECT users.* FROM sessions JOIN users USING(user_id) "
                 "WHERE token_digest=? AND expires_at>? AND disabled=0",
                 (digest, time()),
             ).fetchone()
-        if not user:
-            raise AuthenticationError
-        return _principal(user)
+            if not user:
+                raise AuthenticationError
+            yield db, _principal(user)
 
     def execution_owner(self, user_id: str, workspace_id: str) -> Principal | None:
         with self._db() as db:

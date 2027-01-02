@@ -27,6 +27,8 @@ _METHODS = {
     "job.decide": ("job_id", "decision"),
     "device.list": (),
     "device.revoke": ("grant_id",),
+    "writer.memory.get": (),
+    "writer.memory.set": (),
     "agent.list": (),
     "agent.revisions": (),
     "agent.draft": ("prompt",),
@@ -75,6 +77,9 @@ def _parser() -> argparse.ArgumentParser:
         command = commands.add_parser(method)
         for name in names:
             command.add_argument(name)
+        if method == "writer.memory.set":
+            command.add_argument("revision", type=int, help="当前写作偏好版本号")
+            command.add_argument("--clear", action="store_true", help="清空写作偏好")
         if method in {"job.submit", "job.decide"}:
             command.add_argument("--request-key", default=None)
         if method == "job.submit":
@@ -121,6 +126,8 @@ def _rpc(args: argparse.Namespace, auth: str, tls: ssl.SSLContext | None) -> int
                 print(json.dumps(json.loads(frame), ensure_ascii=False), flush=True)
             return 0
         params = {name: getattr(args, name) for name in _METHODS[args.command]}
+        if args.command == "writer.memory.set":
+            params.update(revision=args.revision, text=args.text)
         if args.command in {"job.submit", "job.decide"}:
             params["request_key"] = args.request_key or uuid4().hex
             print("请求编号", params["request_key"], file=sys.stderr)
@@ -160,6 +167,12 @@ def _rpc(args: argparse.Namespace, auth: str, tls: ssl.SSLContext | None) -> int
 
 
 def _run(args: argparse.Namespace) -> int:
+    if args.command == "writer.memory.set":
+        # Keep private content out of the shell history and process arguments.
+        args.text = "" if args.clear else input("输入一行写作偏好，最多 1000 字 ")
+        if not args.clear and not args.text.strip():
+            print("内容为空。如需清空，请指定 --clear。", file=sys.stderr)
+            return 1
     tls = None
     if args.url.scheme == "https":
         tls = ssl.create_default_context(cafile=args.ca_file)
