@@ -124,4 +124,8 @@ def test_only_default_local_desktop_host_enables_presets(monkeypatch):
     assert enabled()
     assert enabled("--host", "localhost")
     assert not enabled("--database", "isolated.db")
-    assert not enabled("--host", "0.0.0.0")
+    assert not enabled("--host", "::1")
+    # A non-loopback bind must fail before building the personal application.
+    with pytest.raises(SystemExit) as rejected:
+        enabled("--host", "0.0.0.0")
+    assert rejected.value.code == 2
