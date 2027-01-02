@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sqlite3
 from collections import OrderedDict
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import asdict
@@ -20,14 +21,17 @@ from starlette.datastructures import Headers
 from app.models.registry import ModelAdapterRegistry
 from app.run.ownership import DatabaseOwner
 from app.server.rpc import (
+    INVALID_STATE,
     JsonRpcError,
     RpcConnection,
     RpcContext,
     parse_message,
 )
 
-from . import devices, writer_memory
+from . import devices, teams, writer_memory
 from .agent import ServerAgent
+from .cluster import Cluster
+from .database import deployment, postgres
 from .identity import AuthenticationError, IdentityStore, Principal
 from .jobs import Jobs
 from .paths import check_database, local_path
@@ -47,6 +51,9 @@ class _Workspaces:
         self._spaces: dict[str, GovernedWorkspace] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self.stack = AsyncExitStack()
+
+    def current(self, workspace_id):
+        return self._spaces.get(workspace_id)
 
     async def get(self, principal: Principal) -> GovernedWorkspace:
         key = principal.workspace_id
@@ -123,14 +130,38 @@ async def _session(headers: Headers, store: IdentityStore) -> ServerSession:
     scheme, _, token = values[0].partition(" ")
     if scheme.lower() != "bearer":
         raise AuthenticationError
-    principal = await asyncio.to_thread(store.authenticate, token)
+    scopes = headers.getlist("x-taskmind-workspace")
+    if len(scopes) > 1 or (scopes and not _HEX_ID.fullmatch(scopes[0])):
+        raise AuthenticationError
+    principal = await asyncio.to_thread(
+        store.authenticate, token, scopes[0] if scopes else None
+    )
     return ServerSession(store, principal, token)
+
+
+async def _check_http_session(
+    session: ServerSession, *, transferred: bool = False
+) -> None:
+    if await session.active() or transferred:
+        return
+    # An old team request must not clear the login shared by other workspaces.
+    # Recheck the login only to classify the rejection, never to release data.
+    actor = session.principal
+    if actor.role != "private" and not actor.is_service:
+        try:
+            current = await asyncio.to_thread(session.store.authenticate, session.token)
+        except sqlite3.Error:
+            raise AuthenticationError from None
+        if current.user_id == actor.user_id:
+            raise teams.WorkspaceDenied
+    raise AuthenticationError
 
 
 def create_server(
     root: Path,
     *,
     provider: str | None = None,
+    external_workers: bool = False,
     registry: ModelAdapterRegistry | None = None,
 ) -> FastAPI:
     root = local_path(root)
@@ -141,10 +172,22 @@ def create_server(
     login_limit = _LoginLimit()
     agent = ServerAgent(provider, registry)
     dispatcher = build_workspace_dispatcher()
+    shared = postgres(accounts)
+
+    def authorize(user, method):
+        teams.require(user, method)
+        if (shared or external_workers) and (
+            method.startswith(("task.", "approval.")) or method == "agent.run"
+        ):
+            raise JsonRpcError(INVALID_STATE, "use job.* in worker or shared mode")
+
+    dispatcher.authorize = authorize
+    teams.register(dispatcher)
     agent.register(dispatcher)
     releases = Releases(accounts, agent)
     releases.register(dispatcher)
     jobs = Jobs(accounts, store, spaces, agent, releases.lock)
+    jobs.cluster = Cluster(jobs.db, external_workers, releases.profile)
     jobs.register(dispatcher)
     devices.register(dispatcher)
     writer_memory.register(dispatcher, accounts)
@@ -156,6 +199,10 @@ def create_server(
         owner.acquire()
         try:
             async with spaces.stack:
+                if shared:
+                    from .postgres import leader
+
+                    spaces.stack.enter_context(leader(deployment(root)))
                 spaces.stack.push_async_callback(agent.close)
                 await releases.load()
                 await jobs.start()
@@ -174,6 +221,15 @@ def create_server(
     )
     app.state.workspaces = spaces
     app.state.jobs = jobs
+    jobs.cluster.register(dispatcher, app, jobs)
+
+    @app.exception_handler(teams.WorkspaceDenied)
+    async def forbidden(_: Request, __: teams.WorkspaceDenied):
+        return JSONResponse(
+            {"detail": "Workspace unavailable"},
+            status_code=403,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.exception_handler(AuthenticationError)
     async def unauthenticated(_: Request, __: AuthenticationError):
@@ -213,7 +269,7 @@ def create_server(
             *(
                 conn.disconnect(code=1008)
                 for conn in connections
-                if conn.session == session
+                if conn.session.token == session.token
             )
         )
         return Response(status_code=204)
@@ -240,8 +296,7 @@ def create_server(
             raise HTTPException(404) from None
         if snapshot.content is None:
             raise HTTPException(413)
-        if not await session.active():
-            raise AuthenticationError
+        await _check_http_session(session)
         name = quote(item.filename, safe="")
         return Response(
             content=snapshot.content,
@@ -270,16 +325,16 @@ def create_server(
             raise HTTPException(400, "Expected JSON-RPC request with an id")
         space = await spaces.get(session.principal)
         peer = _HttpPeer(session, space)
-        if not await session.active():
-            raise AuthenticationError
+        await _check_http_session(session)
         ctx = RpcContext(space, peer, request_id=call.id)
         result = {"jsonrpc": "2.0", "id": call.id}
         try:
             result["result"] = await dispatcher.dispatch(call.method, call.params, ctx)
         except JsonRpcError as exc:
             result["error"] = exc.to_body()
-        if not await session.active():
-            raise AuthenticationError
+        await _check_http_session(
+            session, transferred=call.method == "team.transfer" and "result" in result
+        )
         return JSONResponse(
             jsonable_encoder(result), headers={"Cache-Control": "no-store"}
         )

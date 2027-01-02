@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld('taskmind', {
     login: (url: string, username: string, password: string) =>
       invoke('login', url, username, password),
     logout: () => invoke('logout'),
-    rpc: (method: string, params: Record<string, unknown>) => invoke('rpc', method, params),
-    download: (id: string) => invoke('download', id),
+    rpc: (method: string, params: Record<string, unknown>, workspace?: string) => invoke('rpc', method, params, workspace),
+    download: (id: string, workspace?: string) => invoke('download', id, workspace),
   },
 })

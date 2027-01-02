@@ -118,6 +118,7 @@ function WriterPreferences({ bridge, connected, expired, description, insert }: 
 }
 
 interface Props {
+  teamName?: string
   bridge: Bridge
   expired: PreferenceProps['expired']
   draft: Draft
@@ -130,7 +131,7 @@ interface Props {
 }
 
 export default function Composer({
-  draft, change, grants, writer, connected, busy, submit, bridge, expired,
+  draft, change, grants, writer, connected, busy, submit, bridge, expired, teamName,
 }: Props) {
   const [error, setError] = useState('')
   const descriptionTooLong = [...draft.description].length > 4000
@@ -195,7 +196,7 @@ export default function Composer({
   return (
     <form className="server-compose" onSubmit={send}>
       <h1>新建任务</h1>
-      <p>任务由服务器执行。离开后可以在其他设备上继续审批。</p>
+      <p>{teamName ? '提交给「' + teamName + '」，团队成员可查看任务内容和交付物。' : '任务由服务器执行。离开后可以在其他设备上继续审批。'}</p>
       <fieldset disabled={busy || reading}>
         <label>任务名称
           <input required maxLength={200} value={draft.title} placeholder="例如，整理本周项目进展"
@@ -206,8 +207,8 @@ export default function Composer({
           <textarea id="server-instructions" rows={6} value={draft.description}
             placeholder="写下目标、要点和希望交付的格式…"
             onChange={e => edit({ description: e.target.value })} />
-          <WriterPreferences bridge={bridge} connected={connected} expired={expired}
-            description={draft.description} insert={description => edit({ description })} />
+          {!teamName && <WriterPreferences bridge={bridge} connected={connected} expired={expired}
+            description={draft.description} insert={description => edit({ description })} />}
         </div>
         {descriptionTooLong && <p role="alert">任务说明最多 4000 字，请先缩短。</p>}
         <div className="server-options">
@@ -216,7 +217,7 @@ export default function Composer({
               onChange={e => edit({ schedule: e.target.value })} />
             <small>使用本机时区，留空立即执行</small>
           </label>
-          <label><span><Laptop size={15} /> 设备文件</span>
+          {!teamName && <label><span><Laptop size={15} /> 设备文件</span>
             <select disabled={!!draft.file} value={draft.grantId}
               onChange={e => edit({ grantId: e.target.value })}>
               <option value="">不使用设备</option>
@@ -227,7 +228,7 @@ export default function Composer({
               </option>)}
             </select>
             <small>{draft.grantId ? '执行时读取，设备离线则等待' : '可以选择已授权的单个文件'}</small>
-          </label>
+          </label>}
         </div>
         {draft.file ? (
           <div className="server-file">
@@ -238,7 +239,7 @@ export default function Composer({
             <label>
               <input type="checkbox" checked={draft.consent}
                 onChange={e => { setError(''); change({ ...draft, consent: e.target.checked }) }} />
-              允许将文件名和全文上传到当前服务器，用于本次任务
+              {teamName ? '允许向团队提交文件名和全文，用于本次任务' : '允许将文件名和全文上传到当前服务器，用于本次任务'}
             </label>
           </div>
         ) : (

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 from app.server.rpc import INVALID_STATE, JsonRpcError, RpcErrorCode
 
+from .database import connect
 from .identity import AuthenticationError
 from .session import ServerSession
 
@@ -42,7 +42,7 @@ def _read_or_replace(session: ServerSession, update: dict | None) -> dict:
 
 
 def register(dispatcher, accounts: Path) -> None:
-    with closing(sqlite3.connect(accounts)) as db, db:
+    with closing(connect(accounts)) as db, db:
         db.execute("""
             CREATE TABLE IF NOT EXISTS writer_memory(
                 user_id TEXT NOT NULL REFERENCES users(user_id),

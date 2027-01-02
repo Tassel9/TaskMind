@@ -10,8 +10,8 @@ interface TaskMindDesktopApi {
       is_admin: boolean
     }>
     logout(): Promise<void>
-    rpc(method: string, params: Record<string, unknown>): Promise<unknown>
-    download(id: string): Promise<boolean>
+    rpc(method: string, params: Record<string, unknown>, workspace?: string): Promise<unknown>
+    download(id: string, workspace?: string): Promise<boolean>
   }
   serverUrl?: string
   platform: string

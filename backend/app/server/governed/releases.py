@@ -11,6 +11,8 @@ from uuid import uuid4
 
 from app.server.rpc import INVALID_STATE, JsonRpcError, RpcErrorCode
 
+from .database import connect
+
 
 class Releases:
     def __init__(self, path: Path, agent):
@@ -20,7 +22,7 @@ class Releases:
         self.lock = agent.release_lock
 
     def _change(self, action: str, actor: str, value: str):
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(connect(self.path)) as db, db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
             db.execute("""
@@ -44,7 +46,9 @@ class Releases:
                     ).fetchone()
                 ):
                     db.execute(
-                        "INSERT INTO agent_revisions VALUES(?,?,?,?,?,'published',?,?)",
+                        "INSERT INTO agent_revisions(version,profile,prompt,"
+                        "created_by,created_at,status,updated_by,updated_at) "
+                        "VALUES(?,?,?,?,?,'published',?,?)",
                         (
                             self.profile,
                             self.profile,
@@ -58,7 +62,9 @@ class Releases:
             elif action == "agent.draft":
                 version = "writer-" + uuid4().hex
                 db.execute(
-                    "INSERT INTO agent_revisions VALUES(?,?,?,?,?,'draft',?,?)",
+                    "INSERT INTO agent_revisions(version,profile,prompt,"
+                    "created_by,created_at,status,updated_by,updated_at) "
+                    "VALUES(?,?,?,?,?,'draft',?,?)",
                     (version, self.profile, value, actor, now, actor, now),
                 )
                 return {"version": version, "status": "draft"}

@@ -53,6 +53,7 @@ class RpcDispatcher:
         self._catalog = catalog
         self.in_flight = 0
         self._methods: dict[str, Handler] = {}
+        self.authorize: Callable[[Any, str], None] | None = None
 
     def register(self, method: str, handler: Handler) -> None:
         if not method or not method.strip():
@@ -76,6 +77,8 @@ class RpcDispatcher:
     ) -> Any:
         """派发一个 method；未注册 → Method not found；异常 → Internal error。"""
 
+        if self.authorize:
+            self.authorize(ctx.principal, method)
         handler = self._methods.get(method)
         if handler is None:
             raise JsonRpcError(

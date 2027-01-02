@@ -23,6 +23,8 @@ from app.server.rpc.dispatcher import Handler
 from app.server.rpc.methods import approvals, artifacts, tasks
 from app.task import FileTaskStore, Task, TaskStatus
 
+from .database import postgres
+from .objects import Objects
 from .paths import check_database, private_directory
 
 
@@ -43,6 +45,11 @@ class GovernedWorkspace:
         check_database(database)
         check_database(root / "devices.sqlite3")
         self.hub = RpcHub()
+        accounts = root.parents[1] / "accounts.sqlite3"
+        self.shared = postgres(accounts)
+        if self.shared:
+            self.artifact_store = self.artifact_service = Objects(accounts, root.name)
+            return
         self.artifact_store = SQLiteArtifactStore(database)
         self.artifact_service = ArtifactService(
             self.artifact_store, self.workspace_root, managed_dir=managed
@@ -56,6 +63,8 @@ class GovernedWorkspace:
 
     async def initialize(self) -> None:
         private_directory(self.root, exist_ok=True)
+        if self.shared:
+            return
         check_database(self.root / "workspace.db")
         self.workspace_root.mkdir(exist_ok=True)
         await self.artifact_store.initialize()

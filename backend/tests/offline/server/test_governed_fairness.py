@@ -80,7 +80,11 @@ def _wait_for_transition(journal, owner, item, previous):
     # Read the journal without a client action, including after session revocation.
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        job = journal.get(owner, item)
+        with journal._db() as db:
+            job = db.execute(
+                "SELECT * FROM server_jobs WHERE workspace_id=? AND id=?",
+                (owner.workspace_id, item),
+            ).fetchone()
         if job["status"] != previous:
             return job
         time.sleep(0.05)
@@ -121,7 +125,15 @@ def test_inference_rechecks_owner_and_release_before_approval(
         job = _wait_for_transition(journal, owner, item, "running")
         assert job["status"] == expected
         assert job["draft"] is None and job["artifact_id"] is None
-        events = journal.audit(owner, item)["events"]
+        if change == "disable":
+            from app.server.rpc import JsonRpcError
+
+            with pytest.raises(JsonRpcError):
+                journal.audit(owner, item)
+        with journal._db() as db:
+            events = db.execute(
+                "SELECT status FROM job_events WHERE job_id=? ORDER BY seq", (item,)
+            ).fetchall()
         assert [e["status"] for e in events] == ["queued", "running", expected]
         assert len(model.requests) == 1
 

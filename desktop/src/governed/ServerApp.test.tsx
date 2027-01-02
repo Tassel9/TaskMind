@@ -23,6 +23,8 @@ function setup(job?: Job) {
     if (state.expired) throw new Error('登录已失效，请重新登录。')
     if (state.offline) throw new Error('无法连接服务器，操作结果未知。')
     switch (method) {
+      case 'team.list': return { teams: [] }
+      case 'job.events': return { events: [], cursor: 0, more: false }
       case 'writer.memory.get': return state.preference
       case 'writer.memory.set':
         if (params.revision !== state.preference.revision) throw new Error('服务器拒绝了操作')

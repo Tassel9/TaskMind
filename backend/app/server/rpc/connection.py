@@ -73,6 +73,11 @@ class RpcConnection:
         self.compact_results = False
         self.desktop_session = desktop_session
         self.session = session
+        if session is not None:
+            # Server clients can catch up from job.events. Reserve enough room
+            # for the largest job.list but limit each stalled subscription.
+            self.MAX_FRAMES = 128
+            self.MAX_BYTES = 4 * 1024 * 1024
         self.connector_requests: set[asyncio.Task[Any]] = set()
         self._websocket = websocket
         self._dispatcher = dispatcher
@@ -224,8 +229,9 @@ class RpcConnection:
     def _fail_connection(self, reason: str) -> None:
         if self._closed:
             return
-        logger.warning("Closing RPC connection (%s, %d pending bytes)",
-                       reason, self._pending_bytes)
+        logger.warning(
+            "Closing RPC connection (%s, %d pending bytes)", reason, self._pending_bytes
+        )
         self._stop_sending()
         self._closing = asyncio.create_task(self._disconnect())
 
@@ -259,23 +265,44 @@ class RpcConnection:
         finally:
             self._writer = None
 
-    async def _send(self, payload: dict[str, Any]) -> None:
+    @staticmethod
+    def encode_notification(method: str, params: Any) -> tuple[str, int]:
+        text = json.dumps(
+            {
+                "jsonrpc": JSONRPC_VERSION,
+                "method": method,
+                "params": _to_jsonable(params),
+            },
+            ensure_ascii=False,
+        )
+        return text, len(text.encode("utf-8"))
+
+    def enqueue_notification(self, frame: tuple[str, int]) -> None:
+        self._enqueue(*frame, None)
+
+    def _enqueue(self, text: str, size: int, done: asyncio.Future[None] | None) -> None:
         if self._closed:
             return
-        text = json.dumps(_to_jsonable(payload), ensure_ascii=False)
-        size = len(text.encode("utf-8"))
-        if (len(self._outbox) >= self.MAX_FRAMES
-                or self._pending_bytes + size > self.MAX_BYTES):
+        if (
+            len(self._outbox) >= self.MAX_FRAMES
+            or self._pending_bytes + size > self.MAX_BYTES
+        ):
             self._fail_connection("outbox full")
             return
         # A reply waits for its own write. Broadcasts only enqueue, so a slow
         # subscriber cannot hold a producer or another client's cancel RPC.
-        done = asyncio.get_running_loop().create_future() if "id" in payload else None
         self._outbox.append((text, size, done))
         self._pending_bytes += size
         if self._writer is None:
             self._writer = asyncio.create_task(self._drain())
-        if done is not None:
+
+    async def _send(self, payload: dict[str, Any]) -> None:
+        if self._closed:
+            return
+        text = json.dumps(_to_jsonable(payload), ensure_ascii=False)
+        done = asyncio.get_running_loop().create_future()
+        self._enqueue(text, len(text.encode("utf-8")), done)
+        if not self._closed:
             await done
 
     async def send_response(self, request_id: str | int, result: Any) -> None:
@@ -304,13 +331,8 @@ class RpcConnection:
         )
 
     async def send_notification(self, method: str, params: Any) -> None:
-        await self._send(
-            {
-                "jsonrpc": JSONRPC_VERSION,
-                "method": method,
-                "params": params,
-            }
-        )
+        if not self._closed:
+            self.enqueue_notification(self.encode_notification(method, params))
 
 
 __all__ = ["RpcConnection"]

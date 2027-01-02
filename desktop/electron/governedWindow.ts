@@ -49,7 +49,7 @@ export function startServerWindow(icon: string): void {
           value = await client.logout()
           break
         case 'rpc':
-          value = await client.rpc(args[0], args[1])
+          value = await client.rpc(args[0], args[1], args[2])
           break
         case 'download':
           value = await client.download(args[0], async () => {
@@ -59,7 +59,7 @@ export function startServerWindow(icon: string): void {
               properties: ['dontAddToRecent', 'showOverwriteConfirmation'],
             })
             if (!result.canceled && trusted()) return result.filePath
-          })
+          }, args[1])
           break
         default:
           throw new ClientError('不支持的操作。')

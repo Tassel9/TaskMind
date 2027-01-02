@@ -13,8 +13,16 @@ from uuid import uuid4
 
 from app.server.rpc import INVALID_STATE, RESOURCE_NOT_FOUND, JsonRpcError
 
-from . import devices
+from . import devices, teams
+from .database import connect
 from .identity import Principal
+
+WORKER_RESULTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS worker_results (
+    job_id TEXT PRIMARY KEY REFERENCES server_jobs,
+    draft TEXT NOT NULL, checksum TEXT NOT NULL, tokens INTEGER NOT NULL
+);
+"""
 
 
 def digest(text: str) -> str:
@@ -57,10 +65,11 @@ class Journal:
                 );
                 CREATE INDEX IF NOT EXISTS job_events_id ON job_events(job_id,seq);
             """)
+            db.execute(WORKER_RESULTS_SCHEMA)
 
     @contextmanager
     def _db(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path)
+        db = connect(self.path)
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
@@ -73,9 +82,10 @@ class Journal:
 
     @staticmethod
     def _get(db, owner: Principal, job_id: str) -> dict:
+        teams.authorize_job(db, owner, "job.get")
         row = db.execute(
-            "SELECT * FROM server_jobs WHERE id=? AND workspace_id=? AND user_id=?",
-            (job_id, owner.workspace_id, owner.user_id),
+            "SELECT * FROM server_jobs WHERE id=? AND workspace_id=?",
+            (job_id, owner.workspace_id),
         ).fetchone()
         if not row:
             raise JsonRpcError(RESOURCE_NOT_FOUND, "job not found")
@@ -93,24 +103,59 @@ class Journal:
         fields["status"] = status
         assignments = ",".join(f"{key}=?" for key in fields)
         changed = db.execute(
-            f"UPDATE server_jobs SET {assignments} WHERE id=? AND status=?",
-            (*fields.values(), job["id"], job["status"]),
+            f"UPDATE server_jobs SET {assignments} WHERE id=? AND status=?"
+            + (" AND user_id=?" if "user_id" in job else ""),
+            (
+                *fields.values(),
+                job["id"],
+                job["status"],
+                *((job["user_id"],) if "user_id" in job else ()),
+            ),
         )
         if changed.rowcount != 1:
             raise conflict()
+        if job["status"] in ("running", "ready") and status not in ("running", "ready"):
+            db.execute("DELETE FROM worker_results WHERE job_id=?", (job["id"],))
         Journal._event(db, job["id"], status, actor)
         job.update(fields)
 
+    def notice(self, job_id):
+        with self._db() as db:
+            row = db.execute(
+                "SELECT workspace_id,id,status FROM server_jobs WHERE id=?", (job_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def events(self, owner: Principal, after: int, limit: int) -> dict:
+        with self._db() as db:
+            teams.authorize_job(db, owner, "job.events")
+            rows = db.execute(
+                "SELECT e.seq,e.job_id,e.status,e.created_at FROM job_events e "
+                "JOIN server_jobs j ON j.id=e.job_id WHERE j.workspace_id=? "
+                "AND e.seq>? ORDER BY e.seq LIMIT ?",
+                (owner.workspace_id, after, limit + 1),
+            ).fetchall()
+            events = [dict(row) for row in rows[:limit]]
+            return {
+                "events": events,
+                "more": len(rows) > limit,
+                "cursor": events[-1]["seq"] if events else after,
+            }
+
     def list(self, owner: Principal) -> list[dict]:
         with self._db() as db:
+            teams.authorize_job(db, owner, "job.list")
+            actor = "user_id," if owner.role != "private" else ""
             return [
                 dict(row)
                 for row in db.execute(
-                    "SELECT id,title,description,filename,grant_id,version,created_at,"
-                    "run_at,status,artifact_id,error,expires_at,NULL AS draft "
-                    "FROM server_jobs WHERE workspace_id=? AND user_id=? "
+                    "SELECT "
+                    + actor
+                    + "id,title,description,filename,grant_id,version,"
+                    "created_at,run_at,status,artifact_id,error,expires_at,"
+                    "NULL AS draft FROM server_jobs WHERE workspace_id=? "
                     "ORDER BY created_at DESC,rowid DESC LIMIT 100",
-                    (owner.workspace_id, owner.user_id),
+                    (owner.workspace_id,),
                 )
             ]
 
@@ -160,11 +205,7 @@ class Journal:
         signature = digest(json.dumps([method, data], sort_keys=True))
         now = int(time())
         with self._db(write=True) as db:
-            if not db.execute(
-                "SELECT 1 FROM users WHERE user_id=? AND workspace_id=? AND disabled=0",
-                (owner.user_id, owner.workspace_id),
-            ).fetchone():
-                raise conflict()
+            teams.authorize_job(db, owner, method)
             if key:
                 previous = db.execute(
                     "SELECT job_id,digest FROM job_requests "
@@ -174,7 +215,10 @@ class Journal:
                 if previous:
                     if previous["digest"] != signature:
                         raise conflict()
-                    return self._get(db, owner, previous["job_id"])
+                    original = self._get(db, owner, previous["job_id"])
+                    if method == "job.submit" and original["user_id"] != owner.user_id:
+                        raise conflict()
+                    return original
 
             if method == "job.submit":
                 if not version:
@@ -183,7 +227,7 @@ class Journal:
                 grant = data.get("grant_id")
                 run_at = data.get("run_at", now)
                 if grant:
-                    if workspace_root is None:
+                    if workspace_root is None or owner.role != "private":
                         raise conflict()
                     try:
                         devices.bind_job(
@@ -213,14 +257,34 @@ class Journal:
                         "queued",
                     ),
                 )
+                teams.charge(db, owner, job_id)
                 self._event(db, job_id, "queued", owner.user_id)
                 job = self._get(db, owner, job_id)
             else:
                 job = self._get(db, owner, data["job_id"])
                 if method == "job.cancel":
-                    if job["status"] in ("queued", "reserving", "waiting_device"):
+                    if owner.user_id != job["user_id"] and owner.role not in (
+                        "owner",
+                        "admin",
+                    ):
+                        raise conflict()
+                    leased = (
+                        job["status"] == "running"
+                        and db.execute(
+                            "SELECT 1 FROM worker_leases WHERE job_id=?", (job["id"],)
+                        ).fetchone()
+                    )
+                    if (
+                        job["status"]
+                        in ("queued", "reserving", "waiting_device", "ready")
+                        or leased
+                    ):
+                        if leased:
+                            db.execute(
+                                "DELETE FROM worker_leases WHERE job_id=?", (job["id"],)
+                            )
                         if job["grant_id"]:
-                            if workspace_root is None:
+                            if workspace_root is None or owner.role != "private":
                                 raise conflict()
                             devices.cancel_job(
                                 db,
@@ -247,6 +311,8 @@ class Journal:
                                 owner.user_id,
                                 decided_by=owner.user_id,
                             )
+                            if approved:
+                                teams.record_decision(db, owner, job["id"])
                     elif job["status"] not in (
                         ("publishing", "completed", "expired")
                         if approved
@@ -266,11 +332,24 @@ class Journal:
             self._change(db, updated, status, **fields)
         return updated
 
-    def recover(self) -> None:
+    def recover(self, external=False) -> None:
         # Single host ownership is acquired before recovery. Never reissue a
         # possibly billed model call just because its reply was not persisted.
         with self._db(write=True) as db:
-            for row in db.execute("SELECT * FROM server_jobs WHERE status='running'"):
+            if (
+                not external
+                and db.execute(
+                    "SELECT 1 FROM server_jobs WHERE status='ready' OR id IN "
+                    "(SELECT job_id FROM worker_leases) LIMIT 1"
+                ).fetchone()
+            ):
+                raise ValueError(
+                    "Drain outstanding external jobs before switching modes"
+                )
+            for row in db.execute(
+                "SELECT * FROM server_jobs WHERE status='running' AND id NOT IN "
+                "(SELECT job_id FROM worker_leases)"
+            ):
                 self._change(
                     db, dict(row), "review", error="服务中断，请核对本次模型调用"
                 )
@@ -285,7 +364,7 @@ class Journal:
                     "WHERE status IN ('reserving','publishing') "
                     "OR (status IN ('queued','waiting_device') AND run_at<=?) "
                     "OR (status='pending' AND expires_at<=?) "
-                    "OR (status IN ('pending','queued','waiting_device') AND "
+                    "OR (status IN ('pending','queued','waiting_device','ready') AND "
                     "(version<>? OR user_id IN "
                     "(SELECT user_id FROM users WHERE disabled=1))) "
                     "ORDER BY (status='waiting_device'), run_at, rowid",

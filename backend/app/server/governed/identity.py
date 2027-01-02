@@ -13,7 +13,8 @@ from pathlib import Path
 from time import time
 from uuid import uuid4
 
-from .paths import check_database, local_path, private_directory
+from .database import connect
+from .paths import local_path, private_directory
 
 _ROUNDS = 600_000
 _LOGIN_LIMIT = 5
@@ -34,6 +35,9 @@ class Principal:
     username: str
     workspace_id: str
     is_admin: bool
+    role: str = "private"
+    membership_id: str = ""
+    is_service: bool = False
 
 
 def _principal(row: sqlite3.Row) -> Principal:
@@ -108,11 +112,13 @@ class IdentityStore:
                     expires_at REAL NOT NULL
                 );
             """)
+            from .teams import initialize
+
+            initialize(db)
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
-        check_database(self._path)
-        db = sqlite3.connect(self._path)
+        db = connect(self._path)
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
@@ -155,7 +161,7 @@ class IdentityStore:
                         name,
                         name.casefold(),
                         user.workspace_id,
-                        admin,
+                        int(admin),
                         salt,
                         _ROUNDS,
                         verifier,
@@ -168,6 +174,7 @@ class IdentityStore:
     def disable(self, username: str) -> None:
         key = _username(username).casefold()
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "UPDATE users SET disabled=1 WHERE name_key=? RETURNING user_id",
                 (key,),
@@ -185,8 +192,9 @@ class IdentityStore:
             db.execute("DELETE FROM login_attempts WHERE expires_at<=?", (now,))
             reserved = db.execute(
                 "INSERT INTO login_attempts VALUES (?,1,?) "
-                "ON CONFLICT(name_digest) DO UPDATE SET attempts=attempts+1 "
-                "WHERE attempts<?",
+                "ON CONFLICT(name_digest) DO UPDATE SET "
+                "attempts=login_attempts.attempts+1 "
+                "WHERE login_attempts.attempts<?",
                 (name_digest, now + _WINDOW, _LOGIN_LIMIT),
             )
             if not reserved.rowcount:
@@ -229,35 +237,49 @@ class IdentityStore:
             db.execute("DELETE FROM login_attempts WHERE name_digest=?", (name_digest,))
         return token, _principal(user)
 
-    def authenticate(self, token: str) -> Principal:
-        with self.authorized(token) as (_, user):
+    def authenticate(self, token: str, workspace_id: str | None = None) -> Principal:
+        with self.authorized(token, workspace_id=workspace_id) as (_, user):
             return user
 
     @contextmanager
     def authorized(
-        self, token: str, *, write: bool = False
+        self, token: str, *, write: bool = False, workspace_id: str | None = None
     ) -> Iterator[tuple[sqlite3.Connection, Principal]]:
         """Check identity inside the same transaction as account-scoped changes."""
         digest = _digest(token)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            user = db.execute(
-                "SELECT users.* FROM sessions JOIN users USING(user_id) "
-                "WHERE token_digest=? AND expires_at>? AND disabled=0",
+            from .teams import resolve
+
+            row = db.execute(
+                "SELECT sessions.user_id FROM sessions "
+                "WHERE token_digest=? AND expires_at>?",
                 (digest, time()),
             ).fetchone()
-            if not user:
+            if not row:
                 raise AuthenticationError
-            yield db, _principal(user)
+            yield db, resolve(db, row["user_id"], workspace_id)
 
-    def execution_owner(self, user_id: str, workspace_id: str) -> Principal | None:
+    def execution_owner(
+        self, user_id: str, workspace_id: str, job_id: str | None = None
+    ) -> Principal | None:
+        from .teams import active_authority
+
         with self._db() as db:
-            user = db.execute(
-                "SELECT * FROM users WHERE user_id=? AND workspace_id=? AND disabled=0",
-                (user_id, workspace_id),
-            ).fetchone()
-        return _principal(user) if user else None
+            db.execute("BEGIN")
+            return active_authority(db, user_id, workspace_id, job_id, "job.submit")
+
+    def approval_active(self, user_id: str, workspace_id: str, job_id: str) -> bool:
+        from .teams import active_authority
+
+        with self._db() as db:
+            db.execute("BEGIN")
+            return (
+                active_authority(db, user_id, workspace_id, job_id, "job.decide")
+                is not None
+            )
 
     def logout(self, token: str) -> None:
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM sessions WHERE token_digest=?", (_digest(token),))

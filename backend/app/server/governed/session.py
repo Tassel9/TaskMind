@@ -17,7 +17,9 @@ class ServerSession:
 
     async def active(self) -> bool:
         try:
-            user = await asyncio.to_thread(self.store.authenticate, self.token)
+            user = await asyncio.to_thread(
+                self.store.authenticate, self.token, self.principal.workspace_id
+            )
             return user == self.principal
         except (AuthenticationError, sqlite3.Error):
             return False
