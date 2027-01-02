@@ -47,6 +47,16 @@ class ModelAdapterRegistry:
             self._configs[name] = config
         self._instances.pop(name, None)
 
+    async def unregister(self, provider: str) -> None:
+        """Release a dynamic client while preserving the built-in providers."""
+        if provider not in self._configs or provider in ModelProvider:
+            return
+        del self._configs[provider]
+        del self._factories[provider]
+        instance = self._instances.pop(provider, None)
+        if instance is not None:
+            await instance.close()
+
     def configured(self) -> dict[str, ProviderConfig]:
         """Enumerate live keys and injected profiles without constructing SDKs."""
         configured = {

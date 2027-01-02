@@ -41,8 +41,11 @@ class ModelCapabilities:
     context_window: int
     max_output_tokens: int
     source: CapabilitySource
+    preferred_input_tokens: int | None = None
 
     def __post_init__(self) -> None:
+        if self.preferred_input_tokens is not None and self.preferred_input_tokens <= 0:
+            raise ValueError("preferred_input_tokens must be greater than zero")
         if not self.provider.strip():
             raise ValueError("provider cannot be empty")
         if not self.model.strip():
@@ -105,6 +108,7 @@ class ModelCapabilityRegistry:
         *,
         context_window: int | None = None,
         max_output_tokens: int | None = None,
+        preferred_input_tokens: int | None = None,
     ) -> ModelCapabilities:
         """为用户覆盖当前模型的能力；未提供的字段沿用既有值。"""
 
@@ -120,6 +124,7 @@ class ModelCapabilityRegistry:
             context_window=context_window,
             max_output_tokens=max_output_tokens,
             source=CapabilitySource.OVERRIDE,
+            preferred_input_tokens=preferred_input_tokens,
         )
         self._overrides[(provider, model)] = capabilities
         return capabilities

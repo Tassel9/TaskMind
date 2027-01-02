@@ -121,6 +121,78 @@ it('本机选择和思考深度随首条消息送往主 Agent，随后记在新�
   expect(screen.getByLabelText('思考深度，当前为高')).toBeTruthy()
 })
 
+it('重新检测 Basalt 时用本机 DeepSeek 1214 替换 Qwen4，发送准确的模型 ID', async () => {
+  const ds = { provider: 'local-deepseek', model: 'deepseek-v4.1-flash-1214' }
+  click(/切换模型/)
+  call.mockResolvedValueOnce({ default: cloud, options: [
+    choices.options[0], { ...ds, efforts: ['off', 'low', 'high', 'max'] },
+  ] })
+  click('检测本机 Basalt 模型')
+  const entry = await screen.findByRole('button', { name: /DeepSeek V4.1 Flash 1214/ })
+  expect(call).toHaveBeenCalledWith('model_settings.options', { discover_local: true })
+  expect(screen.queryByRole('button', { name: /本机 Qwen4/ })).toBeNull()
+  expect(entry.title).toBe(ds.model)
+  fireEvent.click(entry)
+  expect(screen.getByText('DeepSeek 1214')).toBeTruthy()
+  click(/思考深度/)
+  click('关闭')
+  type('本地测试')
+  click('发送')
+  await waitFor(() => expect(call).toHaveBeenCalledWith('conversation.send',
+    expect.objectContaining({ model_selection: { ...ds, reasoning_effort: 'off' } }), { timeoutMs: 0 }))
+})
+
+const ds1214 = { provider: 'local-deepseek', model: 'deepseek-v4.1-flash-1214' }
+const desktopModels = (active: boolean) => ({ default: cloud, options: [
+  choices.options[0],
+  { ...local, efforts: ['off'], local_state: active ? 'stopped' : 'loaded' },
+  { ...ds1214, efforts: ['off', 'high'], local_state: active ? 'loaded' : 'stopped' },
+] })
+
+async function showOfflineModel() {
+  click(/切换模型/)
+  call.mockResolvedValueOnce(desktopModels(false))
+  click('检测本机 Basalt 模型')
+  return screen.findByRole('button', { name: /DeepSeek V4.1 Flash 1214.*未加载/ })
+}
+
+it('灰点可按需加载，切换成功后才保存 1214，加载中不允许重复操作', async () => {
+  type('保留这段草稿')
+  const entry = await showOfflineModel()
+  expect(entry.querySelector('.tm-model-dot')?.getAttribute('data-state')).toBe('stopped')
+  expect(screen.getByRole('button', { name: /Qwen4.*已加载/ }).querySelector('.tm-model-dot')
+    ?.getAttribute('data-state')).toBe('loaded')
+  let finish!: (result: unknown) => void
+  call.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  fireEvent.click(entry)
+  expect(screen.getByText(/正在切换至/)).toBeTruthy()
+  expect((entry as HTMLButtonElement).disabled).toBe(true)
+  expect(draft().disabled).toBe(true)
+  expect(readModel(modelKey(null, home))).toBeUndefined()
+  expect(call).toHaveBeenCalledWith('model_settings.activate_local',
+    { provider: ds1214.provider }, { timeoutMs: 0 })
+  await act(async () => finish(desktopModels(true)))
+  await screen.findByText('DeepSeek 1214')
+  expect(readModel(modelKey(null, home))).toEqual(ds1214)
+  call.mockResolvedValueOnce(desktopModels(true))
+  click(/切换模型/)
+  await screen.findByRole('button', { name: /DeepSeek V4.1 Flash 1214.*已加载/ })
+  expect(screen.queryByText(/当前模型不可用|上次选择的本机模型未加载/)).toBeNull()
+  expect(draft().value).toBe('保留这段草稿')
+  expect(draft().disabled).toBe(false)
+})
+
+it('加载失败保留选择并显示重试提示', async () => {
+  const entry = await showOfflineModel()
+  call.mockRejectedValueOnce(new Error('模型未能就绪'))
+  call.mockResolvedValueOnce(desktopModels(false))
+  fireEvent.click(entry)
+  await screen.findByText('模型未能就绪')
+  expect(readModel(modelKey(null, home))).toBeUndefined()
+  expect(screen.getByLabelText('切换模型，当前为deepseek-flash')).toBeTruthy()
+  expect(draft().disabled).toBe(false)
+})
+
 it('不能设置深度的自定义模型不会带上一个模型的参数', async () => {
   click(/思考深度/)
   click('最高')

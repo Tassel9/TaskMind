@@ -47,6 +47,7 @@ class WorkspaceHost:
         self.catalog = catalog
         self.factory = factory
         self.discover = discover
+        self.basalt_switching = False
         self.instances = {catalog.root: (self.current, self.state.hub)}
         self.requests: Counter[Application] = Counter()
         self.closing: dict[Path, asyncio.Task[None]] = {}

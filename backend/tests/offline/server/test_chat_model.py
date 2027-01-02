@@ -69,6 +69,7 @@ async def test_options_and_rejections_are_local_and_do_not_reveal_secrets(models
     chat.ctx.connection.desktop_session = None
     for method, params in [
         ("model_settings.options", {}),
+        ("model_settings.activate_local", {"provider": "local-deepseek"}),
         ("conversation.send", dict(conversation_id=cid, content="x")),
         ("run.recover", dict(run_id="x")),
     ]:

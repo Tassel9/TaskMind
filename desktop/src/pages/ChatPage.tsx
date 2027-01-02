@@ -367,7 +367,7 @@ function ConversationPane({
             <QueueDock rows={queue.rows} paused={!!inbox?.paused} runId={inFlight?.run_id ?? null} mode={mode}
               busy={queue.busy} change={queue.change}
               restore={text => setDraft([draft.text, text].filter(Boolean).join('\n\n'))} />
-            <Composer disabled={loading || history.isError ||
+            <Composer disabled={!!models.activating || loading || history.isError ||
               (runAction.isPending && !(runAction.variables.action === 'recover' && running))}
               home={home} sending={sending} running={running} onStop={() => void act('pause')}
               queueBusy={queue.busy}

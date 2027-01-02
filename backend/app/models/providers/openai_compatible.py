@@ -113,7 +113,7 @@ class OpenAICompatibleAdapter(ModelAdapter):
 
     def _chat_messages(self, request: ModelRequest) -> list[dict[str, Any]]:
         messages = [_chat_message(message) for message in request.messages]
-        if self.provider == "deepseek" and deepseek_tool_mode(request):
+        if deepseek_tool_mode(request, self.provider):
             # DeepSeek requires this field for assistant history in tool mode.
             for message, wire in zip(request.messages, messages, strict=True):
                 if message.role is MessageRole.ASSISTANT:

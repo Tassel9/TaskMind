@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .config import ProviderConfig
-from .types import ApiStyle
+from .types import DEEPSEEK_1214, LOCAL_DEEPSEEK, LOCAL_QWEN, ApiStyle
 
 # These are suggestions for official services, not a remote entitlement check.
 _PRESETS = {
@@ -54,7 +54,13 @@ class ModelSelection(BaseModel):
     def efforts(self, style: ApiStyle) -> tuple[str, ...]:
         """Advertise distinct controls only for recognized model/API pairs."""
         name = self.model.lower()
-        if self.provider == "local-qwen4" and style == ApiStyle.CHAT_COMPLETIONS:
+        if (
+            self.provider == LOCAL_DEEPSEEK
+            and self.model == DEEPSEEK_1214
+            and style == ApiStyle.CHAT_COMPLETIONS
+        ):
+            return _DEEPSEEK
+        if self.provider == LOCAL_QWEN and style == ApiStyle.CHAT_COMPLETIONS:
             return ("off", "low", "medium", "high", "xhigh", "max")
         if self.provider == "deepseek" and name in {
             "deepseek-flash",

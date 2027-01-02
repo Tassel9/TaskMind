@@ -135,6 +135,16 @@
 .tm-choices form { display: grid; gap: 8px; padding: 8px; }
 .tm-choices form :is(input,select) { font: inherit; border: 1px solid var(--border-strong); border-radius: 7px; padding: 7px; width: 100%; }
 .tm-choices form [role=alert] { color: var(--danger); overflow-wrap: anywhere; }
+.tm-model-dot {
+  flex: none;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #989da6;
+}
+.tm-model-dot[data-state="loaded"] { background: #24a36a; }
+.tm-model-dot[data-state="loading"] { background: #d99020; }
 .tm-choice-model { margin-left: auto; }
 @container desk (width < 610px) {
   .tm-choice-trigger { max-width: 154px; padding: 5px; gap: 4px; }
