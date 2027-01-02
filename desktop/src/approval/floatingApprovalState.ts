@@ -23,6 +23,7 @@ export interface FloatingApprovalState {
 }
 
 export type FloatingApprovalEvent =
+  | { type: 'disconnected' }
   | { type: 'sync_pending'; approvals: ApprovalRequest[] }
   | { type: 'approval_required'; approval: ApprovalRequest }
   | { type: 'approval_resolved'; approval: ApprovalRequest }
@@ -76,6 +77,9 @@ export function reduceFloatingApprovalState(
   event: FloatingApprovalEvent,
 ): FloatingApprovalState {
   switch (event.type) {
+    case 'disconnected':
+      // 切换工作区后收不到旧任务的终态，不能让它挡住新工作区的审批。
+      return initialFloatingApprovalState
     case 'sync_pending': {
       const pending = event.approvals.filter(isDesktopApproval)
       if (!state.current || isWaitingForDecision(state.phase)) {

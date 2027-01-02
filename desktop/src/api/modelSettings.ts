@@ -9,6 +9,9 @@ export type ApiStyle = 'responses' | 'chat_completions' | 'anthropic_messages'
 export interface ProviderModelSettings {
   provider: ModelProvider
   label: string
+  /** Host 提供的官方端点预设。旧版 Host 缺少时保留手填。 */
+  official_host?: string
+  preset_models?: string[]
   model: string
   base_url: string | null
   api_style: ApiStyle
@@ -49,6 +52,7 @@ export interface ModelSettingsView {
   restart_required: boolean
   restart_supported: boolean
   restart_blocked_by_run_ids: string[]
+  restart_blocked_by_workspace?: boolean
   can_restart: boolean
 }
 

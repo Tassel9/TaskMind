@@ -397,6 +397,40 @@ async def test_runtime_removes_legacy_date_without_injecting_current_time() -> N
 
 
 @pytest.mark.asyncio
+async def test_legacy_history_cleaned_once_and_preserved_across_tool_rounds(
+    monkeypatch,
+) -> None:
+    from app.agent import loop
+
+    system = Message(role="system", content="规则。当前日期是 2026-08-04。")
+    cleaned = []
+    original = loop.without_legacy_fixed_date
+
+    def observe(message):
+        if message is system:
+            cleaned.append(message)
+        return original(message)
+
+    monkeypatch.setattr(loop, "without_legacy_fixed_date", observe)
+    call = ToolCall(id="once", name="count", arguments={"value": 1})
+    registry, adapter = fake_registry([
+        model_response(tool_calls=(call,)), model_response(content="done"),
+    ])
+    tools = ToolRegistry()
+    tools.register(CountingTool())
+    result = await AgentRuntime(
+        registry, tools, provider="fake", system_prompt="规则。",
+    ).run("test", history=(system,))
+
+    assert len(adapter.requests) == 2
+    for request in adapter.requests:
+        assert sum(m.content == "规则。" for m in request.messages) == 1
+        assert all("2026-08-04" not in (m.content or "") for m in request.messages)
+    assert cleaned == [system]
+    assert result.messages[0] == system
+
+
+@pytest.mark.asyncio
 async def test_runtime_system_prompt_is_request_only_and_deduplicated() -> None:
     """Runtime 系统提示只进入请求；历史已有完全相同内容时不重复。"""
 

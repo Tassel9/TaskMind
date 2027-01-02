@@ -19,6 +19,7 @@ export const RpcErrorCode = {
   InvalidParams: -32602,
   InternalError: -32603,
   // 自定义业务错误
+  InvalidState: -32001,
   NotConnected: -32010,
   RequestTimeout: -32011,
 } as const

@@ -30,6 +30,7 @@ import RunActivity from '../components/RunActivity'
 import { useEventsStore } from '../stores/events'
 import type { PageKey } from '../App'
 import { rememberRuns, useChatSubmission, type Drafts } from './useChatSubmission'
+import { useEarlierMessages } from './useEarlierMessages'
 import { useChatInbox } from './useChatInbox'
 import './ChatPage.css'
 
@@ -230,19 +231,23 @@ function ConversationPane({
     { id: 'artifacts', label: '查看交付物', icon: 'artifacts', onSelect: () => onNavigate('artifacts') },
     { id: 'settings', label: '打开设置', icon: 'settings', onSelect: () => onNavigate('settings') },
   ]
-  const stored = history.data?.messages ?? []
+  const earlier = useEarlierMessages(id, history.data, scroll, following, history.refetch)
+  const stored = earlier.messages
+  const count = history.data?.conversation.message_count ?? stored.length
   // 首条长请求因断线失去回执时，先核对发出之后的新运行或新增历史。
   // 只清理由断线自动恢复的原文，用户后续编辑会移除 retryAfter。
   useEffect(() => {
     const after = draft.retryAfter
     if (!after || !id) return
     const accepted = last && last.id !== after.runId && last.user_message === draft.text
-    const saved = history.data?.messages.slice(after.count).some(row => row.role === 'user' && row.content === draft.text)
+    const saved = history.data?.messages.some((row, i) =>
+      (history.data.page?.sequences[i] ?? i) >= after.count &&
+      row.role === 'user' && row.content === draft.text)
     if (accepted || saved) {
       setDrafts(prev => prev[id]?.retryAfter === after ? { ...prev, [id]: { text: '', mode: draft.mode } } : prev)
     }
   }, [draft, history.data, id, last, setDrafts])
-  const opening = pending && stored.length <= pending.previousCount && !inFlight?.automatic ? pending.content
+  const opening = pending && count <= pending.previousCount && !inFlight?.automatic ? pending.content
     : !pending && inFlight?.automatic === false && last?.id === runId && !last.recovered_from_run_id
       ? last.user_message : undefined
   const messages = useMemo(() => {
@@ -323,7 +328,12 @@ function ConversationPane({
               <div className="chat-body">
                 {loading && <div role="status">正在加载会话…</div>}
                 {history.isError && <p role="alert">无法读取会话。<button className="btn" onClick={() => void history.refetch()}>重试</button></p>}
-                {messages.length > 0 && <MessageList messages={messages} proof={report} beforeLastReply={inlineTurn ? turn : null}
+                {earlier.more && (
+                  <button className="chat-earlier" disabled={earlier.busy} onClick={() => void earlier.load()}>
+                    {earlier.busy ? '正在加载…' : earlier.failed ? '加载失败，点击重试' : '加载更早的消息'}
+                  </button>
+                )}
+                {messages.length > 0 && <MessageList messages={messages} initialProfile={earlier.profile} proof={report} beforeLastReply={inlineTurn ? turn : null}
                   afterLastReply={replyTo && usage?.resultId === replyTo && !history.isError ?
                     <PreferenceReceipt key={'preference-' + replyTo} items={usage.items}
                       onSkip={mode === 'normal' && !draft.skipPreferenceOnce ? () => skipOnce(true) : undefined} /> : null} />}
@@ -389,7 +399,7 @@ function ConversationPane({
                     ...(draft.skipPreferenceOnce ? { skip_preference_once: true } : replyTo ? { reply_to_result_id: replyTo } : {}),
                   } : undefined
                 await submission.submit({ content, mode, delivery, review, input, model: models.selection,
-                  previousRun: activeId, previousCount: stored.length })
+                  previousRun: activeId, previousCount: count })
               }} />
           </ChatEmptyState>
         </main>

@@ -16,6 +16,8 @@ from .protocol import INVALID_STATE, JsonRpcError, RpcErrorCode
 
 if TYPE_CHECKING:
     from app.application import Application
+    from app.server.governed.workspace import GovernedWorkspace
+    from app.server.workspace_host import WorkspaceHost
     from app.server.workspaces import WorkspaceCatalog
 
     from .connection import RpcConnection
@@ -30,11 +32,17 @@ class RpcContext:
 
     def __init__(
         self,
-        application: Application,
+        application: Application | GovernedWorkspace,
         connection: RpcConnection,
+        *,
+        request_id: str | int | None = None,
     ) -> None:
         self.application = application
         self.connection = connection
+        self.request_id = request_id
+        session = getattr(connection, "session", None)
+        self.principal = session.principal if session else None
+        self.workspace_host: WorkspaceHost | None = None
         self.hub = getattr(connection, "hub", None)
 
 
@@ -45,6 +53,7 @@ class RpcDispatcher:
         self._catalog = catalog
         self.in_flight = 0
         self._methods: dict[str, Handler] = {}
+        self.authorize: Callable[[Any, str], None] | None = None
 
     def register(self, method: str, handler: Handler) -> None:
         if not method or not method.strip():
@@ -68,6 +77,8 @@ class RpcDispatcher:
     ) -> Any:
         """派发一个 method；未注册 → Method not found；异常 → Internal error。"""
 
+        if self.authorize:
+            self.authorize(ctx.principal, method)
         handler = self._methods.get(method)
         if handler is None:
             raise JsonRpcError(
@@ -86,6 +97,7 @@ class RpcDispatcher:
                     INVALID_STATE, "其他工作区有任务进行中，请稍后重启。"
                 )
         host = self._catalog.host if self._catalog else None
+        ctx.workspace_host = host
         if host and method != "workspace.switch":
             host.requests[ctx.application] += 1
         self.in_flight += 1

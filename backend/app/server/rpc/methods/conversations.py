@@ -26,6 +26,7 @@ from app.application import title_from_content
 from app.conversation import ConversationSource, TriggerContext
 from app.conversation.inbox import Send
 from app.conversation.inputs import InboxItem
+from app.conversation.store import ConversationChanged
 from app.memory.preferences.service import (
     DuplicateInput,
     PreferenceTurn,
@@ -80,9 +81,22 @@ async def conversation_get(
 ) -> dict[str, Any]:
     conversation_id = _require_str(params, "conversation_id")
     application = ctx.application
-    conversation = await application.conversation_store.get(conversation_id)
-    if conversation is None:
-        raise JsonRpcError(RESOURCE_NOT_FOUND, "conversation not found")
+    chats = application.conversation_store
+    page = {}
+    if "page_size" in params:
+        size = _positive_int(params, "page_size", default=64)
+        before = params.get("before")
+        revision = params.get("revision")
+        has_cursor = "before" in params or "revision" in params
+        valid_cursor = (
+            type(before) is int and 0 < before < 2**63
+            and isinstance(revision, str) and 0 < len(revision) <= 20
+            and revision.isascii() and revision.isdigit()
+        )
+        if size > 128 or (has_cursor and not valid_cursor):
+            raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "invalid history page")
+    elif "before" in params or "revision" in params:
+        raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "page_size is required")
     store = getattr(application, "preference_store", None)
     session = _session(ctx) if store else None
     owner = None
@@ -93,38 +107,49 @@ async def conversation_get(
                 owner = store.partition
         except PreferenceError:
             pass
-    if owner:
-        messages, reply = await application.conversation_store.load_with_reply(
-            conversation_id, owner,
-        )
-        if reply and _session(ctx) == session:
-            usage = []
-            if reply["usage_refs"] and snapshot["auto_apply"]:
-                try:
-                    latest = await store.snapshot()
-                    refs = json.loads(reply["usage_refs"])
-                    if latest["auto_apply"] and isinstance(refs, dict):
-                        usage = [
-                            {key: row[key] for key in (
-                                "id", "scope", "field", "value", "support",
-                            )} | {"revision": latest["revision"]}
-                            for row in latest["items"]
-                            if row["source"] == "inferred" and not row["auto_paused"]
-                            and row["state"] == "active"
-                            and refs.get(row["id"]) == row["revision"]
-                        ]
-                except (PreferenceError, ValueError):
-                    pass
-            if _session(ctx) != session:
-                return {"conversation": conversation, "messages": messages}
-            return {
-                "conversation": conversation, "messages": messages,
-                "preference_result_id": reply["result_id"],
-                **({"preference_usage": usage} if usage else {}),
-            }
+    if "page_size" in params:
+        try:
+            conversation, messages, data, reply = await chats.display_page(
+                conversation_id, size=size, before=before, revision=revision,
+                owner=owner,
+            )
+        except KeyError as exc:
+            raise JsonRpcError(RESOURCE_NOT_FOUND, "conversation not found") from exc
+        except ConversationChanged as exc:
+            raise JsonRpcError(INVALID_STATE, str(exc)) from exc
+        page = {"page": data}
     else:
-        messages = await application.conversation_store.load_messages(conversation_id)
-    return {"conversation": conversation, "messages": messages}
+        conversation = await chats.get(conversation_id)
+        if conversation is None:
+            raise JsonRpcError(RESOURCE_NOT_FOUND, "conversation not found")
+        messages, reply = await chats.load_with_reply(conversation_id, owner)
+    result = {"conversation": conversation, "messages": messages, **page}
+    if owner and reply and _session(ctx) == session:
+        usage = []
+        if reply["usage_refs"] and snapshot["auto_apply"]:
+            try:
+                latest = await store.snapshot()
+                refs = json.loads(reply["usage_refs"])
+                if latest["auto_apply"] and isinstance(refs, dict):
+                    usage = [
+                        {key: row[key] for key in (
+                            "id", "scope", "field", "value", "support",
+                        )} | {"revision": latest["revision"]}
+                        for row in latest["items"]
+                        if row["source"] == "inferred" and not row["auto_paused"]
+                        and row["state"] == "active"
+                        and refs.get(row["id"]) == row["revision"]
+                    ]
+            except (PreferenceError, ValueError):
+                pass
+        if _session(ctx) != session:
+            return result
+        return {
+            **result,
+            "preference_result_id": reply["result_id"],
+            **({"preference_usage": usage} if usage else {}),
+        }
+    return result
 
 
 async def conversation_create(
@@ -252,6 +277,8 @@ async def conversation_send(
                     mode=mode,
                     **({"delivery_requirement": delivery} if delivery else {}),
                 )
+    except ConversationChanged as exc:
+        raise JsonRpcError(INVALID_STATE, str(exc)) from exc
     except DuplicateInput:
         raise JsonRpcError(
             INVALID_STATE, "本次输入已处理，请刷新会话查看结果。"
@@ -416,7 +443,15 @@ def _positive_int(params: dict[str, Any], key: str, *, default: int) -> int:
     return value
 
 
+async def compact_results(params: dict[str, Any], ctx: RpcContext) -> None:
+    """The desktop opts in once per connection. Legacy clients keep full results."""
+    if params:
+        raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "no parameters expected")
+    ctx.connection.compact_results = True
+
+
 def register(dispatcher: RpcDispatcher) -> None:
+    dispatcher.register("client.compactResults", compact_results)
     dispatcher.register("conversation.list", conversation_list)
     dispatcher.register("conversation.get", conversation_get)
     dispatcher.register("conversation.create", conversation_create)

@@ -16,7 +16,10 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run the TaskMind Host (FastAPI + JSON-RPC WebSocket)."
     )
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument(
+        "--host", default="127.0.0.1", choices=("127.0.0.1", "localhost", "::1"),
+        help="Desktop loopback only. For network access use app.server.governed.",
+    )
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument(
         "--database",
@@ -72,7 +75,8 @@ async def _serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from app.application import Application
-    from app.paths import BACKEND_HOME, MANAGED_DESKTOP
+    from app.model_settings import ModelSettingsService
+    from app.paths import BACKEND_HOME, MANAGED_DESKTOP, SOURCE_DESKTOP
     from app.server.app import create_app
     from app.server.desktop_session import desktop_token
     from app.server.workspaces import WorkspaceCatalog
@@ -122,10 +126,13 @@ async def _serve(args: argparse.Namespace) -> int:
             return Application(
                 provider=args.provider,
                 model=args.model,
+                model_settings_service=model_settings,
                 **kwargs,
             )
 
         try:
+            # Workspace changes retain the active model configuration until restart.
+            model_settings = ModelSettingsService()
             application = make_workspace()
         except ValueError as exc:
             print(f"启动失败：{exc}", file=sys.stderr)
@@ -152,7 +159,21 @@ async def _serve(args: argparse.Namespace) -> int:
                     # Retain the same endpoint across in-process model changes.
                     args.port = port
                     print(f"TASKMIND_PORT={port}", flush=True)
-                await server.serve(sockets=[listener])
+                watcher = None
+                if SOURCE_DESKTOP and workspaces:
+                    from app.server.source_reload import watch_source
+
+                    watcher = asyncio.create_task(watch_source(server, app, workspaces))
+                try:
+                    await server.serve(sockets=[listener])
+                finally:
+                    if watcher and not watcher.done():
+                        watcher.cancel()
+                        await asyncio.gather(watcher, return_exceptions=True)
+                if watcher and not watcher.cancelled() and not stopping:
+                    code = watcher.result()
+                    if code:
+                        return code
         if stopping:
             return 0
         if not server.started and workspaces and workspaces.root != workspaces.default:

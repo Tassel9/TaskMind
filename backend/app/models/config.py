@@ -20,6 +20,15 @@ from .types import ApiStyle, ModelProvider
 _BACKEND_ENV_FILE = BACKEND_HOME / ".env"
 
 
+def deepseek_model_id(model: str, base_url: str | None) -> str:
+    """Normalize the old Flash alias only on the official DeepSeek API."""
+    if model == "deepseek-v4-flash" and (base_url or "").rstrip("/") in {
+        "https://api.deepseek.com", "https://api.deepseek.com/v1",
+    }:
+        return "deepseek-flash"
+    return model
+
+
 class ProviderConfig(BaseModel):
     """用于创建单个适配器的完整配置。"""
 
@@ -81,13 +90,9 @@ class ModelSettings(BaseSettings):
 
     @model_validator(mode="after")
     def canonical_deepseek_flash(self) -> ModelSettings:
-        # The official API retired V4 Flash. Private endpoints own their names.
-        if (
-            self.deepseek_base_url.rstrip("/")
-            in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
-            and self.deepseek_model == "deepseek-v4-flash"
-        ):
-            self.deepseek_model = "deepseek-flash"
+        self.deepseek_model = deepseek_model_id(
+            self.deepseek_model, self.deepseek_base_url
+        )
         return self
 
     def provider_config(

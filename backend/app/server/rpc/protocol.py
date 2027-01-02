@@ -15,6 +15,10 @@ from typing import Any
 
 JSONRPC_VERSION = "2.0"
 
+# Desktop consumes final_message, status, usage and verification. Detailed
+# tool records live on individual events. Never drop data from AgentResult itself.
+COMPACT_OMIT = frozenset({"messages", "tool_calls", "tool_rounds", "summary_state"})
+
 
 class RpcErrorCode(IntEnum):
     """JSON-RPC 2.0 标准错误码。"""
@@ -157,6 +161,7 @@ def _id_or_none(value: object) -> str | int | None:
 
 
 __all__ = [
+    "COMPACT_OMIT",
     "INVALID_STATE",
     "JSONRPC_VERSION",
     "RESOURCE_NOT_FOUND",
