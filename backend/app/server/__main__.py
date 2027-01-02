@@ -16,7 +16,10 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run the TaskMind Host (FastAPI + JSON-RPC WebSocket)."
     )
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument(
+        "--host", default="127.0.0.1", choices=("127.0.0.1", "localhost", "::1"),
+        help="Desktop loopback only. For network access use app.server.governed.",
+    )
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument(
         "--database",

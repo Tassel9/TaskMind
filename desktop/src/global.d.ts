@@ -1,6 +1,18 @@
 /// <reference types="vite/client" />
 
 interface TaskMindDesktopApi {
+  governed?: {
+    url: string
+    login(url: string, username: string, password: string): Promise<{
+      user_id: string
+      username: string
+      workspace_id: string
+      is_admin: boolean
+    }>
+    logout(): Promise<void>
+    rpc(method: string, params: Record<string, unknown>): Promise<unknown>
+    download(id: string): Promise<boolean>
+  }
   serverUrl?: string
   platform: string
   versions: {

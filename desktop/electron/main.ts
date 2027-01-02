@@ -14,6 +14,7 @@ import { showReminder } from './reminder'
 import { attachEditingShortcuts } from './windowChrome'
 import { workspaceDirectory } from './workspaceDirectory'
 import { ManagedHost } from './managedHost'
+import { startServerWindow } from './governedWindow'
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? 'http://127.0.0.1:5173'
 const livePort = !app.isPackaged ? Number(process.env.TASKMIND_LIVE_PORT) || 0 : 0
@@ -204,7 +205,12 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
-ipcMain.handle('taskmind:open-external', async (_event, url: unknown) => {
+// Server windows receive a dedicated preload and no local desktop handlers.
+// live.cjs has already started its Host. A global server URL must not replace its UI.
+const serverMode = !livePort && (process.argv.includes('--server') || Boolean(process.env.TASKMIND_SERVER_URL))
+const desktopIpc = serverMode ? undefined : ipcMain
+
+desktopIpc?.handle('taskmind:open-external', async (_event, url: unknown) => {
   if (typeof url !== 'string' || !isHttpUrl(url)) return false
   await shell.openExternal(url)
   return true
@@ -218,7 +224,7 @@ function workspaceOwner(event: Electron.IpcMainInvokeEvent): BrowserWindow | nul
   return win
 }
 
-ipcMain.handle('taskmind:pick-workspace-directory', async event => {
+desktopIpc?.handle('taskmind:pick-workspace-directory', async event => {
   const win = workspaceOwner(event)
   if (!win) throw new Error('请在 TaskMind 主窗口选择工作区。')
   const { canceled, filePaths } = await dialog.showOpenDialog(win, {
@@ -231,7 +237,7 @@ ipcMain.handle('taskmind:pick-workspace-directory', async event => {
   return directory
 })
 
-ipcMain.handle('taskmind:open-workspace-directory', async (event, value: unknown) => {
+desktopIpc?.handle('taskmind:open-workspace-directory', async (event, value: unknown) => {
   const win = workspaceOwner(event)
   if (!win) return false
   const directory = await workspaceDirectory(value)
@@ -239,7 +245,7 @@ ipcMain.handle('taskmind:open-workspace-directory', async (event, value: unknown
   return (await shell.openPath(directory)) === ''
 })
 
-ipcMain.handle('taskmind:pick-workspace-file', async (event, root: unknown) => {
+desktopIpc?.handle('taskmind:pick-workspace-file', async (event, root: unknown) => {
   const win = workspaceOwner(event)
   if (!win || typeof root !== 'string' || !path.isAbsolute(root) || /^[\\/]{2}/.test(root)) {
     throw new Error('无效的本地工作区。')
@@ -259,7 +265,7 @@ ipcMain.handle('taskmind:pick-workspace-file', async (event, root: unknown) => {
 })
 
 // 只在系统报告展示后确认。超时或平台不支持时保留投递未知。
-ipcMain.handle('taskmind:show-reminder', (event, link: unknown) => {
+desktopIpc?.handle('taskmind:show-reminder', (event, link: unknown) => {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return false
   return showReminder(link, target => {
     showMainWindow()
@@ -275,7 +281,7 @@ ipcMain.handle('taskmind:show-reminder', (event, link: unknown) => {
   })
 })
 
-ipcMain.on('taskmind:notify', (_event, payload: unknown) => {
+desktopIpc?.on('taskmind:notify', (_event, payload: unknown) => {
   if (!payload || typeof payload !== 'object' || !Notification.isSupported()) return
   const value = payload as Partial<NotificationPayload>
   if (
@@ -294,12 +300,12 @@ ipcMain.on('taskmind:notify', (_event, payload: unknown) => {
   notification.show()
 })
 
-ipcMain.on('taskmind:approval-set-visible', (_event, visible: unknown) => {
+desktopIpc?.on('taskmind:approval-set-visible', (_event, visible: unknown) => {
   if (visible !== true && visible !== false) return
   setApprovalVisible(visible)
 })
 
-ipcMain.on('taskmind:approval-set-size', (_event, height: unknown) => {
+desktopIpc?.on('taskmind:approval-set-size', (_event, height: unknown) => {
   if (approvalWindow === null || approvalWindow.isDestroyed()) return
   if (typeof height !== 'number' || !Number.isFinite(height)) return
   const clamped = Math.min(
@@ -348,7 +354,9 @@ async function openDesktop(): Promise<void> {
   })
 }
 
-if (app.isPackaged && !app.requestSingleInstanceLock()) {
+if (serverMode) {
+  startServerWindow(APP_ICON)
+} else if (app.isPackaged && !app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   if (app.isPackaged || livePort) {
@@ -372,5 +380,5 @@ if (app.isPackaged && !app.requestSingleInstanceLock()) {
 }
 
 app.on('window-all-closed', () => {
-  app.quit()
+  if (!serverMode) app.quit()
 })
