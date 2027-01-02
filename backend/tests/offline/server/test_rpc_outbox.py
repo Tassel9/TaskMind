@@ -122,3 +122,59 @@ async def test_peer_disconnect_releases_waiters_and_keeps_requests_alive():
         assert conn.is_closed and not conn._outbox and not active.done()
         work.set()
         await active
+
+
+async def test_workspace_switch_discards_queued_events_but_keeps_pending_replies():
+    old, new = RpcHub(), RpcHub()
+    main, sock = await connect(old, stalled=True)
+    async with asyncio.timeout(2):
+        # Hold a real write in progress, with both a notification and an RPC
+        # reply queued behind it. Only the reply still has an awaiting caller.
+        await old.broadcast("agent.event", {"delta": "started"})
+        await sock.entered.wait()
+        await old.broadcast("approval.required", {"id": "old"})
+        reply = asyncio.create_task(main.send_response(1, "old request"))
+        await asyncio.sleep(0)
+        main.switch_workspace(None, new)
+        await new.register(main)
+        await old.broadcast("agent.event", {"delta": "late"})
+        await old.retire(main)
+        sock.gate.set()
+        await main.send_response(2, "switched")
+        await reply
+        await new.broadcast("approval.required", {"id": "new"})
+        await main.send_response(3, "done")
+
+    assert [m.get("params", m.get("result")) for m in sock.sent] == [
+        {"delta": "started"}, "old request", "switched", {"id": "new"}, "done",
+    ]
+    assert not main.is_closed and not main._outbox and main._pending_bytes == 0
+
+
+async def test_retiring_approval_window_cancels_writes_and_requests_reconnect():
+    old = RpcHub()
+    main, _ = await connect(old)
+    peer, sock = await connect(old, stalled=True)
+    async with asyncio.timeout(2):
+        receiver = asyncio.create_task(peer.run())
+        await old.broadcast("approval.required", {"id": "old"})
+        await sock.entered.wait()
+        waiter = asyncio.create_task(peer.send_response(1, "old reply"))
+        await asyncio.sleep(0)
+        await old.retire(main)
+        # A failed reconnect is gathered by the hub. Check the actual wire.
+        assert sock.code == 1012 and peer.is_closed
+        await asyncio.gather(receiver, waiter)
+        assert not peer._outbox and peer._pending_bytes == 0
+        assert not sock.sent and not main.is_closed
+        assert old.connection_count == 0
+
+
+async def test_switch_before_writer_starts_drops_all_previous_notifications():
+    hub = RpcHub()
+    main, sock = await connect(hub)
+    await main.send_notification("approval.required", {"id": "old"})
+    main.switch_workspace(None, RpcHub())
+    await main.send_response(1, "switched")
+    assert [m["result"] for m in sock.sent] == ["switched"]
+    assert main._pending_bytes == 0

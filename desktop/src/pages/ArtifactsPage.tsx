@@ -9,7 +9,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/PageStates'
 import { PageShell } from '../components/PageShell'
 import { rpcClient } from '../rpc'
 
-/** 最近交付物页面；Artifact 内容不进 Renderer，只展示公开 metadata。 */
+/** 列表只读取公开元数据，点击文件后单独加载预览。 */
 export default function ArtifactsPage({ onOpenRun }: { onOpenRun?: (id: string) => void }): React.JSX.Element {
   const queryClient = useQueryClient()
   const query = useQuery({

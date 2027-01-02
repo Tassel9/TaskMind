@@ -12,9 +12,10 @@ import type { AgentMode, ApprovalScope, Message, Run } from '../api/types'
 import { latestRunId } from '../agent/runAnalysis'
 import { chatShouldShowApproval } from '../approval/computerApproval'
 import ApprovalCard from '../components/ApprovalCard'
+import { useArtifactFiles } from '../components/ArtifactLayout'
 import ChatEmptyState from '../components/ChatEmptyState'
 import { ChatModelPicker, useChatModel } from '../components/ChatModelPicker'
-import { useWorkspace } from '../components/WorkspaceSession'
+import { useWorkspace } from '../components/workspaceContext'
 import RunStatusBar from '../components/RunStatusBar'
 import { CollaborationProgress } from '../components/Collaboration'
 import Composer, { type ComposerCommand } from '../components/Composer'
@@ -61,6 +62,8 @@ function ConversationPane({
   const eventsByRun = useEventsStore(state => state.eventsByRun)
   const statuses = useEventsStore(state => state.runStatuses)
   const [inspecting, setInspecting] = useState(false)
+  const files = useArtifactFiles()
+  useEffect(() => { if (files?.activeId) setInspecting(false) }, [files?.activeId])
   const [error, setError] = useState('')
   const [planNotice, setPlanNotice] = useState('')
   const [usage, setUsage] = useState<{ resultId: string; items: PreferenceUsage[] }>()
@@ -310,7 +313,10 @@ function ConversationPane({
       <RunStatusBar key={activeId ?? 'idle'} title={home ? '本地工作区' : history.data?.conversation.title || '新任务'}
         home={home} hasRun={!!activeId} conversationSidebarOpen={conversationSidebarOpen}
         onToggleConversationSidebar={onToggleConversationSidebar} runStatus={status}
-        activityOpen={inspector} onToggleActivity={() => setInspecting(value => !value)}
+        activityOpen={inspector} onToggleActivity={() => {
+          if (files?.activeId) files.close()
+          setInspecting(value => !value)
+        }}
         onStop={() => act('cancel')} />
       <div className="chat-stage">
         <main className="chat-column" data-home={home}>

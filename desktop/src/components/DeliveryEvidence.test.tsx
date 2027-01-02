@@ -50,7 +50,8 @@ describe('交付核验', () => {
       extra_artifact_ids: ['wrong-source'],
     }} />)
     expect(html).toContain('交付已核实')
-    expect(html).toContain('/artifacts/final-copy/content')
+    expect(html).toContain('预览 reports/report.md')
+    expect(html).toContain('保存已核实副本到工作区')
     expect(html).not.toContain('wrong-source')
     expect(html).toContain('另有 1 个')
     expect(html).toContain(report.sha256)
@@ -63,7 +64,7 @@ describe('交付核验', () => {
     }} />)
     expect(html).toContain('<details open="">')
     expect(html).toContain('先前的任务核验已失效')
-    expect(html).not.toContain('下载已核实副本')
+    expect(html).not.toContain('保存已核实副本')
   })
 
   it('按关联 ID 合并副本入口，其他同名记录单独显示，待核验的主副本不提供下载', () => {
@@ -73,15 +74,15 @@ describe('交付核验', () => {
     const full = renderToStaticMarkup(<DeliveryEvidence report={{
       ...report, status: 'satisfied', artifact_id: 'right',
     }} artifacts={artifacts} />)
-    expect(full.match(/artifacts\/right\/content/g)).toHaveLength(1)
-    expect(full).toContain('下载已核实副本')
-    expect(full).toContain('/artifacts/other/content')
+    expect(full.match(/保存已核实副本到工作区/g)).toHaveLength(1)
+    expect(full.match(/保存到工作区/g)).toHaveLength(1)
+    expect(full).not.toContain('/artifacts/')
     const pending = renderToStaticMarkup(<DeliveryEvidence report={{
       ...report, status: 'unknown', artifact_id: 'right',
     }} artifacts={artifacts} />)
-    expect(pending).not.toContain('下载已核实副本')
-    expect(pending).not.toContain('/artifacts/right/content')
-    expect(pending).toContain('/artifacts/other/content')
+    expect(pending).not.toContain('保存已核实副本')
+    expect(pending).not.toContain('预览 reports/report.md')
+    expect(pending.match(/保存到工作区/g)).toHaveLength(1)
   })
 
   it('终态显示报告、核验回复和具体缺项，覆盖过期增量', () => {

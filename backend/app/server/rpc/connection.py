@@ -17,6 +17,7 @@ import logging
 from collections import deque
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -75,6 +76,7 @@ class RpcConnection:
         self._hub = hub
         self._outbox: deque[tuple[str, int, asyncio.Future[None] | None]] = deque()
         self._pending_bytes = 0
+        self._writing = False
         self._writer: asyncio.Task[None] | None = None
         self._closing: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
@@ -91,6 +93,30 @@ class RpcConnection:
     @property
     def is_closed(self) -> bool:
         return self._closed
+
+    def switch_workspace(self, application: Application, hub: RpcHub) -> None:
+        """Move this desktop connection while existing requests retain their app."""
+        if self.desktop_session:
+            self._application.connectors.clear_session(self.desktop_session)
+            self.desktop_session = uuid4().hex
+        # Keep request-ID replies for callers bound to the old workspace.
+        # Drop its queued notifications. A write already on the wire finishes
+        # before the switch response, which shares this connection's FIFO.
+        pending = deque()
+        for index, frame in enumerate(self._outbox):
+            _, size, done = frame
+            if done is not None or (index == 0 and self._writing):
+                pending.append(frame)
+            else:
+                self._pending_bytes -= size
+        self._outbox = pending
+        self._application = application
+        self._hub = hub
+
+    async def reconnect(self) -> None:
+        if not self._closed:
+            self._stop_sending()
+            await self._disconnect(code=1012)
 
     # ------------------------------------------------------------------
     # 接收循环
@@ -186,20 +212,24 @@ class RpcConnection:
         self._stop_sending()
         self._closing = asyncio.create_task(self._disconnect())
 
-    async def _disconnect(self) -> None:
+    async def _disconnect(self, *, code: int = 1013) -> None:
         await self._hub.unregister(self)
         # Finish cancelling the in-flight send before writing the close frame.
         if self._writer:
             await asyncio.gather(self._writer, return_exceptions=True)
         with suppress(Exception):
             async with asyncio.timeout(2):
-                await self._websocket.close(code=1013)
+                await self._websocket.close(code=code)
 
     async def _drain(self) -> None:
         try:
             while self._outbox:
-                async with asyncio.timeout(self.WRITE_TIMEOUT):
-                    await self._websocket.send_text(self._outbox[0][0])
+                self._writing = True
+                try:
+                    async with asyncio.timeout(self.WRITE_TIMEOUT):
+                        await self._websocket.send_text(self._outbox[0][0])
+                finally:
+                    self._writing = False
                 self._release_frame()
         except TimeoutError:
             self._fail_connection("write timeout")

@@ -24,8 +24,11 @@ from app.sandbox import (
     SandboxPolicyError,
     SandboxSupervisor,
     SandboxUnavailableError,
+    runtimes,
+    snapshots,
 )
 from app.sandbox.authorization import ExecutionInfo, describe_execution, verify_launch
+from app.sandbox.capacity import capacity
 from app.sandbox.windows import (
     BACKEND,
     activate,
@@ -42,6 +45,37 @@ if TYPE_CHECKING:
     from app.task.dependencies import TaskDependencies
 
 MAX_SHELL_TIMEOUT_SECONDS = 120.0
+_ISOLATED_OPTIONS = {
+    "runtime": {
+        "type": "string", "enum": ["cmd", "python", "node"],
+        "description": (
+            "Explicit offline Windows sandbox. command is cmd built-ins (default), "
+            "inline Python (limited standard library) or JavaScript (installed Node)."
+        ),
+    },
+    "access": {
+        "type": "string", "enum": ["read_only", "workspace_write"],
+        "description": "Named input copies only. read_only forbids publishing.",
+    },
+    "save_files": {
+        "type": "array", "items": {"type": "string"},
+        "description": (
+            "Checkpoint these paths for this run only, without output_file. "
+            "Use forward slashes. Returns snapshot.id."
+        ),
+    },
+    "resume_snapshot": {
+        "type": "string",
+        "description": "Restore a fresh copy by snapshot.id in the same running task.",
+    },
+    "bundle_files": {
+        "type": "array", "items": {"type": "string"},
+        "description": (
+            "Publish named outputs together in one new output_file ending in .zip. "
+            "Use forward slashes. Total up to 8 MiB including ZIP headers."
+        ),
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -51,6 +85,8 @@ class _ShellLaunch:
     cwd: Path
     timeout: float
     output: str | None
+    save: tuple[str, ...] = ()
+    bundle: tuple[str, ...] = ()
 
 
 class ShellCommandTool(BaseTool):
@@ -76,6 +112,7 @@ class ShellCommandTool(BaseTool):
             parameters={
                 "type": "object",
                 "properties": {
+                    **_ISOLATED_OPTIONS,
                     "command": {
                         "type": "string",
                         "description": "The shell command to execute.",
@@ -170,6 +207,8 @@ class ShellCommandTool(BaseTool):
                 raise ValueError("output_file must be a relative path")
             target = checked_file(self._workspace_root, output, new=True)
             output = target.relative_to(self._workspace_root).as_posix()
+        if _ISOLATED_OPTIONS.keys() & arguments.keys():
+            return self._isolated(arguments, command, inputs, output, cwd, timeout)
         executable = (
             str(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe")
             if os.name == "nt"
@@ -189,6 +228,53 @@ class ShellCommandTool(BaseTool):
             raise SandboxPolicyError("staged file transfer is unavailable")
         return _ShellLaunch(spec, config, cwd, timeout, output)
 
+    def _isolated(self, arguments, code, inputs, output, cwd, timeout):
+        runtime = arguments.get("runtime", "cmd")
+        access = arguments.get("access", "workspace_write")
+        if access not in ("read_only", "workspace_write"):
+            raise SandboxPolicyError("invalid sandbox access")
+        save = (
+            snapshots.names(arguments["save_files"])
+            if "save_files" in arguments else ()
+        )
+        bundle = (
+            snapshots.names(arguments["bundle_files"])
+            if "bundle_files" in arguments else ()
+        )
+        if save and output or access == "read_only" and (output or save):
+            raise SandboxPolicyError("conflicting save, import or read-only request")
+        if bundle and (not output or not output.lower().endswith(".zip")):
+            raise SandboxPolicyError("bundle requires a new ZIP output_file")
+        key = arguments.get("resume_snapshot", "")
+        if "resume_snapshot" in arguments:
+            if not isinstance(key, str) or not key:
+                raise SandboxPolicyError("expected a snapshot ID")
+            snapshots.load(self._workspace_root, key)
+        if save:
+            snapshots.require_scope()
+        if os.name != "nt":
+            raise SandboxUnavailableError("Windows isolation required")
+        if runtime == "cmd":
+            executable = str(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe")
+            args = ("-c", code)
+        else:
+            executable, args = runtimes.interpreter(runtime, code, self._workspace_root)
+        config = SandboxConfig(
+            filesystem=access, network=SandboxNetworkMode.DENIED, input_files=inputs
+        )
+        spec = self._sandbox_supervisor.prepare_launch(
+            command=executable, args=args, env=_shell_environment(),
+            cwd=str(cwd), config=config,
+        )
+        if spec.backend != BACKEND or not spec.sandboxed:
+            raise SandboxPolicyError("isolated runtime unavailable")
+        spec = spec.model_copy(update={
+            "script_runtime": runtime if runtime in ("python", "node") else "",
+            "python_image": runtimes.python_version() if runtime == "python" else "",
+            "snapshot_id": key,
+        })
+        return _ShellLaunch(spec, config, cwd, timeout, output, save, bundle)
+
     async def _run(
         self, arguments: dict[str, Any], metadata: dict[str, Any],
         *, context: ToolExecutionContext | None = None,
@@ -201,8 +287,21 @@ class ShellCommandTool(BaseTool):
                 raise SandboxPolicyError("output outside frozen delivery goal")
         verify_launch(spec)
         started_at = perf_counter()
+        async with capacity.slot(spec.backend):
+            return await self._execute_prepared(
+                prepared, arguments, metadata, context, started_at
+            )
+
+    async def _execute_prepared(
+        self, prepared: _ShellLaunch, arguments: dict[str, Any],
+        metadata: dict[str, Any], context: ToolExecutionContext | None,
+        started_at: float,
+    ) -> dict[str, Any]:
+        spec = prepared.spec
+        output = prepared.output
         timed_out = False
         transferred = None
+        snapshot = None
         with activate(
             spec, self._workspace_root, prepared.config.input_files
         ) as launch:
@@ -244,6 +343,11 @@ class ShellCommandTool(BaseTool):
                         _terminate_process(process)
                     await asyncio.gather(*readers, return_exceptions=True)
                     await process.communicate()
+            if prepared.save and not timed_out and process.returncode == 0:
+                files = snapshots.read_completed(
+                    Path(launch.cwd) / "work", prepared.save
+                )
+                snapshot = snapshots.save(self._workspace_root, files)
             if output and not timed_out and process.returncode == 0:
                 guard = (
                     self.dependencies.commit(
@@ -257,9 +361,12 @@ class ShellCommandTool(BaseTool):
                         self._workspace_root,
                         output,
                         metadata,
+                        bundle_files=prepared.bundle,
                     )
 
         encoding = "mbcs" if os.name == "nt" else "utf-8"
+        if arguments.get("runtime") in ("python", "node"):
+            encoding = "utf-8"
         return {
             "command": arguments["command"],
             "working_directory": str(prepared.cwd),
@@ -271,6 +378,7 @@ class ShellCommandTool(BaseTool):
             "backend": spec.backend,
             "sandboxed": spec.sandboxed,
             "output_file": transferred,
+            **({"snapshot": snapshot} if snapshot else {}),
         }
 
 

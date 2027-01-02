@@ -29,13 +29,13 @@ describe('Artifact UI', () => {
     expect(html).toContain('暂无交付结果')
   })
 
-  it('file artifact 展示并用 id 构造下载地址', () => {
+  it('file artifact 提供预览与工作区保存', () => {
     const html = renderToStaticMarkup(<ArtifactList artifacts={[base]} />)
     expect(html).toContain('Market Report')
     expect(html).toContain('report.md')
-    expect(html).toContain(`/artifacts/${base.id}/content`)
-    expect(html).toContain('打开')
-    expect(html).toContain('下载')
+    expect(html).not.toContain('/artifacts/')
+    expect(html).toContain('预览 report.md')
+    expect(html).toContain('保存到工作区')
   })
 
   it('核实副本必须由相同执行的核验记录指向当前文件', () => {
@@ -56,12 +56,12 @@ describe('Artifact UI', () => {
     const detail = renderToStaticMarkup(
       <RunArtifactsSection artifacts={[base, { ...base, id: 'extra' }]} report={run.verification} />,
     )
-    expect(detail.split('/artifacts/' + base.id)).toHaveLength(2)
+    expect(detail.match(/保存已核实副本到工作区/g)).toHaveLength(1)
     const unchecked = renderToStaticMarkup(
       <RunArtifactsSection artifacts={[base]} report={{ ...run.verification!, status: 'unknown' }} />,
     )
-    expect(unchecked).not.toContain('/artifacts/' + base.id)
-    expect(detail).toContain('/artifacts/extra/content')
+    expect(unchecked).not.toContain('预览 report.md')
+    expect(detail).toContain('保存到工作区')
   })
 
   it('URL artifact 展示打开链接', () => {

@@ -226,6 +226,39 @@ async def test_old_allow_cannot_authorize_process_and_deny_survives_restart(
     assert len(gate.requests) == len(tool.calls) == 1
 
 
+async def test_script_approval_keeps_manifest_and_old_command_signatures(tmp_path):
+    store = SQLiteApprovalStore(tmp_path / "approvals.db")
+    await store.initialize()
+    args = {"command": "private script"}
+    old = Process(tmp_path).execution_info(args)
+    assert "snapshot_inputs" not in old.model_dump()
+    assert "script_runtime" not in old.model_dump()
+    item = auth.InputVersion(path="data.json", size=1, sha256="0" * 64)
+    info = old.model_copy(
+        update={"script_runtime": "python", "snapshot_inputs": (item,)}
+    )
+    assert info.signature != old.signature
+    gate = DesktopApprovalGate(store)
+
+    async def approve(method, params):
+        if method == "approval.required":
+            card = params["approval"]
+            stored = await store.require(card.id)
+            assert stored.arguments == {}
+            assert stored.execution_info == info
+            assert gate.with_preview(stored).execution_info == info
+            assert "private script" not in stored.model_dump_json()
+            await gate.approve(card.id)
+
+    gate.set_broadcaster(approve)
+    request = ApprovalRequest(
+        tool_name="run_shell_command", tool_call_id="script",
+        arguments=args, execution_info=info,
+    )
+    decision = await asyncio.wait_for(gate.request_approval(request), 5)
+    assert decision.decision is ApprovalDecision.APPROVED
+
+
 @pytest.mark.parametrize("action", ["approve", "deny"])
 async def test_decision_between_commit_and_create_return(tmp_path, monkeypatch, action):
     store = SQLiteApprovalStore(tmp_path / "approvals.db")

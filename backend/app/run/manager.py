@@ -676,6 +676,7 @@ class RunManager:
                 )
         finally:
             scope.stopped = True
+            scope.sandbox_files.clear()
             current_run_scope.reset(token)
             try:
                 await self._run_finalizers_for(run_id)

@@ -89,7 +89,7 @@ export function useChatSubmission(
     gcTime: 0,
     mutationFn: ({ id, content, mode, delivery, input, model }: Submission) => sendMessage(id, content, mode, delivery, input, model),
     onSuccess: (data, { id }) => {
-      rememberRuns([data.run])
+      if (active.current !== undefined) rememberRuns([data.run])
       // 旧的 run.list 快照可能仍在路上，不能覆盖刚返回的运行。
       void client.cancelQueries({ queryKey: ['chat-latest', id] })
       client.setQueryData<Run>(['chat-latest', id], current =>

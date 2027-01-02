@@ -158,7 +158,7 @@
   min-height: 24px;
   list-style: none;
 }
-.tm-proof > details > summary > span, .tm-proof a {
+.tm-proof > details > summary > span {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -183,7 +183,6 @@
 .tm-proof li:not([data-status=satisfied]) > span::before { content: '! '; }
 .tm-proof p, .tm-proof-receipts { margin: 6px 0 0; color: var(--text-secondary); }
 .tm-proof code { font-size: 12px; }
-.tm-proof a { margin-top: 9px; font-weight: 600; color: var(--text); text-underline-offset: 3px; }
 .tm-registered { display: grid; gap: 9px; margin-bottom: 22px; }
 .tm-registered h3 { font-size: 13px; font-weight: 500; margin: 0; color: var(--text-secondary); }
 .tm-registered .result-card {
@@ -195,7 +194,6 @@
 }
 .tm-registered .result-card__filename { white-space: normal; }
 .tm-registered .result-card__actions { margin: 0; }
-.tm-registered .result-card__heading > div { min-width: 0; overflow-wrap: anywhere; }
 .tm-registered .result-card__title { font-size: 14px; }
 .tm-registered :is(.result-card__filename, .result-card__desc, .result-card__meta) {
   color: var(--text-secondary);

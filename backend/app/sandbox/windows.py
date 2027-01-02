@@ -152,6 +152,8 @@ async def collect_output(
     root: Path,
     name: str,
     metadata: dict[str, Any],
+    *,
+    bundle_files: tuple[str, ...] = (),
 ) -> dict[str, str]:
     """After job shutdown, import one approved new file without replacement."""
     from app.artifact.service import file_version
@@ -164,10 +166,18 @@ async def collect_output(
         raise SandboxPolicyError("sandbox operation changed before import")
     target = checked_file(root, name, new=True)
     require_completed(work, operation_id)
-    source = checked_file(work, name)
-    if source.stat().st_size > _MAX_BYTES:
+    if bundle_files:
+        from .snapshots import archive, read_completed
+
+        if target.suffix.lower() != ".zip":
+            raise SandboxPolicyError("a file bundle requires a new ZIP target")
+        data = archive(read_completed(work, bundle_files))
+    else:
+        source = checked_file(work, name)
+        with source.open("rb") as handle:
+            data = handle.read(_MAX_BYTES + 1)
+    if len(data) > _MAX_BYTES:
         raise SandboxPolicyError("output exceeds sandbox transfer limit")
-    data = source.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if metadata.get("expected_sha256", digest) != digest:
         raise SandboxPolicyError("output does not match the requested bytes")
@@ -270,6 +280,10 @@ def activate(
             if size > _MAX_BYTES:
                 raise SandboxPolicyError("sandbox input limit exceeded")
             dest.write_bytes(data)
+        if launch.snapshot_id:
+            from .snapshots import restore
+
+            restore(workspace, work, launch.snapshot_id, len(inputs), size)
         args = list(launch.args)
         binary = Path(args[5])
         system32 = Path(os.environ["SystemRoot"]) / "System32"
@@ -277,9 +291,14 @@ def activate(
             # Support self-contained native stdio servers. Never grant execute
             # permission on an entire host package or user directory.
             (home / "bin").mkdir()
-            staged = home / "bin" / "server.exe"
+            filename = {"": "server.exe", "python": "python.exe", "node": "node.exe"}
+            staged = home / "bin" / filename[launch.script_runtime]
             shutil.copyfile(binary, staged)
             args[5] = str(staged)
+        if launch.python_image:
+            from .runtimes import stage_runtime
+
+            stage_runtime(home / "bin", launch.python_image)
         verify_snapshot(Path(args[5]), work, inputs)
         args[3] = provision(home, writable=args[3] == "workspace_write")
         yield launch.model_copy(update={"cwd": str(home), "args": tuple(args)})

@@ -5,11 +5,11 @@ const { callMock } = vi.hoisted(() => ({ callMock: vi.fn() }))
 vi.mock('../rpc', () => ({ rpcClient: { call: callMock } }))
 
 import {
-  buildArtifactDownloadUrl,
+  previewArtifact,
+  saveArtifact,
   getArtifact,
   listArtifacts,
 } from './artifacts'
-import { SERVER_URL } from './config'
 
 describe('artifact api', () => {
   beforeEach(() => callMock.mockReset())
@@ -30,12 +30,13 @@ describe('artifact api', () => {
     expect(callMock).toHaveBeenCalledWith('artifact.get', { id: 'abc' })
   })
 
-  it('下载 URL 只使用 artifact id', () => {
+  it('预览和保存只传文件编号和预期工作区', async () => {
     const id = 'a'.repeat(32)
-    const url = buildArtifactDownloadUrl(id)
-    expect(url).toBe(`${SERVER_URL}/artifacts/${id}/content`)
-    expect(url).not.toContain('/Users/')
-    expect(url).not.toContain('.taskmind')
-    expect(url).not.toContain('file://')
+    await previewArtifact(id, '/work')
+    await saveArtifact(id, '/work')
+    expect(callMock.mock.calls).toEqual([
+      ['artifact.preview', { id, workspace_root: '/work' }],
+      ['artifact.save', { id, workspace_root: '/work' }],
+    ])
   })
 })

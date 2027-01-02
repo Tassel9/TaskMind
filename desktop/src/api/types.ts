@@ -336,6 +336,8 @@ export type ApprovalStatus = 'pending' | 'approved' | 'denied'
 export type ApprovalScope = 'once' | 'conversation'
 
 export interface ExecutionInfo {
+  script_runtime?: string
+  snapshot_inputs?: Array<{ path: string; size: number; sha256: string }>
   policy_version: string
   workspace: string
   working_directory: string

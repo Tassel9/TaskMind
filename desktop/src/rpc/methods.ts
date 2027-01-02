@@ -35,6 +35,8 @@ export const RpcMethods = {
   approvalDeny: 'approval.deny',
   artifactList: 'artifact.list',
   artifactGet: 'artifact.get',
+  artifactPreview: 'artifact.preview',
+  artifactSave: 'artifact.save',
   memoryList: 'memory.list',
   profileList: 'profile.list',
   profileRead: 'profile.read',

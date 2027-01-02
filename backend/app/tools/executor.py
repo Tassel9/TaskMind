@@ -275,12 +275,16 @@ class ToolExecutor:
                 tool_call, f"Dispatch refused: {type(exc).__name__}: {exc}", started_at
             )
 
-        if execution is not None or hasattr(tool, "execution_info"):
+        feed = tool_call.name == "fetch_sandbox_input"
+        if feed or execution is not None or hasattr(tool, "execution_info"):
             # claim_operation may have yielded. Recompute just before dispatch,
             # then bind this exact authorization to the launcher and snapshot.
             try:
+                # A feed read requires a separate decision on every dispatch.
+                if feed and (not approved_by_user or arguments != {}):
+                    raise ValueError("feed approval required")
                 if (
-                    execution is not None
+                    (execution is not None or feed)
                     and not await self._permission_hook.permits_dispatch(
                         context, arguments, execution, approved_by_user=approved_by_user
                     )

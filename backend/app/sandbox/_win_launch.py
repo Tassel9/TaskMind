@@ -162,6 +162,20 @@ class Accounting(c.Structure):
     ]
 
 
+class JobIO(c.Structure):
+    _fields_ = [("basic", Accounting), ("counters", c.c_uint64 * 6)]
+
+
+def written_bytes(job):
+    info = JobIO()
+    query = api(k, "QueryInformationJobObject", w.BOOL, P, DWORD, P, DWORD, P)
+    checked(query(job, 8, c.byref(info), c.sizeof(info), None))
+    return info.counters[4]  # IO_COUNTERS.WriteTransferCount
+
+
+WRITE_LIMIT = 64 * 1024 * 1024
+
+
 def active_processes(job):
     info = Accounting()
     query = api(k, "QueryInformationJobObject", w.BOOL, P, DWORD, P, DWORD, P)
@@ -282,20 +296,36 @@ def delete_profile(name):
 
 
 def grant(path, sid, access):
-    # Only the private staging directories created for this launch are changed.
-    acl = os.path.join(os.environ["SystemRoot"], "System32", "icacls.exe")
-    for option, policy in (
-        ("/grant:r", f"*{sid}:(OI)(CI)({access})"),
-        ("/setintegritylevel", "(OI)(CI)L"),
-    ):
-        subprocess.run(
-            [acl, str(path), option, policy, "/Q"],
-            check=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
+    # Host only. The standalone -I -S launcher never imports site packages.
+    import win32security as security
+
+    # icacls (OI)(CI)M / RX with SYNCHRONIZE, and low mandatory integrity.
+    # SetNamedSecurityInfo propagates inheritable ACEs to existing children.
+    mask = {"M": 0x1301BF, "RX": 0x1200A9}[access]
+    name = str(path)
+    kind = security.SE_FILE_OBJECT
+    dacl_info = security.DACL_SECURITY_INFORMATION
+    descriptor = security.GetNamedSecurityInfo(name, kind, dacl_info)
+    acl = descriptor.GetSecurityDescriptorDacl()
+    if acl is None:
+        raise OSError("missing sandbox directory ACL")
+    acl.SetEntriesInAcl([{
+        "AccessPermissions": mask,
+        "AccessMode": security.SET_ACCESS,
+        "Inheritance": 3,  # OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+        "Trustee": {
+            "TrusteeForm": security.TRUSTEE_IS_SID,
+            "TrusteeType": security.TRUSTEE_IS_UNKNOWN,
+            "Identifier": security.ConvertStringSidToSid(sid),
+        },
+    }])
+    label = security.ConvertStringSecurityDescriptorToSecurityDescriptor(
+        "S:(ML;OICI;NW;;;LW)", security.SDDL_REVISION_1
+    )
+    security.SetNamedSecurityInfo(
+        name, kind, dacl_info | security.LABEL_SECURITY_INFORMATION,
+        None, None, acl, label.GetSecurityDescriptorSacl(),
+    )
 
 
 def main():
@@ -320,6 +350,32 @@ def main():
             launch(home, host, stop, record)
 
 
+class Capability(c.Structure):
+    _fields_ = [("sid", P), ("attributes", DWORD)]
+
+
+def script_capabilities():
+    # Windows marks selected system registry entries for LPAC registryRead.
+    # Interpreters need these during DLL and Winsock initialization. No
+    # internet/private-network capability is requested. This single-use
+    # launcher retains the SID buffers until the process exits.
+    capabilities, groups = c.POINTER(P)(), c.POINTER(P)()
+    count, ngroups = DWORD(), DWORD()
+    derive = api(
+        c.WinDLL("kernelbase", use_last_error=True),
+        "DeriveCapabilitySidsFromName", w.BOOL, w.LPCWSTR, P, P, P, P,
+    )
+    checked(derive(
+        "registryRead", c.byref(groups), c.byref(ngroups),
+        c.byref(capabilities), c.byref(count),
+    ))
+    if not count.value:
+        raise OSError("script capability unavailable")
+    return (Capability * count.value)(
+        *(Capability(capabilities[i], 4) for i in range(count.value))
+    )
+
+
 def launch(home, host, stop, record):
     sid = P()
     hr = api(u, "DeriveAppContainerSidFromAppContainerName", w.LONG, w.LPCWSTR, P)(
@@ -329,6 +385,10 @@ def launch(home, host, stop, record):
         raise OSError(f"Cannot open sandbox identity: {hr:#x}")
     job = make_job()
     security = Security(sid=sid)
+    if Path(sys.argv[3]) in (home / "bin/python.exe", home / "bin/node.exe"):
+        caps = script_capabilities()
+        security.capabilities = c.addressof(caps)
+        security.count = len(caps)
     low_privilege = DWORD(1)
     handles = (P * 3)()
     current = P(-1)
@@ -414,8 +474,15 @@ def launch(home, host, stop, record):
         record.update(child=process_id(info.process), status="running")
         write_state(home / "launcher.json", record)
         wait = api(k, "WaitForMultipleObjects", DWORD, DWORD, P, w.BOOL, DWORD)
-        outcome = wait(3, (P * 3)(host, stop, info.process), False, 0xFFFFFFFF)
-        checked(outcome in (0, 1, 2))
+        handles = (P * 3)(host, stop, info.process)
+        while True:
+            outcome = wait(3, handles, False, 100)
+            checked(outcome in (0, 1, 2, 0x102))
+            if written_bytes(job) > WRITE_LIMIT:
+                outcome = 3
+                break
+            if outcome != 0x102:  # WAIT_TIMEOUT
+                break
         result = DWORD(1)
         if outcome == 2:
             get_exit = api(k, "GetExitCodeProcess", w.BOOL, P, P)
@@ -427,8 +494,11 @@ def launch(home, host, stop, record):
             record.update(status="unverified", error=type(exc).__name__)
             write_state(home / "launcher.json", record)
             raise
+    if outcome == 2 and written_bytes(job) > WRITE_LIMIT:
+        outcome = 3
+        result.value = 1
     record.update(
-        status=("host_exited", "cancelled", "exited")[outcome],
+        status=("host_exited", "cancelled", "exited", "write_limit")[outcome],
         active=0,
         exit_code=result.value,
     )
