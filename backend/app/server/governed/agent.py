@@ -37,6 +37,8 @@ class ServerAgent:
                 raise ValueError("Invalid server model configuration.") from None
             self.registry = ModelAdapterRegistry(settings)
         self._busy: set[GovernedWorkspace] = set()
+        self.release_lock = asyncio.Lock()
+        self.profile_unavailable = False
         self.version = ""
         self.prompt = (
             "根据任务标题和说明生成一份可直接交付的纯文本草稿。"
@@ -113,19 +115,26 @@ class ServerAgent:
                 run_id,
                 task.owner_conversation_id,
             )
-            if version != self.version:
-                raise PermissionError("agent version changed")
-            name = f"{run_id}.txt"
-            path = space.workspace_root / name
-            with path.open("x", encoding="utf8") as output:
-                output.write(text)
-            item = await space.artifact_service.publish_file(
-                path=name,
-                title=task.title,
-                task_id=task_id,
-                run_id=run_id,
-                conversation_id=task.owner_conversation_id,
-            )
+            # Accepted work belongs to the account after the client logs out.
+            # Serialize the final authorization and publication with releases.
+            async with self.release_lock:
+                owner = session.principal
+                current = await asyncio.to_thread(
+                    session.store.execution_owner, owner.user_id, owner.workspace_id
+                )
+                if current != owner or version != self.version:
+                    raise PermissionError("delivery authorization revoked")
+                name = f"{run_id}.txt"
+                path = space.workspace_root / name
+                with path.open("x", encoding="utf8") as output:
+                    output.write(text)
+                item = await space.artifact_service.publish_file(
+                    path=name,
+                    title=task.title,
+                    task_id=task_id,
+                    run_id=run_id,
+                    conversation_id=task.owner_conversation_id,
+                )
         except (Exception, asyncio.CancelledError) as exc:
             failed = await space.task_store.set_status(task_id, TaskStatus.FAILED)
             await space.hub.broadcast("task.updated", {"task": failed})

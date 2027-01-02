@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from app.server.governed.app import create_server
 from app.server.governed.identity import IdentityStore
 from app.server.governed.journal import digest
 from tests.offline.server.test_governed_server import _PASSWORD, _app, _call, _login
@@ -188,7 +189,14 @@ def test_device_wait_does_not_delay_server_input_or_a_second_grant(tmp_path, acc
         online = pair()
         waiting = submit(client, a, grant_id=offline["grant_id"])["id"]
         wait_status(client, a, waiting, "waiting_device")
-        assert submit(client, b, grant_id=offline["grant_id"])["status"] == "failed"
+        assert "error" in rpc(
+            client,
+            b,
+            "job.submit",
+            title="weekly",
+            request_key=uuid4().hex,
+            grant_id=offline["grant_id"],
+        )
         next_job = submit(client, a, grant_id=online["grant_id"])["id"]
         local = submit(client, a, content="server copy", filename="same.csv")["id"]
         wait_status(client, a, local, "pending")
@@ -275,3 +283,43 @@ def test_release_is_admin_only_immutable_and_retained_across_restart(
         assert (
             rpc(client, _login(client, "alice"), "agent.list")["result"]["agents"] == []
         )
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_unavailable_profile_preserves_queued_and_pending_jobs(
+    tmp_path, accounts, missing, monkeypatch
+):
+    app, first = _app(tmp_path)
+    with TestClient(app) as client:
+        alice = _login(client, "alice")
+        pending = submit(client, alice)["id"]
+        wait_status(client, alice, pending, "pending")
+        future = submit(client, alice, run_at=int(time.time()) + 600)["id"]
+
+    if missing:
+        paused = create_server(tmp_path)
+    else:
+        with monkeypatch.context() as env:
+            env.setenv("OPENAI_MODEL", "different-offline-model")
+            paused, other = _app(tmp_path)
+    with TestClient(paused) as client:
+        alice = _login(client, "alice")
+        assert rpc(client, alice, "agent.list")["result"]["agents"] == []
+        assert "error" in decide(client, alice, pending, "approve-later")
+        assert "error" in rpc(
+            client, alice, "job.submit", title="new", request_key=uuid4().hex
+        )
+        assert paused.state.jobs.agent.profile_unavailable
+        wait_status(client, alice, future, "queued")
+        wait_status(client, alice, pending, "pending")
+        if not missing:
+            assert not other.requests
+
+    app, second = _app(tmp_path)
+    with TestClient(app) as client:
+        alice = _login(client, "alice")
+        receipt = decide(client, alice, pending, "approve-later")
+        assert receipt["result"]["job"]["artifact_id"]
+        wait_status(client, alice, future, "queued")
+        assert len(first.requests) == 1
+        assert not second.requests

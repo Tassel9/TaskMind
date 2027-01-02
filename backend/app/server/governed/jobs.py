@@ -138,15 +138,23 @@ class Jobs:
             async with self.locks[owner.workspace_id]:
                 if not await ctx.connection.session.active():
                     raise JsonRpcError(INVALID_STATE, "session expired")
+                if self.agent.profile_unavailable and method in (
+                    "job.submit",
+                    "job.decide",
+                ):
+                    raise JsonRpcError(
+                        INVALID_STATE, "published model configuration unavailable"
+                    )
                 job = await asyncio.to_thread(
-                    self.db.request, owner, method, data, self.agent.version
+                    self.db.request,
+                    owner,
+                    method,
+                    data,
+                    self.agent.version,
+                    workspace_root=ctx.application.root,
                 )
                 if job["status"] == "reserving":
                     job = await self._reserve(ctx.application, job)
-                if job["status"] == "cancelled" and job["grant_id"]:
-                    await devices.cancel_input(
-                        ctx.application, job["grant_id"], job["id"]
-                    )
                 if job["status"] == "publishing":
                     job = await self._publish(ctx.application, job)
                 self.wake.set()
@@ -179,7 +187,11 @@ class Jobs:
         while not self.closing:
             self.wake.clear()
             try:
-                rows = await asyncio.to_thread(self.db.due, self.agent.version)
+                rows = (
+                    []
+                    if self.agent.profile_unavailable
+                    else await asyncio.to_thread(self.db.due, self.agent.version)
+                )
                 # A device that stays offline cannot block a different grant.
                 waits = defaultdict(list)
                 ready = []

@@ -17,7 +17,7 @@ class Releases:
         self.path = path
         self.agent = agent
         self.profile = agent.version
-        self.lock = asyncio.Lock()
+        self.lock = agent.release_lock
 
     def _change(self, action: str, actor: str, value: str):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -97,15 +97,21 @@ class Releases:
                     ]
                 }
             row = db.execute(
-                "SELECT version,prompt FROM agent_revisions "
-                "WHERE status='published' AND profile=?",
-                (self.profile,),
+                "SELECT version,prompt,profile FROM agent_revisions "
+                "WHERE status='published'"
             ).fetchone()
-            return dict(row) if row else {"version": "", "prompt": ""}
+            return dict(row) if row else {"version": "", "prompt": "", "profile": ""}
+
+    def _activate(self, row):
+        # Missing configuration is reversible. Only an explicit disable or a
+        # replacement release should invalidate jobs pinned to a live revision.
+        unavailable = bool(row["version"]) and row["profile"] != self.profile
+        self.agent.profile_unavailable = unavailable
+        self.agent.version = "" if unavailable else row["version"]
+        self.agent.prompt = "" if unavailable else row["prompt"]
 
     async def load(self):
-        row = await asyncio.to_thread(self._change, "startup", "server", "")
-        self.agent.version, self.agent.prompt = row["version"], row["prompt"]
+        self._activate(await asyncio.to_thread(self._change, "startup", "server", ""))
 
     def register(self, dispatcher):
         for method in (
@@ -149,8 +155,7 @@ class Releases:
                         value,
                     )
                     if "prompt" in result:
-                        self.agent.version = result["version"]
-                        self.agent.prompt = result["prompt"]
+                        self._activate(result)
                         return {
                             "version": self.agent.version,
                             "enabled": bool(self.agent.version),

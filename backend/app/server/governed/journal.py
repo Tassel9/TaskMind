@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from app.server.rpc import INVALID_STATE, RESOURCE_NOT_FOUND, JsonRpcError
 
+from . import devices
 from .identity import Principal
 
 
@@ -146,7 +147,15 @@ class Journal:
                 },
             }
 
-    def request(self, owner: Principal, method: str, data: dict, version: str) -> dict:
+    def request(
+        self,
+        owner: Principal,
+        method: str,
+        data: dict,
+        version: str,
+        *,
+        workspace_root: Path | None = None,
+    ) -> dict:
         key = data.get("request_key")
         signature = digest(json.dumps([method, data], sort_keys=True))
         now = int(time())
@@ -172,7 +181,18 @@ class Journal:
                     raise JsonRpcError(INVALID_STATE, "no published agent")
                 job_id = uuid4().hex
                 grant = data.get("grant_id")
-                state = "reserving" if grant else "queued"
+                run_at = data.get("run_at", now)
+                if grant:
+                    if workspace_root is None:
+                        raise conflict()
+                    try:
+                        devices.bind_job(
+                            db, workspace_root, owner.user_id, grant, job_id, run_at
+                        )
+                    except ValueError:
+                        raise JsonRpcError(
+                            INVALID_STATE, "device grant unavailable"
+                        ) from None
                 db.execute(
                     "INSERT INTO server_jobs(id,user_id,workspace_id,version,title,"
                     "description,filename,content,input_digest,grant_id,created_at,"
@@ -189,16 +209,26 @@ class Journal:
                         digest(data["content"]) if "content" in data else None,
                         grant,
                         now,
-                        data.get("run_at", now),
-                        state,
+                        run_at,
+                        "queued",
                     ),
                 )
-                self._event(db, job_id, state, owner.user_id)
+                self._event(db, job_id, "queued", owner.user_id)
                 job = self._get(db, owner, job_id)
             else:
                 job = self._get(db, owner, data["job_id"])
                 if method == "job.cancel":
                     if job["status"] in ("queued", "reserving", "waiting_device"):
+                        if job["grant_id"]:
+                            if workspace_root is None:
+                                raise conflict()
+                            devices.cancel_job(
+                                db,
+                                workspace_root,
+                                owner.user_id,
+                                job["grant_id"],
+                                job["id"],
+                            )
                         self._change(db, job, "cancelled", owner.user_id)
                     elif job["status"] != "cancelled":
                         raise conflict()

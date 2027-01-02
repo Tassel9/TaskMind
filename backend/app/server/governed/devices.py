@@ -141,6 +141,59 @@ def _revoke(db: sqlite3.Connection, grant_id: str) -> None:
     )
 
 
+def _attach(db: sqlite3.Connection, root: Path) -> bool:
+    """Join the current job transaction using SQLite's atomic multi-file commit."""
+    path = root / "devices.sqlite3"
+    check_database(path)
+    if not path.is_file():
+        return False
+    db.execute("ATTACH DATABASE ? AS device", (str(path),))
+    # Both databases use on-disk rollback journals. WAL cannot commit changes
+    # across databases atomically after a crash.
+    for pragma in ("PRAGMA main.journal_mode", "PRAGMA device.journal_mode"):
+        if db.execute(pragma).fetchone()[0] not in ("delete", "persist", "truncate"):
+            raise ValueError("device and job stores require rollback journals")
+    return True
+
+
+def bind_job(
+    db: sqlite3.Connection,
+    root: Path,
+    owner: str,
+    grant_id: str,
+    job_id: str,
+    run_at: int,
+) -> None:
+    deadline = run_at + 3600
+    now = int(time())
+    if deadline <= now or not _attach(db, root):
+        raise ValueError("device grant unavailable")
+    changed = db.execute(
+        """
+        UPDATE device.grants SET job_id=?, deadline=min(expires_at, ?), state='waiting'
+        WHERE owner=? AND grant_id=? AND state='available' AND job_id IS NULL
+        AND expires_at > ?
+        """,
+        (job_id, deadline, owner, grant_id, max(now, run_at)),
+    )
+    if changed.rowcount != 1:
+        raise ValueError("device grant unavailable")
+
+
+def cancel_job(
+    db: sqlite3.Connection, root: Path, owner: str, grant_id: str, job_id: str
+) -> None:
+    if _attach(db, root):
+        db.execute(
+            """
+            UPDATE device.grants SET state='revoked', content=NULL
+            WHERE owner=? AND grant_id=? AND job_id=?
+            AND state IN ('available','waiting','delivered')
+            """,
+            (owner, grant_id, job_id),
+        )
+
+
 def _schedule(
     root: Path, grant_id: str, job_id: str, deadline: int, *, dispatch: bool
 ) -> str | None:
