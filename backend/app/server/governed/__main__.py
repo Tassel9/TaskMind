@@ -23,6 +23,7 @@ def parser() -> argparse.ArgumentParser:
     for name in ("init", "add-user", "disable-user"):
         commands.add_parser(name).add_argument("username")
     serve = commands.add_parser("serve")
+    serve.add_argument("--external-workers", action="store_true")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--cert", type=Path)
@@ -65,7 +66,8 @@ def main() -> int:
         if args.action == "serve":
             if not store.initialized():
                 raise ValueError("Initialize the server with init first.")
-            app = create_server(root, provider=args.provider)
+            options = {"external_workers": True} if args.external_workers else {}
+            app = create_server(root, provider=args.provider, **options)
             uvicorn.run(
                 app,
                 host=args.host,

@@ -1,12 +1,14 @@
 import { Check, ChevronDown, Download, FileText, History, Laptop, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { dateLabel, statusText, type Account, type Bridge, type Job } from './types'
+import { Confirm, usePanel, type Controls } from './Operations'
+import { dateLabel, statusText, type Account, type Bridge, type Grant, type Job, type Member, type Team } from './types'
 
 export type Action = 'approve' | 'deny' | 'cancel' | 'download'
 
 interface HistoryProps {
   account: Account
+  team?: Team
   job: Job
   bridge: Bridge
   expired: (error: unknown) => boolean
@@ -25,7 +27,7 @@ interface Audit {
   events: { seq: number; created_at: number; status: Job['status']; actor: string }[]
 }
 
-function ExecutionHistory({ account, job, bridge, expired }: HistoryProps) {
+function ExecutionHistory({ account, team, job, bridge, expired }: HistoryProps) {
   const [open, setOpen] = useState(false)
   const [audit, setAudit] = useState<Audit>()
   const [failed, setFailed] = useState(false)
@@ -37,8 +39,8 @@ function ExecutionHistory({ account, job, bridge, expired }: HistoryProps) {
     bridge.rpc('job.audit', { job_id: job.id }).then(value => {
       if (!active) return
       const record = value as Audit
-      if (record?.job_id !== job.id || record.user_id !== account.user_id ||
-          record.workspace_id !== account.workspace_id || !Array.isArray(record.events)) {
+      if (record?.job_id !== job.id || (!team && record.user_id !== account.user_id) ||
+          record.workspace_id !== (team?.workspace_id ?? account.workspace_id) || !Array.isArray(record.events)) {
         setFailed(true)
         return
       }
@@ -48,7 +50,7 @@ function ExecutionHistory({ account, job, bridge, expired }: HistoryProps) {
       if (active && !expired(error)) setFailed(true)
     })
     return () => { active = false }
-  }, [account, job, bridge, expired, open])
+  }, [account, team?.workspace_id, job, bridge, expired, open])
 
   return (
     <section className="server-audit">
@@ -80,12 +82,48 @@ function ExecutionHistory({ account, job, bridge, expired }: HistoryProps) {
   )
 }
 
-interface Props extends HistoryProps {
-  enabled: boolean
+interface Props extends HistoryProps, Controls {
+  grants: Grant[]
   act: (action: Action) => void
 }
 
-export default function JobDetail({ job, enabled, act, ...history }: Props) {
+function Transfer(props: Props) {
+  const { data, fallback } = usePanel<{ members: Member[] }>(props, 'team.members')
+  const [target, setTarget] = useState('')
+  if (!data) return fallback
+  const members = data.members.filter(m => !m.disabled && (m.role === 'runner' || m.role === 'owner'))
+  const member = members.find(m => m.username === target)
+  return <div className="server-form">
+    <label>任务执行身份<select value={member?.username ?? ''} onChange={e => setTarget(e.target.value)}>
+      <option value="">选择团队执行者</option>
+      {members.map(m => <option key={m.user_id} value={m.username}>{m.username}</option>)}
+    </select></label>
+    <Confirm key={target} label="移交任务" enabled={props.enabled && !!member} run={() =>
+      props.write('team.transfer_job', { job_id: props.job.id, username: target })} />
+  </div>
+}
+
+function SendToDevice({ enabled, job, grants, write }: Props) {
+  const [grant, setGrant] = useState('')
+  const selected = grants.find(g => g.grant_id === grant)
+  return <div className="server-form">
+    <label>授权保存位置<select value={selected?.grant_id ?? ''} onChange={e => setGrant(e.target.value)}>
+      <option value="">选择目标设备</option>
+      {grants.map(g => <option key={g.grant_id} value={g.grant_id}>
+        {g.device_name} · {g.label} · {dateLabel(g.expires_at)} 到期
+      </option>)}
+    </select></label>
+    <Confirm key={grant} label="发送到设备" enabled={enabled && !!selected} run={() =>
+      write('device.save', { grant_id: grant, artifact_id: job.artifact_id })} />
+  </div>
+}
+
+export default function JobDetail(props: Props) {
+  const { job, enabled, act, account, team, grants } = props
+  const manage = team?.role === 'owner' || team?.role === 'admin'
+  const canCancel = !team || manage || (team.role === 'runner' && account.user_id === job.user_id)
+  const canDecide = !team || team.role === 'owner' || team.role === 'approver'
+  const running = job.status === 'running' && job.worker_managed
   const pending = job.status === 'pending'
   return (
     <article className="server-detail">
@@ -96,6 +134,9 @@ export default function JobDetail({ job, enabled, act, ...history }: Props) {
       <h1>{job.title}</h1>
       {job.description && <p className="server-brief">{job.description}</p>}
       <dl>
+        {team && job.user_id && <div><dt>执行身份</dt><dd>
+          {job.user_id === account.user_id ? account.username : job.user_id}
+        </dd></div>}
         <div><dt>执行时间</dt><dd>{dateLabel(job.run_at)}</dd></div>
         <div><dt>Agent 版本</dt><dd>{job.version}</dd></div>
         {job.filename && <div><dt>上传附件</dt><dd><FileText size={14} /> {job.filename}</dd></div>}
@@ -104,20 +145,24 @@ export default function JobDetail({ job, enabled, act, ...history }: Props) {
       {job.status === 'waiting_device' && <p>任务正在等待指定设备返回文件。</p>}
       {job.status === 'review' && <p>执行结果需要核实，请联系服务器管理员。</p>}
       {job.error && <p role="alert">{job.error}</p>}
-      <ExecutionHistory job={job} {...history} />
+      <ExecutionHistory {...props} />
+      {manage && job.status === 'queued' && <Transfer {...props} />}
       {job.draft && <section>
         <h2>{job.status === 'completed' ? '交付内容' : '任务草稿'}</h2>
         <pre>{job.draft}</pre>
       </section>}
-      {pending && <p>{job.draft
+      {pending && !canDecide && <p>等待团队所有者或审批人处理。</p>}
+      {pending && canDecide && <p>{job.draft
         ? '批准后，服务器会把以上内容发布为可下载的交付物。'
         : '草稿尚未读取，请刷新任务后再审批。'}
         {job.expires_at && ' 审批截止时间为 ' + dateLabel(job.expires_at) + '。'}
       </p>}
+      {!team && job.status === 'completed' && job.artifact_id && grants.length > 0 && <SendToDevice {...props} />}
+      {running && canCancel && <p>取消可阻止提交结果。模型可能已执行并产生费用。</p>}
       <footer>
-        {(job.status === 'queued' || job.status === 'reserving' || job.status === 'waiting_device') &&
+        {canCancel && (running || ['queued', 'ready', 'reserving', 'waiting_device'].includes(job.status)) &&
           <button disabled={!enabled} onClick={() => act('cancel')}>取消任务</button>}
-        {pending && <>
+        {pending && canDecide && <>
           <button disabled={!enabled} onClick={() => act('deny')}><X size={15} />拒绝</button>
           <button className="server-primary" disabled={!enabled || !job.draft}
             onClick={() => act('approve')}><Check size={15} />批准并发布</button>

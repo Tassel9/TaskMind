@@ -21,6 +21,11 @@ class _Args(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class _Events(_Args):
+    after: int = Field(default=0, ge=0, lt=2**63)
+    limit: int = Field(default=100, ge=1, le=200)
+
+
 class _Id(_Args):
     job_id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
@@ -97,9 +102,10 @@ class Jobs:
         self.loop = None
         self.cursor = defaultdict(int)
         self.last_space = ""
+        self.last_actor = defaultdict(str)
 
     async def start(self):
-        await asyncio.to_thread(self.db.recover)
+        await asyncio.to_thread(self.db.recover, self.cluster.external)
         self.closing = False
         self.loop = asyncio.create_task(self._poll())
 
@@ -113,6 +119,7 @@ class Jobs:
         for method, model in (
             ("job.submit", _Submit),
             ("job.list", _Args),
+            ("job.events", _Events),
             ("job.get", _Id),
             ("job.cancel", _Id),
             ("job.decide", _Decision),
@@ -128,8 +135,14 @@ class Jobs:
         owner = ctx.principal
         if not owner or ctx.request_id is None:
             raise JsonRpcError(INVALID_STATE, "authenticated request required")
+        if method == "job.events":
+            return await asyncio.to_thread(self.db.events, owner, **data)
         if method == "job.list":
-            return {"jobs": await asyncio.to_thread(self.db.list, owner)}
+            listed = await asyncio.to_thread(self.db.list, owner)
+            if self.cluster.external:
+                for entry in listed:
+                    entry["worker_managed"] = True
+            return {"jobs": listed}
         if method == "job.audit":
             return await asyncio.to_thread(self.db.audit, owner, data["job_id"])
         if method == "job.get":
@@ -159,7 +172,19 @@ class Jobs:
                     job = await self._publish(ctx.application, job)
                 self.wake.set()
                 await self._notify(ctx.application, job)
-        return {"job": _view(job)}
+        view = _view(job)
+        if owner.role != "private":
+            view["user_id"] = job["user_id"]
+        if self.cluster.external:
+            view["worker_managed"] = True
+        return {"job": view}
+
+    async def notify_worker(self, job_id):
+        job = await asyncio.to_thread(self.db.notice, job_id)
+        if job:
+            space = self.spaces.current(job["workspace_id"])
+            if space:
+                await self._notify(space, job)
 
     async def _notify(self, space, job):
         await space.hub.broadcast(
@@ -171,7 +196,7 @@ class Jobs:
 
     async def _owner(self, job):
         return await asyncio.to_thread(
-            self.store.execution_owner, job["user_id"], job["workspace_id"]
+            self.store.execution_owner, job["user_id"], job["workspace_id"], job["id"]
         )
 
     async def _reserve(self, space, job):
@@ -187,6 +212,8 @@ class Jobs:
         while not self.closing:
             self.wake.clear()
             try:
+                if self.cluster.external and not self.agent.profile_unavailable:
+                    await asyncio.to_thread(self.cluster.recover, self.agent.version)
                 rows = (
                     []
                     if self.agent.profile_unavailable
@@ -204,9 +231,15 @@ class Jobs:
                     ready.append(waiting[self.cursor[key] % len(waiting)])
                 # At most one slot per workspace. Rotate across workspaces as
                 # well, even when all four slots keep observing offline devices.
-                choices = {}
+                by_actor = defaultdict(dict)
                 for job in ready:
-                    choices.setdefault(job["workspace_id"], job)
+                    by_actor[job["workspace_id"]].setdefault(job["user_id"], job)
+                choices = {}
+                for key, actors in by_actor.items():
+                    actor = min(
+                        actors, key=lambda uid: (uid <= self.last_actor[key], uid)
+                    )
+                    choices[key] = actors[actor]
                 for key in sorted(choices, key=lambda k: (k <= self.last_space, k)):
                     job = choices[key]
                     if self.closing or len(self.work) >= 4:
@@ -216,11 +249,14 @@ class Jobs:
                     if job["status"] == "waiting_device":
                         self.cursor[key] += 1
                     self.last_space = key
+                    self.last_actor[key] = job["user_id"]
                     self.work[key] = asyncio.create_task(self._process(job))
             except Exception:
                 logging.getLogger(__name__).error("Server job queue unavailable")
             with suppress(TimeoutError):
-                await asyncio.wait_for(self.wake.wait(), timeout=1)
+                await asyncio.wait_for(
+                    self.wake.wait(), timeout=0.3 if self.cluster.external else 1
+                )
 
     async def _process(self, job):
         key = job["workspace_id"]
@@ -232,7 +268,10 @@ class Jobs:
             space = await self.spaces.get(owner)
             async with self.locks[key]:
                 current = await asyncio.to_thread(self.db.get, owner, job["id"])
-                if current["status"] != job["status"]:
+                if (
+                    current["status"] != job["status"]
+                    or current["user_id"] != job["user_id"]
+                ):
                     return
                 job = current
                 state = job["status"]
@@ -283,7 +322,7 @@ class Jobs:
             return await self._change(job, "failed", error="输入校验失败")
         return await self._change(
             job,
-            "running",
+            "ready" if self.cluster.external else "running",
             content=content,
             input_digest=digest(content) if content is not None else None,
         )
@@ -335,32 +374,41 @@ class Jobs:
                 job["expires_at"] <= time()
                 or self.agent.version != job["version"]
                 or not await self._owner(job)
+                or not await asyncio.to_thread(
+                    self.store.approval_active,
+                    job["decided_by"],
+                    job["workspace_id"],
+                    job["id"],
+                )
             ):
                 return await self._change(job, "expired", error="发布授权已失效")
             content = job["draft"].encode()
             if digest(job["draft"]) != job["draft_digest"]:
                 return await self._change(job, "review", error="草稿内容已变化")
-            name = job["id"] + ".txt"
-            path = space.workspace_root / name
-            if path.exists():
-                if path.resolve() != path or path.read_bytes() != content:
-                    return await self._change(job, "review", error="交付内容待核对")
+            if getattr(space, "shared", False):
+                existing = await space.artifact_service.publish(job, content)
             else:
-                with path.open("xb") as stream:
-                    stream.write(content)
-            try:
-                existing = await space.artifact_service.publish_file(
-                    path=name,
-                    title=job["title"],
-                    conversation_id=job["id"],
-                    run_id=job["id"],
-                    task_id=job["id"],
-                    operation_id=operation,
-                )
-            except Exception:
-                existing = await space.artifact_store.get_by_operation(operation)
-                if not existing:
-                    return await self._change(job, "review", error="请核对发布结果")
+                name = job["id"] + ".txt"
+                path = space.workspace_root / name
+                if path.exists():
+                    if path.resolve() != path or path.read_bytes() != content:
+                        return await self._change(job, "review", error="交付内容待核对")
+                else:
+                    with path.open("xb") as stream:
+                        stream.write(content)
+                try:
+                    existing = await space.artifact_service.publish_file(
+                        path=name,
+                        title=job["title"],
+                        conversation_id=job["id"],
+                        run_id=job["id"],
+                        task_id=job["id"],
+                        operation_id=operation,
+                    )
+                except Exception:
+                    existing = await space.artifact_store.get_by_operation(operation)
+                    if not existing:
+                        return await self._change(job, "review", error="请核对发布结果")
         try:
             if (
                 existing.task_id != job["id"]

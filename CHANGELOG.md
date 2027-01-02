@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### 设备、团队与多节点执行
+
+- [受托设备](backend/app/server/governed/DEVICE.md)可按次或限期读取指定版本，在本机确认后保存交付物。支持断线续接、操作回执、查询和撤销。任务事件可按工作区补读。
+- [团队工作区](backend/app/server/governed/TEAMS.md)支持组织、角色、服务身份、任务移交、每日额度和用量审计。桌面可切换空间、管理授权和执行节点。
+- [独立执行节点](backend/app/server/governed/CLUSTER.md)支持租约、结果检查点、过期接管、按负载增减并发和滚动更新。可在停机备份后迁移到 PostgreSQL 或回到新 SQLite 目录。切换存储后须重新登录、签发凭据和配对设备。
+
 ### 单节点自托管
 
 - 新增[独立服务器与桌面登录](backend/app/server/governed/README.md)。账号、任务、审批、通知和产物按私有工作区隔离。原有桌面本地入口继续使用本机资料，单人 Host 的命令行监听限回环地址。

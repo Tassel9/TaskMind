@@ -1,8 +1,8 @@
 import { ArrowRight, LockKeyhole, Server } from 'lucide-react'
-import { useRef, useState, type FormEvent } from 'react'
+import { useCallback, useRef, useState, type FormEvent } from 'react'
 
 import mark from '../../design/taskmind-mark.svg'
-import { emptyDraft, type Account, type Bridge, type Draft } from './types'
+import { emptyDraft, type Account, type Bridge, type Draft, type Team } from './types'
 import Workspace from './Workspace'
 import './server.css'
 
@@ -12,13 +12,20 @@ function scope(account: Account) {
 
 export default function ServerApp({ bridge }: { bridge: Bridge }) {
   const [account, setAccount] = useState<Account>()
+  const [draft, setDraft] = useState(emptyDraft)
+  const [team, setTeam] = useState<Team>()
+  const [notice, setNotice] = useState('')
+  const switchSpace = useCallback((next?: Team, notice = '') => {
+    setDraft(emptyDraft)
+    setTeam(next)
+    setNotice(notice)
+  }, [])
   const [url, setUrl] = useState(bridge.url)
   const [username, setUsername] = useState('')
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
   const password = useRef<HTMLInputElement>(null)
   const suspended = useRef<{ scope: string; draft: Draft }>()
-  const [draft, setDraft] = useState(emptyDraft)
 
   async function login(event: FormEvent) {
     event.preventDefault()
@@ -46,8 +53,8 @@ export default function ServerApp({ bridge }: { bridge: Bridge }) {
   async function endSession(expired: boolean) {
     if (!account) return
     // A locked draft is restored only after the same identity reauthenticates.
-    suspended.current = expired ? { scope: scope(account), draft: { ...draft, consent: false } } : undefined
-    setDraft(emptyDraft)
+    suspended.current = expired && !team ? { scope: scope(account), draft: { ...draft, consent: false } } : undefined
+    switchSpace()
     setAccount(undefined)
     setMessage(expired ? '登录已失效，请重新登录。' : '')
     if (!expired) setUsername('')
@@ -62,7 +69,8 @@ export default function ServerApp({ bridge }: { bridge: Bridge }) {
   }
 
   if (account) return (
-    <Workspace
+    <Workspace key={team?.workspace_id ?? 'private'}
+      initialTeam={team} switchSpace={switchSpace} notice={notice}
       account={account} bridge={bridge} endSession={endSession}
       draft={draft} setDraft={setDraft}
     />

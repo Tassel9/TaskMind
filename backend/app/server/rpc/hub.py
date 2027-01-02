@@ -15,14 +15,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from app.agent.events import AgentEvent, AgentEventHandler, AgentEventType
 
+from .connection import RpcConnection
 from .protocol import COMPACT_OMIT
-
-if TYPE_CHECKING:
-    from .connection import RpcConnection
 
 logger = logging.getLogger("taskmind.server.rpc.hub")
 
@@ -61,12 +59,16 @@ class RpcHub:
         # Delay serialization until the wire format is known. Never change the
         # event consumed by RunManager, the trace store or other connections.
         variants: dict[bool, dict] = {}
+        frames: dict[bool, tuple[str, int]] = {}
         for connection in connections:
-            if (connection not in self._connections
-                    or getattr(connection, "hub", self) is not self
-                    or getattr(connection, "is_closed", False)):
+            if (
+                connection not in self._connections
+                or getattr(connection, "hub", self) is not self
+                or getattr(connection, "is_closed", False)
+            ):
                 continue
             payload = params
+            compact = False
             if isinstance(params, AgentEvent):
                 compact = bool(
                     params.result and getattr(connection, "compact_results", False)
@@ -77,7 +79,14 @@ class RpcHub:
                         exclude={"result": COMPACT_OMIT} if compact else None,
                     )
                 payload = variants[compact]
-            await connection.send_notification(method, payload)
+            if type(connection) is RpcConnection and connection.session is not None:
+                # Share only the immutable bytes within this hub/broadcast.
+                # Queue limits and authorization checks remain per connection.
+                if compact not in frames:
+                    frames[compact] = connection.encode_notification(method, payload)
+                connection.enqueue_notification(frames[compact])
+            else:
+                await connection.send_notification(method, payload)
         # A producer can emit many deltas without otherwise yielding.
         if connections:
             await asyncio.sleep(0)

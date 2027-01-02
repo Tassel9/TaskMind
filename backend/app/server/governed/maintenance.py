@@ -20,15 +20,16 @@ from pathlib import Path
 from app.artifact import ArtifactService, SQLiteArtifactStore
 from app.run.ownership import DatabaseInUseError, DatabaseOwner
 
+from .database import postgres
 from .device import _snapshot
 from .identity import AuthenticationError, IdentityStore
-from .journal import Journal
+from .journal import WORKER_RESULTS_SCHEMA, Journal
 from .paths import check_database, local_path, private_directory, regular_file
 
 _ACCOUNTS = "accounts.sqlite3"
 _SNAPSHOT = "accounts.snapshot"
 _MANIFEST = "manifest.json"
-_JOBS = {"queued", "reserving", "waiting_device", "running", "publishing"}
+_JOBS = {"ready", "queued", "reserving", "waiting_device", "running", "publishing"}
 
 
 @contextmanager
@@ -92,6 +93,10 @@ def _check_owners(files: dict[str, Path]) -> None:
         if not db.execute("SELECT 1 FROM users WHERE is_admin=1 LIMIT 1").fetchone():
             raise ValueError("server is not initialized")
         owned = {row[0] for row in db.execute("SELECT workspace_id FROM users")}
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='teams'"
+        ).fetchone():
+            owned.update(row[0] for row in db.execute("SELECT workspace_id FROM teams"))
     if any(Path(key).parts[1] not in owned for key in files if key != _SNAPSHOT):
         raise ValueError("workspace has no registered owner")
 
@@ -125,6 +130,10 @@ def _new_target(source: Path, destination: Path) -> None:
 
 def backup(data_dir: Path, backup_dir: Path) -> None:
     source, target = local_path(data_dir), local_path(backup_dir)
+    if postgres(source / _ACCOUNTS):
+        raise ValueError(
+            "Use a PostgreSQL backup of the entire database and cluster.json"
+        )
     with _exclusive(source):
         files = _files(source)
         if files.get(_SNAPSHOT) != source / _ACCOUNTS:
@@ -169,8 +178,16 @@ def _sanitize(path: Path) -> int:
         elif path.name == _SNAPSHOT:
             db.execute("DELETE FROM sessions")
             if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_nodes'"
+            ).fetchone():
+                db.execute("DELETE FROM worker_leases")
+                db.execute("DELETE FROM worker_results")
+                db.execute("UPDATE worker_nodes SET state='disabled'")
+            if db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='server_jobs'"
             ).fetchone():
+                # Snapshots taken before external workers have no checkpoint table.
+                db.execute(WORKER_RESULTS_SCHEMA)
                 db.row_factory = sqlite3.Row
                 for row in db.execute("SELECT id,status FROM server_jobs").fetchall():
                     if row["status"] in _JOBS:
@@ -227,6 +244,8 @@ def _preview(path: Path) -> str:
 
 
 async def _import_document(root: Path, path: Path, version: str) -> str:
+    if postgres(root / _ACCOUNTS):
+        raise ValueError("Use a versioned job upload in shared mode")
     users = IdentityStore(root / _ACCOUNTS)
     username = input("目标账号 ").strip()
     with warnings.catch_warnings():

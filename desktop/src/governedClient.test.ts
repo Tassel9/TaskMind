@@ -104,3 +104,32 @@ it('下载只写用户选择的新文件，拒绝覆盖和会话切换后写入'
     await rm(directory, { recursive: true })
   }
 })
+
+it('团队 RPC 和下载逐次选择工作区，撤权后个人请求仍可用', async () => {
+  const id = '1'.repeat(32)
+  const other = '2'.repeat(32)
+  const seen: (string | undefined)[] = []
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    const scope = (init.headers as Record<string, string>)['X-TaskMind-Workspace']
+    seen.push(scope)
+    if (url.endsWith('login')) return login()
+    if (url.endsWith('logout')) return loggedOut()
+    if (url.endsWith('content')) return new Response('Synthetic')
+    if (scope === other) return new Response(null, { status: 403 })
+    const call = JSON.parse(init.body as string)
+    return Response.json({ jsonrpc: '2.0', id: call.id, result: scope || 'private' })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const client = new GovernedClient()
+  await client.login(root, 'alice', 'example')
+  expect(await Promise.all([
+    client.rpc('job.list', {}, id), client.rpc('job.list', {}),
+    client.download(downloadId, async () => undefined, id),
+  ])).toEqual([id, 'private', false])
+  await expect(client.rpc('job.list', {}, other)).rejects.toThrow('团队访问已失效')
+  await expect(client.rpc('job.list', {}, id + '\r\n')).rejects.toThrow('服务器拒绝了操作')
+  await expect(client.rpc('job.list', {}, '')).rejects.toThrow('服务器拒绝了操作')
+  expect(await client.rpc('team.list', {})).toBe('private')
+  await client.logout()
+  expect(seen).toEqual([undefined, id, undefined, id, other, undefined, undefined])
+})

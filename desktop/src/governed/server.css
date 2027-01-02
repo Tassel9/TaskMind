@@ -180,3 +180,40 @@
   .server-sheet { padding-inline: 20px; }
   .server-options { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Keep controls compact when several server tools are available. */
+.server-switch { margin-bottom: 10px; font-size: 12px; text-overflow: ellipsis; }
+.server-workspace header button { flex-shrink: 0; }
+.server-workspace header button[aria-pressed=true],
+.server-admin button[aria-pressed=true] { background: var(--accent-soft); color: var(--text); }
+.server-banner button + button { margin-left: 0; }
+.server-admin { overflow-wrap: anywhere; }
+.server-admin section { margin-top: 18px; padding-block: 16px 0; border-top: 1px solid var(--border); }
+.server-admin small { display: block; margin-top: 4px; }
+.server-admin button, .server-form button { padding: 7px 11px; }
+.server-admin ol { margin: 12px 0 0; padding-left: 20px; }
+.server-admin li + li { margin-top: 14px; }
+.server-row, .server-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.server-row + .server-row, .server-receipt + .server-row, .server-admin p + .server-row,
+.server-admin small + .server-row { margin-top: 10px; }
+.server-row h2 { margin-right: auto; }
+.server-form { margin: 14px 0; align-items: flex-end; gap: 12px; }
+.server-form label { flex: 1 1 170px; }
+.server-form :is(select, input, button) { height: 40px; }
+.server-form select { text-overflow: ellipsis; }
+.server-secret, .server-stats {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 16px;
+  background: var(--bg-sidebar);
+  border-radius: var(--radius-md);
+}
+.server-secret button { justify-self: start; }
+.server-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.server-stats strong { font-size: 24px; }
+@media (max-width: 960px) {
+  .server-workspace header { padding-inline: 12px; gap: 4px; font-size: 12px; }
+  .server-workspace header button svg:not(:only-child) { display: none; }
+  .server-form { gap: 8px; }
+}

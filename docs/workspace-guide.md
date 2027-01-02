@@ -6,7 +6,9 @@
 
 从源码在 `desktop` 目录运行 `npm run server`，填写服务器地址和账号。创建任务时，可选择上传文本副本或授权一台设备读取指定文件。定时任务、草稿审批和交付记录保存在服务器，换设备后用同一账号继续。服务器窗口使用独立会话，退出后本机工作区保持原样。
 
-[初始化与登录](../backend/app/server/governed/README.md) · [受托设备](../backend/app/server/governed/DEVICE.md) · [备份与恢复](../backend/app/server/governed/MAINTENANCE.md)
+在个人空间可查看或撤销设备授权，也能将交付物发往预先选定的保存设备。切到团队后，执行者提交任务，审批人核对草稿，所有者管理成员和用量。个人偏好和设备授权保留在个人空间。
+
+[初始化与登录](../backend/app/server/governed/README.md) · [受托设备](../backend/app/server/governed/DEVICE.md) · [团队与权限](../backend/app/server/governed/TEAMS.md) · [多节点部署](../backend/app/server/governed/CLUSTER.md) · [备份与恢复](../backend/app/server/governed/MAINTENANCE.md)
 
 ## 从源码启动开发版
 

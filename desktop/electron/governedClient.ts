@@ -27,10 +27,15 @@ interface Session {
 
 async function request(
   origin: string, path: string, token?: string, body?: unknown, timeout = 15_000,
+  workspace?: string,
 ): Promise<Buffer> {
+  if (workspace !== undefined && (typeof workspace !== 'string' || !/^[0-9a-f]{32}$/.test(workspace))) {
+    throw new ClientError(DENIED)
+  }
   const response = await fetch(origin + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: {
+      ...(workspace && { 'X-TaskMind-Workspace': workspace }),
       ...(token && { Authorization: 'Bearer ' + token }),
       ...(body !== undefined && { 'Content-Type': 'application/json' }),
     },
@@ -40,6 +45,7 @@ async function request(
   if (!response.ok) {
     await response.body?.cancel()
     if (response.status === 401) throw new ClientError(token ? EXPIRED : '用户名或密码错误。')
+    if (workspace && response.status === 403) throw new ClientError('团队访问已失效。')
     if (response.status === 429) throw new ClientError('请求过于频繁，请稍后重试。')
     throw new ClientError(response.status >= 500 ? UNKNOWN : DENIED)
   }
@@ -99,11 +105,11 @@ export class GovernedClient {
     if (prior) await revoke(prior)
   }
 
-  private async authenticated(path: string, body?: object) {
+  private async authenticated(path: string, body?: object, workspace?: string) {
     const session = this.session
     if (!session) throw new ClientError(EXPIRED)
     try {
-      const result = await request(session.origin, path, session.token, body, 150_000)
+      const result = await request(session.origin, path, session.token, body, 150_000, workspace)
       if (session !== this.session) throw new ClientError(EXPIRED)
       return result
     } catch (error) {
@@ -114,20 +120,21 @@ export class GovernedClient {
     }
   }
 
-  async rpc(method: string, params: Record<string, unknown>): Promise<unknown> {
+  async rpc(method: string, params: Record<string, unknown>, workspace?: string): Promise<unknown> {
     const id = ++this.requestId
-    const raw = await this.authenticated('/rpc', { jsonrpc: '2.0', id, method, params })
+    const raw = await this.authenticated('/rpc', { jsonrpc: '2.0', id, method, params }, workspace)
     const reply = JSON.parse(raw.toString())
     if (reply?.jsonrpc !== '2.0' || reply.id !== id) throw new ClientError(UNKNOWN)
+    if (reply.error?.code === -32601) throw new ClientError('服务器不支持此功能。')
     if (reply.error) throw new ClientError(DENIED)
     if (!Object.hasOwn(reply, 'result')) throw new ClientError(UNKNOWN)
     return reply.result
   }
 
-  async download(id: string, choose: () => Promise<string | undefined>): Promise<boolean> {
+  async download(id: string, choose: () => Promise<string | undefined>, workspace?: string): Promise<boolean> {
     if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) throw new ClientError(DENIED)
     const session = this.session
-    const payload = await this.authenticated('/artifacts/' + id + '/content')
+    const payload = await this.authenticated('/artifacts/' + id + '/content', undefined, workspace)
     const file = await choose()
     if (!file) return false
     if (session !== this.session) throw new ClientError(EXPIRED)

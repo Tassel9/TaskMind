@@ -12,8 +12,12 @@ def local_path(path: Path) -> Path:
     return path
 
 
-def regular_file(path: Path) -> None:
+def regular_file(path: Path, *, sqlite_sidecar: bool = False) -> None:
     info = path.lstat()
+    if sqlite_sidecar and info.st_nlink == 0 and stat.S_ISREG(info.st_mode):
+        # SQLite can unlink a rollback journal while Linux is collecting stat
+        # fields. Revalidate the current entry once, including any replacement.
+        info = path.lstat()
     if (
         not stat.S_ISREG(info.st_mode)
         or info.st_nlink != 1
@@ -28,7 +32,10 @@ def check_database(path: Path) -> None:
     # the main database. The process ownership lock is also a SQLite file.
     for suffix in ("", ".owner.lock", "-journal", "-wal", "-shm"):
         try:
-            regular_file(path.with_name(path.name + suffix))
+            regular_file(
+                path.with_name(path.name + suffix),
+                sqlite_sidecar=suffix in ("-journal", "-wal", "-shm"),
+            )
         except FileNotFoundError:
             pass
 

@@ -1,23 +1,16 @@
 import {
-  CheckCircle2, ClipboardList, Files, ListChecks, LogOut, Plus, RefreshCw, Search,
-  Server, ShieldCheck, WifiOff,
+  CheckCircle2, ClipboardList, Files, ListChecks, Laptop, LogOut, Plus, RefreshCw, Search,
+  Server, ShieldCheck, Users, WifiOff,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import mark from '../../design/taskmind-mark.svg'
 import Composer from './Composer'
-import JobDetail, { type Action } from './JobDetail'
-import {
-  dateLabel, emptyDraft, statusText, type Account, type Bridge, type Draft, type Grant, type Job,
-} from './types'
-
-interface Props {
-  account: Account
-  bridge: Bridge
-  endSession: (expired: boolean) => void
-  draft: Draft
-  setDraft: (draft: Draft) => void
-}
+import JobDetail from './JobDetail'
+import { DevicePanel, WorkerPanel } from './Operations'
+import TeamPanel from './TeamPanel'
+import { dateLabel, grantsFor, roles, statusText, type Panel, type Team } from './types'
+import { useWorkspace, type Props } from './useWorkspace'
 
 const filters = [
   { key: 'all', icon: ClipboardList, text: '全部任务' },
@@ -26,142 +19,23 @@ const filters = [
 ] as const
 
 type Filter = typeof filters[number]['key']
-type Connection = 'loading' | 'online' | 'offline'
-
-function usePrivateSpace({ bridge, endSession, setDraft }: Props) {
-  const [connection, setConnection] = useState<Connection>('loading')
-  const [jobs, setJobs] = useState<Job[]>([])
-  const [grants, setGrants] = useState<Grant[]>([])
-  const [writer, setWriter] = useState<string>()
-  const [selected, setSelected] = useState<string>()
-  const [detail, setDetail] = useState<Job>()
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
-  const ending = useRef(endSession)
-  ending.current = endSession
-  const revision = useRef(0)
-  const writing = useRef(false)
-  const reading = useRef(false)
-  const choice = useRef<string>()
-  const decisions = useRef(new Map<string, string>())
-
-  const expired = useCallback((error: unknown) => {
-    if (!/登录已失效|会话已过期/.test(String(error))) return false
-    ++revision.current
-    ending.current(true)
-    return true
-  }, [])
-
-  const refresh = useCallback(async () => {
-    if (writing.current) return
-    const turn = ++revision.current
-    const id = choice.current
-    reading.current = true
-    setRefreshing(true)
-    try {
-      const [list, agents, devices, current] = await Promise.all([
-        bridge.rpc('job.list', {}) as Promise<{ jobs: Job[] }>,
-        bridge.rpc('agent.list', {}) as Promise<{ agents: { id: string; version: string }[] }>,
-        bridge.rpc('device.list', {}) as Promise<{ grants: Grant[] }>,
-        id ? bridge.rpc('job.get', { job_id: id }) as Promise<{ job: Job }> : undefined,
-      ])
-      if (turn !== revision.current) return
-      setWriter(agents.agents.find(a => a.id === 'writer')?.version)
-      setGrants(devices.grants.filter(g => g.state === 'available'))
-      setJobs(list.jobs)
-      setDetail(current?.job)
-      setConnection('online')
-    } catch (error) {
-      if (turn === revision.current && !expired(error)) setConnection('offline')
-    } finally {
-      if (turn === revision.current) {
-        reading.current = false
-        setRefreshing(false)
-      }
-    }
-  }, [bridge, expired])
-
-  useEffect(() => {
-    void refresh()
-    const poll = window.setInterval(() => {
-      if (!reading.current && !document.hidden) void refresh()
-    }, 8000)
-    window.addEventListener('focus', refresh)
-    return () => {
-      ++revision.current
-      window.clearInterval(poll)
-      window.removeEventListener('focus', refresh)
-    }
-  }, [refresh])
-
-  function open(id?: string) {
-    if (writing.current) return
-    setSelected(id)
-    choice.current = id
-    setDetail(undefined)
-    setMessage('')
-    void refresh()
-  }
-
-  async function write(method: string, params: Record<string, unknown>) {
-    if (writing.current || connection !== 'online') return
-    const turn = ++revision.current
-    writing.current = true
-    setRefreshing(false)
-    setBusy(true)
-    setMessage('')
-    try {
-      if (method === 'download') {
-        const saved = await bridge.download(String(params.id))
-        if (turn === revision.current && saved) setMessage('交付物已保存。')
-        return
-      }
-      const { job } = await bridge.rpc(method, params) as { job: Job }
-      if (turn !== revision.current) return
-      if (method === 'job.submit') setDraft(emptyDraft)
-      choice.current = job.id
-      setSelected(job.id)
-      setDetail(job)
-      setJobs(previous => [job, ...previous.filter(item => item.id !== job.id)])
-    } catch (error) {
-      if (turn !== revision.current || expired(error)) return
-      const refused = String(error).includes('服务器拒绝了操作')
-      if (method === 'download' && String(error).includes('保存失败')) {
-        setMessage('保存失败，请选择可写目录中的新文件名。')
-        return
-      }
-      if (!refused) setConnection('offline')
-      setMessage(refused ? '服务器拒绝了操作，请刷新并核对任务状态。'
-        : '操作结果未确认。请重新连接并核对记录，系统不会自动重试。')
-    } finally {
-      if (turn === revision.current) {
-        writing.current = false
-        reading.current = false
-        setBusy(false)
-        void refresh()
-      }
-    }
-  }
-
-  function act(action: Action) {
-    if (!detail) return
-    const job_id = detail.id
-    if (action === 'download' && detail.artifact_id) {
-      return write('download', { id: detail.artifact_id })
-    }
-    if (action === 'cancel') return write('job.cancel', { job_id })
-    const key = job_id + ':' + action
-    if (!decisions.current.has(key)) decisions.current.set(key, crypto.randomUUID())
-    return write('job.decide', { job_id, request_key: decisions.current.get(key), decision: action })
-  }
-
-  return { expired, connection, jobs, selected, detail, grants, writer, busy, refreshing, message, open, refresh, write, act }
-}
 
 export default function Workspace(props: Props) {
-  const { account, draft, setDraft, endSession } = props
-  const space = usePrivateSpace(props)
+  const { account, draft, setDraft, endSession, switchSpace } = props
+  const space = useWorkspace(props)
+  const { team, teams, bridge, busy, write, snapshot, expired } = space
+  const directory = teams ?? (team ? [team] : [])
+  const [panel, setPanel] = useState<Panel>('tasks')
+  const [target, setTarget] = useState<{ team?: Team }>()
+  const canRun = !team || team.role === 'runner' || team.role === 'owner'
+  const hasDraft = !!(draft.title || draft.description || draft.file || draft.schedule || draft.grantId)
+
+  function choose(next?: Team) {
+    if (busy || next?.workspace_id === team?.workspace_id) return
+    if (hasDraft) setTarget({ team: next })
+    else switchSpace(next)
+  }
+
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const online = space.connection === 'online'
@@ -170,20 +44,50 @@ export default function Workspace(props: Props) {
     (filter === 'all' || job.status === filter) &&
     job.title.toLowerCase().includes(query.trim().toLowerCase()))
 
+  const controls = { bridge, expired, write, snapshot, enabled: online && !busy }
+  function content() {
+    if (panel === 'devices' && !team) return <DevicePanel {...controls} grants={space.grants} />
+    if (panel === 'teams' && teams) return <TeamPanel {...controls} key={team?.role} team={team}
+      teams={teams} account={account} choose={choose} />
+    if (panel === 'cluster' && !team && account.is_admin) return <WorkerPanel {...controls} />
+    if (space.selected) return space.detail
+      ? <JobDetail {...controls} job={space.detail} act={space.act} team={team}
+          grants={grantsFor(space.grants, 'save')} account={account} />
+      : <p>{offline ? '重新连接后可查看详情。' : '正在读取任务…'}</p>
+    if (!canRun && team) return <article>
+      <h1>{team.name}</h1>
+      <p>当前角色为{roles[team.role]}。请从左侧选择任务查看详情。</p>
+    </article>
+    return <Composer draft={draft} change={setDraft} busy={busy} connected={online}
+      grants={grantsFor(space.grants, 'read')} writer={space.writer} bridge={bridge}
+      teamName={team?.name} expired={expired} submit={params => write('job.submit', params)} />
+  }
+
   return (
     <div className="server-ui server-workspace">
       <aside>
         <div className="server-brand">
           <img src={mark} width="26" alt="" />TaskMind <small>服务器</small>
         </div>
-        <button className="server-primary" disabled={space.busy} onClick={() => {
+        {!!directory.length && <select aria-label="切换工作区" className="server-switch"
+          disabled={busy} value={team?.workspace_id ?? ''} onChange={event => {
+            const id = event.target.value
+            choose(directory.find(t => t.workspace_id === id))
+          }}>
+          <option value="">私有工作区</option>
+          {directory.map(t => <option key={t.workspace_id} value={t.workspace_id}>
+            {t.organization} · {t.name} · {t.workspace_id.slice(0, 8)}
+          </option>)}
+        </select>}
+        {canRun && <button className="server-primary" disabled={busy} onClick={() => {
+          setPanel('tasks')
           setFilter('all')
           setQuery('')
           space.open()
-        }}><Plus size={16} />新建任务{draft.title || draft.description || draft.file ? ' · 草稿' : ''}</button>
+        }}><Plus size={16} />新建任务{hasDraft ? ' · 草稿' : ''}</button>}
         <nav aria-label="任务筛选">
           {filters.map(({ key, text, icon: Icon }) => (
-            <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+            <button key={key} disabled={busy} aria-pressed={filter === key} onClick={() => { setPanel('tasks'); setFilter(key) }}>
               <Icon size={16} />{text}
               <span>{space.jobs.filter(job => key === 'all' || job.status === key).length}</span>
             </button>
@@ -195,8 +99,8 @@ export default function Workspace(props: Props) {
         </label>
         <section aria-label="任务列表">
           {visible.map(job =>
-            <button key={job.id} disabled={space.busy} aria-pressed={job.id === space.selected}
-              onClick={() => space.open(job.id)}>
+            <button key={job.id} disabled={space.busy} aria-pressed={panel === 'tasks' && job.id === space.selected}
+              onClick={() => { setPanel('tasks'); space.open(job.id) }}>
               <span>{job.title}</span>
               <small>{statusText[job.status]}<time>{dateLabel(job.created_at)}</time></small>
             </button>)}
@@ -206,7 +110,7 @@ export default function Workspace(props: Props) {
         </section>
         <div className="server-user">
           <span>{account.username.slice(0, 1).toUpperCase()}</span>
-          <div><strong>{account.username}</strong><small>私有工作区</small></div>
+          <div><strong>{account.username}</strong><small>{team ? roles[team.role] : '私有工作区'}</small></div>
           <button aria-label="退出登录" title="退出登录并清除本窗口草稿" onClick={() => endSession(false)}>
             <LogOut size={16} />
           </button>
@@ -215,25 +119,31 @@ export default function Workspace(props: Props) {
       <main>
         <header>
           <Server size={15} /><span title={account.origin}>{account.origin}</span>
+          {!team && <button disabled={busy} aria-pressed={panel === 'devices'}
+            onClick={() => setPanel(panel === 'devices' ? 'tasks' : 'devices')}><Laptop size={15} />设备授权</button>}
+          {teams && <button disabled={busy} aria-pressed={panel === 'teams'}
+            onClick={() => setPanel(panel === 'teams' ? 'tasks' : 'teams')}><Users size={15} />团队管理</button>}
+          {!team && account.is_admin && teams && <button disabled={busy} aria-pressed={panel === 'cluster'}
+            onClick={() => setPanel(panel === 'cluster' ? 'tasks' : 'cluster')}><Server size={15} />执行节点</button>}
           {online && <small><CheckCircle2 size={14} />已连接</small>}
           <button aria-label="刷新任务" title="刷新任务" disabled={space.busy || space.refreshing}
             onClick={() => space.refresh()}><RefreshCw size={15} /></button>
         </header>
+        {target && <div className="server-banner" role="alert">
+          切换到{target.team ? '「' + target.team.organization + ' · ' + target.team.name + ' · ' + target.team.workspace_id.slice(0, 8) + '」' : '私有工作区'}会丢弃本窗口的草稿。
+          <button disabled={busy} onClick={() => setTarget(undefined)}>取消</button>
+          <button disabled={busy} onClick={() => switchSpace(target.team)}>丢弃草稿并切换</button>
+        </div>}
         {offline && <div className="server-banner" role="alert">
           <WifiOff size={16} />连接中断，当前记录可能不是最新。未提交的内容保留在本窗口。
           <button disabled={space.refreshing} onClick={() => space.refresh()}>重新连接</button>
         </div>}
         {space.message && <div className="server-banner" role="status">{space.message}</div>}
-        <div className="server-sheet" key={space.selected ?? 'compose'}>
-          {space.selected
-            ? space.detail
-              ? <JobDetail job={space.detail} enabled={online && !space.busy} act={space.act}
-                  bridge={props.bridge} account={account} expired={space.expired} />
-              : <p>{offline ? '重新连接后可查看详情。' : '正在读取任务…'}</p>
-            : <Composer draft={draft} change={setDraft} busy={space.busy} connected={online}
-                grants={space.grants} writer={space.writer} bridge={props.bridge} expired={space.expired}
-                submit={params => space.write('job.submit', params)} />}
-          <div className="server-privacy"><ShieldCheck size={14} />仅显示当前账号的任务和交付物</div>
+        <div className="server-sheet" key={panel === 'tasks' ? space.selected ?? 'compose' : panel}>
+          {content()}
+          {(team || panel === 'tasks') && <div className="server-privacy"><ShieldCheck size={14} />{team
+            ? team.name + ' · 今日已提交 ' + team.used + ' / ' + team.quota
+            : '仅显示当前账号的任务和交付物'}</div>}
         </div>
       </main>
     </div>
