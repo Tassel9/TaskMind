@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from app.models.types import ToolCall
+from app.paths import CREDENTIAL_NAMESPACE
 from app.run_scope import RunScope, current_run_scope
 from app.sandbox import SandboxPolicyError, feed, snapshots
 from app.tools import (
@@ -266,7 +267,7 @@ def test_bearer_key_is_bound_to_exact_configured_url(monkeypatch):
         assert feed._credential(url) == TOKEN
         key = hashlib.sha256(url.encode("ascii")).hexdigest()
         assert calls[-1] == (
-            "com.taskmind.desktop.sandbox-feed/" + key,
+            f"{CREDENTIAL_NAMESPACE}.sandbox-feed/" + key,
             win32cred.CRED_TYPE_GENERIC,
         )
     assert calls[0] != calls[1]

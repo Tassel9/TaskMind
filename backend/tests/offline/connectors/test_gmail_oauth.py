@@ -13,6 +13,7 @@ import pytest
 
 from app.connectors.gmail import GmailError, GmailProvider, GoogleSettings
 from app.connectors.gmail_oauth import SCOPES, Credential, WindowsVault, consent
+from app.paths import CREDENTIAL_NAMESPACE
 
 
 async def _listen(timeout=3):
@@ -118,7 +119,7 @@ def test_mock_windows_credentials_are_isolated_and_deletable(monkeypatch):
     vault = WindowsVault()
     cred = Credential("client", "subject", "a@example.org", "mock-refresh")
     vault.write("conn", cred)
-    assert list(data) == ["com.taskmind.desktop.gmail/conn"]
+    assert list(data) == [f"{CREDENTIAL_NAMESPACE}.gmail/conn"]
     assert vault.read("conn") == cred
     vault.delete("conn")
     vault.delete("conn")

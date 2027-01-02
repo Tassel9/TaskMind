@@ -19,7 +19,11 @@ npm --prefix desktop ci
 
 - 修改 `desktop/src` 后，界面会自动更新。修改 `backend/app` 下的 Python 文件后，服务等待各工作区的任务和记忆整理完成后重启，窗口自动重连。
 - 修改 `desktop/electron` 下的 TypeScript 文件会重开整个开发版，未发送的草稿可能丢失。修改启动脚本或环境变量后重新打开开发版。依赖清单变化时先更新相应依赖。
-- 默认工作区为仓库中的 `workspace/`，服务读取 `backend/.env` 和 `backend/.taskmind/`。会话和设置与手动运行的源码服务共用。开发版的模型和邮箱凭据在 Windows 凭据管理器中单独保存，首次使用可在设置中配置。正式版沿用原有数据与启动入口。
+- 默认工作区为仓库中的 `workspace/`，服务读取 `backend/.env` 和 `backend/.taskmind/`。会话和设置与手动运行的源码服务共用。正式版沿用原有数据与启动入口。
+
+开发版、手动运行的源码服务和 CLI 在 Windows 凭据管理器中共用 `com.taskmind.source` 前缀。安装版继续使用 `com.taskmind.desktop` 前缀。
+
+**从旧版源码升级时**，如果曾在 Windows 凭据管理器中保存密钥，请先打开开发版，在设置中重新填写模型 API Key 并重新连接已授权的邮箱。启用了 Bearer 认证的[固定数据源](sandbox.md#宿主代读固定的-json-数据源)也需要单独配置源码版令牌。源码版不会读取、复制或删除安装版前缀下的旧凭据。通过环境变量或 `backend/.env` 配置的模型密钥继续生效。
 
 ## 在聊天页选择文件夹、模型和附件
 

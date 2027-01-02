@@ -11,6 +11,7 @@ import pytest
 from app.connectors import qqmail_auth as auth
 from app.connectors.gmail_oauth import GmailError
 from app.connectors.qqmail_auth import PENDING, Login, QQVault, configure
+from app.paths import CREDENTIAL_NAMESPACE
 
 LOGIN = Login("fixture@qq.com", "fixtureonlytoken")
 
@@ -24,7 +25,7 @@ def imap(monkeypatch):
 
     def write(item):
         assert item["Persist"] == 2
-        assert item["TargetName"].startswith("com.taskmind.desktop.qqmail/")
+        assert item["TargetName"].startswith(f"{CREDENTIAL_NAMESPACE}.qqmail/")
         rows[item["TargetName"]] = {
             "UserName": item["UserName"],
             "CredentialBlob": item["CredentialBlob"].encode("utf-16-le"),
