@@ -87,3 +87,15 @@
   .chat-column[data-home=true] { padding-bottom: 68px; }
   .chat-column:not([data-home=true]) { padding-bottom: 14px; }
 }
+
+.chat-earlier {
+  display: block;
+  margin: 12px auto 20px;
+  padding: 6px 14px;
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  font-size: 13px;
+}
+.chat-earlier:hover { background: var(--surface-hover); color: var(--text); }

@@ -151,7 +151,7 @@ export interface AgentResult {
   run_id: string
   verification?: VerificationReport | null
   final_message: Message
-  messages: Message[]
+  messages?: Message[]
   steps: number
   stop_reason: string
   usage: ModelUsage

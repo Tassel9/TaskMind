@@ -89,7 +89,16 @@ def test_switch_without_restart_preserves_runs_and_separates_databases(
             server.state.dispatcher.register("test.running", running)
             ws.send_json({"id": 99, "method": "test.running", "jsonrpc": "2.0"})
             client.portal.call(asyncio.wait_for, entered.wait(), 3)
-            response = switch(other)
+            approval = {"origin": "null", "X-TaskMind-Approval": "a" * 64}
+            with client.websocket_connect("/rpc", headers=approval) as peer:
+                _require_result(_rpc_call(peer, 20, "approval.list")[0])
+                response = switch(other)
+                with pytest.raises(WebSocketDisconnect) as closed:
+                    peer.receive_json()
+                assert closed.value.code == 1012
+            with client.websocket_connect("/rpc", headers=approval) as peer:
+                _require_result(_rpc_call(peer, 21, "approval.list")[0])
+                assert "error" in _rpc_call(peer, 22, "conversation.list")[0]
             assert response["background"] == [str(book.default)]
             assert response["root"] == str(other)
             assert response["recent"] == [str(other), str(book.default)]

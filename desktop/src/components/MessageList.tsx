@@ -22,10 +22,10 @@ interface RenderedTurn {
   profile?: string
 }
 
-function buildThread(messages: Message[]): RenderedTurn[] {
+function buildThread(messages: Message[], initialProfile?: string | null): RenderedTurn[] {
   const out: RenderedTurn[] = []
   let assistantOpen = false
-  let profile: string | undefined
+  let profile = initialProfile ?? undefined
 
   messages.forEach((message, index) => {
     switch (message.role) {
@@ -92,11 +92,13 @@ function receiptText(text: string, proof?: VerificationReport | null): string {
 /** memo：messages 引用未变时跳过整棵树渲染，避免流式事件导致历史消息反复 markdown 解析。 */
 export default memo(function MessageList({
   messages,
+  initialProfile,
   proof,
   beforeLastReply,
   afterLastReply,
 }: {
   messages: Message[]
+  initialProfile?: string | null
   proof?: VerificationReport | null
   beforeLastReply?: ReactNode
   afterLastReply?: ReactNode
@@ -109,7 +111,7 @@ export default memo(function MessageList({
       />
     )
   }
-  const thread = buildThread(messages)
+  const thread = buildThread(messages, initialProfile)
   const finalReply = thread.at(-1)?.role === 'assistant'
     ? [...thread].reverse().find((item) => item.author)
     : null

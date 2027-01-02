@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any
 
 from app.agent.events import AgentEvent, AgentEventHandler, AgentEventType
 
+from .protocol import COMPACT_OMIT
+
 if TYPE_CHECKING:
     from .connection import RpcConnection
 
@@ -56,9 +58,29 @@ class RpcHub:
 
         async with self._lock:
             connections = tuple(self._connections)
+        # Delay serialization until the wire format is known. Never change the
+        # event consumed by RunManager, the trace store or other connections.
+        variants: dict[bool, dict] = {}
         for connection in connections:
-            if connection in self._connections:
-                await connection.send_notification(method, params)
+            if (connection not in self._connections
+                    or getattr(connection, "hub", self) is not self
+                    or getattr(connection, "is_closed", False)):
+                continue
+            payload = params
+            if isinstance(params, AgentEvent):
+                compact = bool(
+                    params.result and getattr(connection, "compact_results", False)
+                )
+                if compact not in variants:
+                    variants[compact] = params.model_dump(
+                        mode="json",
+                        exclude={"result": COMPACT_OMIT} if compact else None,
+                    )
+                payload = variants[compact]
+            await connection.send_notification(method, payload)
+        # A producer can emit many deltas without otherwise yielding.
+        if connections:
+            await asyncio.sleep(0)
 
     @property
     def connection_count(self) -> int:
@@ -77,7 +99,7 @@ class RpcBroadcastEventHandler(AgentEventHandler):
         self._hub = hub
 
     async def emit(self, event: AgentEvent) -> None:
-        await self._hub.broadcast("agent.event", event.model_dump(mode="json"))
+        await self._hub.broadcast("agent.event", event)
         status = _derived_run_status(event)
         if status is not None:
             params: dict[str, Any] = {"run_id": event.run_id, "status": status}

@@ -36,6 +36,7 @@ from app.memory.preferences import mandate
 from app.memory.preferences.diagnostics import note
 from app.memory.preferences.service import current_turn
 from app.models.types import AgentMode, Message, MessageRole
+from app.run.manager import RunResultSlot
 from app.run.models import RunStatus
 from app.trace import SQLiteTraceEventHandler, SQLiteTraceStore
 from app.verification import DeliveryRequirement
@@ -43,7 +44,7 @@ from app.verification import DeliveryRequirement
 from .coordinator import ConversationOperationCoordinator
 from .inbox import ConversationInboxes, LiveTurn, Send
 from .inputs import ConversationSource, TriggerContext
-from .store import SQLiteConversationStore
+from .store import SQLiteConversationStore, Transcript
 
 if TYPE_CHECKING:  # 避免 app.context ↔ app.conversation 循环导入
     from app.context import SQLiteConversationSummaryStore
@@ -154,11 +155,11 @@ class ConversationService:
         delivery_requirement: DeliveryRequirement | None,
     ) -> DispatchResult:
         # 1) 从持久化源加载“触发那一刻最新”的 history / summary。
-        history: tuple[Any, ...] = ()
-        if conversation_id is not None:
-            history = tuple(
-                await self._conversation_store.load_messages(conversation_id)
-            )
+        base = (
+            await self._conversation_store.snapshot(conversation_id)
+            if conversation_id is not None else None
+        )
+        history = base.messages if base else ()
         summary_state = (
             await self._summary_store.load(conversation_id)
             if self._summary_store is not None and conversation_id is not None
@@ -227,7 +228,7 @@ class ConversationService:
                 task = task.guard_only()
 
         # 2) 统一注入 Trace handler（+ 全局共享观察者 + 本次额外观察者）。
-        trace_handler = SQLiteTraceEventHandler(self._trace_store)
+        trace_handler = SQLiteTraceEventHandler(self._trace_store, base=base)
         handlers: list[AgentEventHandler] = [trace_handler]
         if self._shared_event_handler is not None:
             handlers.append(self._shared_event_handler)
@@ -241,6 +242,7 @@ class ConversationService:
 
         # 3) 启动 Run（携带 provenance + mode）并等待完成。
         # The run task inherits this binding. Reset it before other callbacks.
+        output = RunResultSlot()
         with decision_context.bind(task):
             run_id, _ = await self._run_manager.start(
                 content,
@@ -248,6 +250,7 @@ class ConversationService:
                 history=history,
                 summary_state=summary_state,
                 event_handler=handler,
+                result_slot=output,
                 source=trigger.source.value,
                 source_id=trigger.automation_id,
                 scheduled_for=trigger.scheduled_for,
@@ -271,14 +274,14 @@ class ConversationService:
             except (ValueError, KeyError):
                 pass
             raise
-        result = self._run_manager.result(run_id)
+        result = output.value
         if task and result is not None:
             task.observe(result.content or "", result.ok)
         if result is None:
             result = await self._stopped_result(
                 run, conversation_id, handler, history, content, channel,
             )
-        await self._commit(conversation_id, result, channel, turn)
+        await self._commit(conversation_id, result, channel, base, turn)
         return DispatchResult(run, result, trigger, conversation_id)
 
     async def _stopped_result(
@@ -324,7 +327,8 @@ class ConversationService:
 
     async def _commit(
         self, cid: str | None, result: AgentResult,
-        channel: LiveTurn | None, turn: PreferenceTurn | None = None,
+        channel: LiveTurn | None, base: Transcript | None,
+        turn: PreferenceTurn | None = None,
     ) -> None:
         if cid is None:
             return
@@ -333,7 +337,7 @@ class ConversationService:
         inputs = channel.input_ids if channel else ()
         receipt = turn.receipt(result, result.run_id) if turn else None
         await self._conversation_store.replace_messages(
-            cid, result.messages,
+            cid, result.messages, base=base,
             **({"input_ids": inputs} if inputs else {}),
             **({"preference_turn": receipt} if turn else {}),
         )
@@ -406,11 +410,11 @@ class ConversationService:
         on_run_started: Any | None,
     ) -> DispatchResult:
         # 1) 从持久化源加载最新 history / summary（与 dispatch 一致）。
-        history: tuple[Any, ...] = ()
-        if conversation_id is not None:
-            history = tuple(
-                await self._conversation_store.load_messages(conversation_id)
-            )
+        base = (
+            await self._conversation_store.snapshot(conversation_id)
+            if conversation_id is not None else None
+        )
+        history = base.messages if base else ()
         summary_state = (
             await self._summary_store.load(conversation_id)
             if self._summary_store is not None and conversation_id is not None
@@ -418,7 +422,7 @@ class ConversationService:
         )
 
         # 2) 统一注入 Trace handler（+ 全局共享观察者 + 本次额外观察者）。
-        trace_handler = SQLiteTraceEventHandler(self._trace_store)
+        trace_handler = SQLiteTraceEventHandler(self._trace_store, base=base)
         handlers: list[AgentEventHandler] = [trace_handler]
         if self._shared_event_handler is not None:
             handlers.append(self._shared_event_handler)
@@ -431,11 +435,13 @@ class ConversationService:
         )
 
         # 3) 由 RunManager 启动恢复后的新 Run 并等待完成。
+        output = RunResultSlot()
         new_run_id, _ = await self._run_manager.recover(
             run_id,
             history=history,
             summary_state=summary_state,
             event_handler=handler,
+            result_slot=output,
         )
         if channel:
             channel.started(new_run_id)
@@ -450,13 +456,13 @@ class ConversationService:
             except (ValueError, KeyError):
                 pass
             raise
-        result = self._run_manager.result(new_run_id)
+        result = output.value
         if result is None:
             result = await self._stopped_result(
                 recovered_run, conversation_id, handler, history,
                 recovered_run.user_message, channel,
             )
-        await self._commit(conversation_id, result, channel)
+        await self._commit(conversation_id, result, channel, base)
         return DispatchResult(recovered_run, result, trigger, conversation_id)
 
     async def is_run_running(self, run_id: str) -> bool:
