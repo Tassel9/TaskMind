@@ -125,7 +125,8 @@ class ContextBudgetPolicy:
                 f"safety_margin={self._safety_margin_tokens} "
                 f"input_budget={input_budget} (must be > 0)"
             )
-        working_input_budget = min(input_budget, self._preferred_input_tokens)
+        preferred = capabilities.preferred_input_tokens or self._preferred_input_tokens
+        working_input_budget = min(input_budget, preferred)
         hard_trigger_tokens = int(input_budget * self._trigger_ratio)
         hard_target_tokens = int(input_budget * self._target_ratio)
         trigger_tokens = min(
@@ -142,7 +143,7 @@ class ContextBudgetPolicy:
         resolved_compact_input_tokens = (
             self._compact_input_tokens
             if self._compact_input_tokens is not None
-            else 2 * self._preferred_input_tokens
+            else 2 * preferred
         )
         compact_ceiling_tokens = min(
             resolved_compact_input_tokens,

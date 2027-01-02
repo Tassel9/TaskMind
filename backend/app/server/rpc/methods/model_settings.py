@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from app.model_settings import ModelSettingsUpdate, ProviderSettingsUpdate
-from app.models.basalt import LOCAL_QWEN, discover_basalt
+from app.models.basalt import LOCAL_PROVIDERS, discover_basalt
+from app.models.basalt_launcher import PROFILES, launcher
 from app.models.errors import ModelAdapterError
 from app.models.selection import ModelSelection, model_options
 
@@ -33,8 +35,11 @@ def chat_selection(
     try:
         selection = ModelSelection.model_validate(raw)
         config = ctx.application.registry.configured()[selection.provider]
-        if selection.provider == LOCAL_QWEN and selection.model != config.model:
-            raise ValueError
+        if selection.provider in LOCAL_PROVIDERS:
+            if _switching(ctx):
+                raise JsonRpcError(INVALID_STATE, "正在切换本机模型，请稍候。")
+            if selection.model != config.model:
+                raise ValueError
         selection.extra_body(config.api_style)
         return selection
     except (KeyError, ValueError):
@@ -43,13 +48,80 @@ def chat_selection(
         ) from None
 
 
+def _switching(ctx: RpcContext) -> bool:
+    host = getattr(ctx, "workspace_host", None)
+    return bool(host and host.basalt_switching)
+
+
+def _busy(ctx: RpcContext) -> bool:
+    host = getattr(ctx, "workspace_host", None)
+    if not host:
+        return False
+    app = ctx.application
+    return bool(
+        app.run_manager.active_run_ids or app.conversation_service.inboxes.busy
+        or app.automation_scheduler.busy or host.background()
+        or any(a.post_run_processor.active_count for a, _ in host.instances.values())
+    )
+
+
+async def _refresh(ctx: RpcContext) -> None:
+    app = ctx.application
+    host = getattr(ctx, "workspace_host", None)
+    others = tuple(
+        (other.registry, other.model_capabilities)
+        for other, _ in (host.instances.values() if host else ())
+        if other is not app
+    )
+    await discover_basalt(
+        app.registry, app.model_capabilities, other_workspaces=others,
+    )
+
+
+async def activate_local(params: dict[str, Any], ctx: RpcContext) -> dict[str, Any]:
+    """Switch only a host-installed profile, never a caller-supplied command."""
+    _desktop(ctx)
+    provider = params.get("provider")
+    if (
+        set(params) != {"provider"} or not isinstance(provider, str)
+        or provider not in PROFILES
+    ):
+        raise JsonRpcError(RpcErrorCode.INVALID_PARAMS, "本机模型无效。")
+    host, app = ctx.workspace_host, ctx.application
+    ctl = launcher()
+    if not host or not ctl or provider not in ctl.providers:
+        raise JsonRpcError(INVALID_STATE, "当前桌面未启用该本机模型。")
+    if _switching(ctx):
+        raise JsonRpcError(INVALID_STATE, "正在切换本机模型，请稍候。")
+    if _busy(ctx):
+        raise JsonRpcError(INVALID_STATE, "有任务正在运行，请结束后再切换本机模型。")
+
+    host.basalt_switching = True
+    try:
+        success = await asyncio.to_thread(ctl.switch, provider)
+        await _refresh(ctx)
+        active = app.registry.configured().get(provider)
+        if not success or not active or active.model != PROFILES[provider][1]:
+            raise JsonRpcError(
+                INVALID_STATE,
+                "模型未能就绪，请检查 Basalt 服务、模型文件和显存后重试。"
+            )
+        return await model_settings_options({}, ctx)
+    finally:
+        host.basalt_switching = False
+
+
 async def model_settings_options(
     params: dict[str, Any], ctx: RpcContext
 ) -> dict[str, Any]:
     _desktop(ctx)
     app = ctx.application
     if params == {"discover_local": True}:
-        await discover_basalt(app.registry, app.model_capabilities)
+        if _switching(ctx):
+            raise JsonRpcError(INVALID_STATE, "正在切换本机模型，请稍候。")
+        # Do not retire a client during another workspace's active stream.
+        if not _busy(ctx):
+            await _refresh(ctx)
         params = {}
     configs = app.registry.configured()
 
@@ -68,9 +140,22 @@ async def model_settings_options(
     )
     if app.provider in configs:
         pairs[app.provider, app.model] = None
+    rows = [option(p, m) for p, m in pairs]
+    for row in rows:
+        if row["provider"] in LOCAL_PROVIDERS:
+            row["local_state"] = "loaded"
+    # Inactive installations are menu entries, never routable adapters.
+    ctl = launcher()
+    if ctl:
+        for provider in ctl.providers:
+            if provider not in configs:
+                rows.append({
+                    "provider": provider, "model": PROFILES[provider][1],
+                    "efforts": [], "local_state": "stopped",
+                })
     result = {
         "default": {"provider": app.provider, "model": app.model},
-        "options": [option(p, m) for p, m in pairs],
+        "options": rows,
     }
     if params:
         custom = chat_selection(params, ctx)
@@ -152,6 +237,7 @@ async def model_settings_test(
 
 def register(dispatcher: RpcDispatcher) -> None:
     dispatcher.register("model_settings.options", model_settings_options)
+    dispatcher.register("model_settings.activate_local", activate_local)
     dispatcher.register("model_settings.get", model_settings_get)
     dispatcher.register("model_settings.update", model_settings_update)
     dispatcher.register("model_settings.test", model_settings_test)

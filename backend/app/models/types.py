@@ -7,6 +7,11 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+# Loopback profiles are discovered at runtime, separate from cloud credentials.
+LOCAL_DEEPSEEK = "local-deepseek"
+LOCAL_QWEN = "local-qwen4"
+DEEPSEEK_1214 = "deepseek-v4.1-flash-1214"
+
 
 class ModelProvider(StrEnum):
     OPENAI = "openai"

@@ -7,6 +7,7 @@ export const RpcMethods = {
   workspaceSwitch: 'workspace.switch',
   workspaceUpload: 'workspace.upload',
   modelSettingsOptions: 'model_settings.options',
+  modelSettingsActivateLocal: 'model_settings.activate_local',
   modelSettingsGet: 'model_settings.get',
   modelSettingsUpdate: 'model_settings.update',
   modelSettingsTest: 'model_settings.test',

@@ -9,6 +9,7 @@ export interface ChatModel {
 
 export interface ModelOption extends ChatModel {
   efforts: string[]
+  local_state?: 'loaded' | 'stopped'
 }
 
 export interface ModelChoices {
@@ -20,6 +21,10 @@ export interface ModelChoices {
 export function availableModels(selection?: ChatModel): Promise<ModelChoices> {
   return rpcClient.call(RpcMethods.modelSettingsOptions, selection
     ? { model: selection.model, provider: selection.provider } : {})
+}
+
+export function activateLocalModel(provider: string): Promise<ModelChoices> {
+  return rpcClient.call(RpcMethods.modelSettingsActivateLocal, { provider }, { timeoutMs: 0 })
 }
 
 export const sameModel = (a: ChatModel, b: ChatModel) => a.model === b.model && a.provider === b.provider

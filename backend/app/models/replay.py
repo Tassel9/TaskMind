@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
-from .types import Message, ModelRequest, ModelResponse
+from .types import DEEPSEEK_1214, LOCAL_DEEPSEEK, Message, ModelRequest, ModelResponse
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -35,7 +35,14 @@ def tool_replays() -> Iterator[None]:
         _replays.reset(token)
 
 
-def deepseek_tool_mode(request: ModelRequest) -> bool:
+def deepseek_tool_mode(request: ModelRequest, provider: str) -> bool:
+    if provider == LOCAL_DEEPSEEK:
+        return (
+            request.model == DEEPSEEK_1214 and bool(request.tools)
+            and request.extra_body.get("reasoning_effort") != "none"
+        )
+    if provider != "deepseek":
+        return False
     # DeepSeek defaults to high effort when the client leaves thinking unset.
     thinking = request.extra_body.get("thinking")
     return bool(request.tools) and (
@@ -57,7 +64,7 @@ def remember(message: Message, request: ModelRequest, response: ModelResponse) -
             for block in (response.raw or {}).get("content", ())
             if block.get("type") in ("thinking", "redacted_thinking")
         )
-    elif response.provider != "deepseek" or not deepseek_tool_mode(request):
+    elif not deepseek_tool_mode(request, response.provider):
         return
     entries[id(message)] = Replay(
         message,

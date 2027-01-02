@@ -92,6 +92,11 @@ class RpcDispatcher:
         if self._catalog and self._catalog.host:
             if ctx.application is not self._catalog.host.current:
                 raise JsonRpcError(INVALID_STATE, "工作区已变更，请重新连接。")
+            if (
+                method in {"system.restart", "workspace.switch"}
+                and self._catalog.host.basalt_switching
+            ):
+                raise JsonRpcError(INVALID_STATE, "正在切换本机模型，请稍候。")
             if method == "system.restart" and self._catalog.host.background():
                 raise JsonRpcError(
                     INVALID_STATE, "其他工作区有任务进行中，请稍后重启。"

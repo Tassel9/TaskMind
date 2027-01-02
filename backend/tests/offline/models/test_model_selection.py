@@ -148,9 +148,14 @@ def test_private_endpoint_keeps_custom_name_and_no_guessed_controls():
 
 
 @pytest.mark.parametrize("effort", [None, "low"])
-async def test_deepseek_tool_replay_is_ephemeral_and_missing_from_events(effort):
+@pytest.mark.parametrize(("provider", "model"), [
+    ("deepseek", "deepseek-v4-pro"),
+    ("local-deepseek", "deepseek-v4.1-flash-1214"),
+])
+async def test_deepseek_tool_replay_is_ephemeral_and_missing_from_events(
+    effort, provider, model,
+):
     sent = []
-    model = "deepseek-v4-pro"
 
     def transport(request):
         sent.append(json.loads(request.content))
@@ -177,9 +182,11 @@ async def test_deepseek_tool_replay_is_ephemeral_and_missing_from_events(effort)
             text=f"data: {json.dumps(data)}\n\ndata: [DONE]\n\n",
         )
 
-    config = provider_config("deepseek", CHAT, "deepseek-flash")
+    config = provider_config(
+        provider, CHAT, model if provider == "local-deepseek" else "deepseek-flash"
+    )
     selection = ModelSelection(
-        provider="deepseek", model=model, reasoning_effort=effort
+        provider=provider, model=model, reasoning_effort=effort
     )
     registry = ModelAdapterRegistry(ModelSettings(_env_file=None))
     tools = ToolRegistry()
@@ -191,7 +198,7 @@ async def test_deepseek_tool_replay_is_ephemeral_and_missing_from_events(effort)
             api_key="offline", base_url="https://mock.invalid", http_client=http
         )
         registry.register(
-            "deepseek",
+            provider,
             lambda c: OpenAICompatibleAdapter(c, client=sdk),
             config=config,
             replace=True,
