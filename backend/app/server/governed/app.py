@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 from collections import OrderedDict
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, closing
 from dataclasses import asdict
 from pathlib import Path
 from time import monotonic
@@ -31,7 +31,7 @@ from app.server.rpc import (
 from . import devices, teams, writer_memory
 from .agent import ServerAgent
 from .cluster import Cluster
-from .database import deployment, postgres
+from .database import connect, deployment, postgres
 from .identity import AuthenticationError, IdentityStore, Principal
 from .jobs import Jobs
 from .paths import check_database, local_path
@@ -239,8 +239,31 @@ def create_server(
             headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"},
         )
 
+    def check_storage():
+        with closing(connect(accounts)) as db:
+            db.execute("SELECT 1")
+
+    storage_errors = (sqlite3.OperationalError,)
+    if shared:
+        from psycopg import OperationalError
+
+        storage_errors += (OperationalError,)
+
+        @app.exception_handler(OperationalError)
+        async def unavailable(_: Request, __: OperationalError):
+            return JSONResponse(
+                {"detail": "Storage unavailable"},
+                status_code=503,
+                headers={"Cache-Control": "no-store", "Retry-After": "3"},
+            )
+
     @app.get("/health")
     async def health():
+        if shared:
+            try:
+                await asyncio.wait_for(asyncio.to_thread(check_storage), timeout=2)
+            except (TimeoutError, ValueError, OSError):
+                raise OperationalError("Storage unavailable") from None
         return {"status": "ok"}
 
     @app.post("/auth/login")
@@ -339,37 +362,37 @@ def create_server(
             jsonable_encoder(result), headers={"Cache-Control": "no-store"}
         )
 
-    async def expire_idle(conn: RpcConnection, session: ServerSession) -> None:
+    async def expire_idle(conn: RpcConnection) -> None:
         # Active sockets revalidate each request and outgoing frame. This also
         # frees an idle subscription when a local operator disables its account.
         while not conn.is_closed:
             await asyncio.sleep(15)
-            if not await session.active():
-                await conn.disconnect(code=1008)
+            if not await conn.check_session():
                 return
 
     @app.websocket("/rpc")
     async def rpc(socket: WebSocket):
         try:
             session = await _session(socket.headers, store)
+            space = await spaces.get(session.principal)
+            if not await session.active():
+                raise AuthenticationError
         except AuthenticationError:
             await socket.close(code=1008)
             return
-        space = await spaces.get(session.principal)
-        if not await session.active():
-            await socket.close(code=1008)
+        except storage_errors:
+            await socket.close(code=1013)
             return
         conn = RpcConnection(socket, dispatcher, space, space.hub, session=session)
         await socket.accept()
         connections.add(conn)
         await space.hub.register(conn)
-        expiry = asyncio.create_task(expire_idle(conn, session))
+        expiry = asyncio.create_task(expire_idle(conn))
         try:
             await conn.run()
         finally:
             expiry.cancel()
-            with suppress(asyncio.CancelledError):
-                await expiry
+            await asyncio.gather(expiry, return_exceptions=True)
             connections.discard(conn)
             await space.hub.unregister(conn)
             # Shield accepted work from a closing WebSocket's cancellation scope.

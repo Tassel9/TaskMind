@@ -11,6 +11,7 @@ import atexit
 import os
 import re
 import sqlite3
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -55,16 +56,56 @@ def _schema(name, space=None):
     return "dev_" + hashlib.sha256((name + space).encode()).hexdigest()[:56]
 
 
-_generations: dict[str, int] = {}
 _moving = ContextVar("taskmind_migration", default=None)
+
+
+def _acquire(name):
+    db = psycopg.connect(dsn(), autocommit=True, connect_timeout=6)
+    try:
+        if not db.execute(
+            "SELECT pg_try_advisory_lock(hashtextextended(%s,1))", (name,)
+        ).fetchone()[0]:
+            raise ValueError("Another control host is active")
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
+class _Control:
+    """A deployment generation outlives the TCP session holding its lock."""
+
+    def __init__(self, db, generation, moving):
+        self.db = db
+        self.generation = generation
+        self.moving = moving
+        self.lock = threading.Lock()
+
+    def recover(self, name, previous):
+        # The caller already holds the deployment row FOR SHARE. A successor
+        # cannot advance the generation until this transaction has ended.
+        with self.lock:
+            if _controls.get(name) is not self:
+                raise psycopg.OperationalError("Control host stopped")
+            if self.db is not previous:
+                return  # Another transaction has just restored this generation.
+            if self.moving:
+                raise psycopg.OperationalError("Migration lock lost")
+            self.db.close()
+            try:
+                self.db = _acquire(name)
+            except ValueError:
+                raise psycopg.OperationalError("Control lock lost") from None
+
+
+_controls: dict[str, _Control] = {}
 
 
 @contextmanager
 def leader(name, *, moving=False):
-    with psycopg.connect(dsn(), autocommit=True, connect_timeout=6) as db:
-        if not db.execute(
-            "SELECT pg_try_advisory_lock(hashtextextended(%s,1))", (_schema(name),)
-        ).fetchone()[0]:
+    db = _acquire(_schema(name))
+    try:
+        if name in _controls:
             raise ValueError("Another control host is active")
         if (
             moving
@@ -79,14 +120,17 @@ def leader(name, *, moving=False):
         ).fetchone()
         if not row:
             raise ValueError("Inactive cluster")
-        _generations[name] = row[0]
+        control = _controls[name] = _Control(db, row[0], moving)
         previous = _moving.set(name if moving else None)
         try:
             yield db
         finally:
             _moving.reset(previous)
-            if _generations.get(name) == row[0]:
-                _generations.pop(name)
+            with control.lock:
+                _controls.pop(name)
+                control.db.close()
+    finally:
+        db.close()
 
 
 class Row(dict):
@@ -120,13 +164,31 @@ class Connection:
                     (name,),
                 ).fetchone()[0]
             ):
+                if name in _controls:
+                    raise psycopg.OperationalError("Deployment is migrating")
                 raise ValueError("Deployment is migrating")
+            control = _controls.get(name)
+            previous = control.db if control else None
+            # The idle socket can still look open after a TCP session is lost.
+            # Verify the advisory lock from the current transaction instead.
+            pid = (
+                previous.info.backend_pid if previous and not previous.closed else None
+            )
             row = self.raw.execute(
-                "SELECT active,generation FROM "
-                + self.name
-                + ".deployment WHERE id=1 FOR SHARE"
+                "SELECT active,generation,EXISTS(SELECT FROM pg_locks "
+                "WHERE locktype='advisory' AND pid=%s AND granted AND objsubid=1 "
+                "AND mode='ExclusiveLock' "
+                "AND classid::bigint=((hashtextextended(%s,1)>>32)&4294967295) "
+                "AND objid::bigint=(hashtextextended(%s,1)&4294967295)) AS held "
+                "FROM " + self.name + ".deployment WHERE id=1 FOR SHARE",
+                (pid, name, name),
             ).fetchone()
-            if not row or not row[0] or _generations.get(name, row[1]) != row[1]:
+            if control:
+                if not row or not row[0] or control.generation != row[1]:
+                    raise psycopg.OperationalError("Control host was replaced")
+                if not row[2]:
+                    control.recover(name, previous)
+            elif not row or not row[0]:
                 raise ValueError("Deployment is not active")
             if space:
                 self.raw.execute("CREATE SCHEMA IF NOT EXISTS " + self.schema)

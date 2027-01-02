@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app.server.governed import database, migration
 from app.server.governed.identity import IdentityStore
@@ -224,3 +225,73 @@ def test_database_outage_and_interrupted_rollback_keep_one_authority(
         _private_artifact(client, alice, admin, artifact)
     target = tmp_path / "retried"
     assert _demote(root, target)["artifacts"] == 1
+
+
+def test_control_reconnects_only_while_its_generation_is_current(root):
+    from app.server.governed import postgres
+
+    asyncio.run(migration.promote(root))
+    name = database.deployment(root)
+    app, _ = _app(root)
+    with TestClient(app) as client:
+        # Make the next request, rather than a background poll, exercise recovery.
+        client.portal.call(app.state.jobs.close)
+        alice = _login(client, "alice")
+        control = postgres._controls[name]
+        original = control.db
+        original.close()
+        assert client.get("/health").status_code == 200
+        assert client.get("/auth/me", headers=alice).status_code == 200
+        assert not control.db.closed and control.db is not original
+        with pytest.raises(ValueError, match="Another control host"):
+            postgres._acquire(name)
+
+        # Simulate a successor winning the race and advancing the generation
+        # while the old host is disconnected. Retiring it must not revive us.
+        with control.lock:
+            control.db.close()
+            with postgres._acquire(name) as replacement:
+                replacement.execute(
+                    "UPDATE " + name + ".deployment SET generation=generation+1"
+                )
+        assert client.get("/health").status_code == 503
+        response = client.get("/auth/me", headers=alice)
+        assert response.status_code == 503 and response.headers["retry-after"] == "3"
+        with postgres._acquire(name):
+            pass
+    with TestClient(_app(root)[0]) as client:
+        assert client.get("/health").status_code == 200
+
+
+def test_health_reports_unreachable_postgres(root, monkeypatch):
+    from app.server.governed import postgres
+
+    asyncio.run(migration.promote(root))
+    with TestClient(_app(root)[0]) as client:
+        alice = _login(client, "alice")
+
+        def offline(_):
+            raise postgres.psycopg.OperationalError("private deployment details")
+
+        with (
+            client.websocket_connect("/rpc", headers=alice) as socket,
+            monkeypatch.context() as patch,
+        ):
+            patch.setattr(postgres, "_pool", offline)
+            socket.send_json({"jsonrpc": "2.0", "method": "job.list", "id": 1})
+            with pytest.raises(WebSocketDisconnect) as disconnected:
+                socket.receive_json()
+            assert disconnected.value.code == 1013
+            for path in ("/health", "/auth/me"):
+                reply = client.get(path, headers=alice)
+                assert reply.status_code == 503
+                assert "private deployment" not in reply.text
+                assert reply.headers["retry-after"] == "3"
+
+            def timeout(_):
+                raise TimeoutError
+
+            patch.setattr(postgres, "_pool", timeout)
+            failed = client.get("/health")
+            assert failed.status_code == 503 and failed.headers["retry-after"] == "3"
+        assert client.get("/auth/me", headers=alice).status_code == 200

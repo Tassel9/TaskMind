@@ -166,9 +166,22 @@ class RpcConnection:
         """Let accepted work finish before releasing its stores."""
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
+    async def check_session(self) -> bool:
+        if self.session is None:
+            return True
+        try:
+            if await self.session.active():
+                return True
+        except Exception:
+            # Storage failure is temporary. Do not log credentials or confuse
+            # a disconnected identity store with an expired login.
+            await self.disconnect(code=1013)
+            return False
+        await self.disconnect(code=1008)
+        return False
+
     async def _handle_message(self, text: str) -> None:
-        if self.session and not await self.session.active():
-            await self.disconnect(code=1008)
+        if not await self.check_session():
             return
         parsed = parse_message(text)
         del text
