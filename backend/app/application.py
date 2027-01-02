@@ -103,10 +103,7 @@ from app.memory import (
 from app.memory.preferences.service import PreferenceService
 from app.memory.preferences.store import PreferenceError, PreferenceStore
 from app.memory.profile import ProfileError, ProfileStore
-from app.model_settings import (
-    ModelSettingsService,
-    load_effective_model_configuration,
-)
+from app.model_settings import ModelSettingsService
 from app.models.config import ModelSettings
 from app.models.registry import ModelAdapterRegistry
 from app.models.types import ModelProvider
@@ -253,6 +250,7 @@ class Application:
         max_output_tokens: int | None = None,
         run_budget_config: RunBudgetConfig | None = None,
         settings: ModelSettings | None = None,
+        model_settings_service: ModelSettingsService | None = None,
         registry: ModelAdapterRegistry | None = None,
         shared_event_handler: AgentEventHandler | None = None,
         memory_reflection_config: MemoryReflectionConfig | None = None,
@@ -301,8 +299,11 @@ class Application:
         self.max_tool_rounds = max_tool_rounds
         self.max_output_tokens = max_output_tokens
         self._run_budget_config = run_budget_config
+        self.model_settings_service = model_settings_service or ModelSettingsService(
+            base_settings=settings,
+        )
         effective_model_configuration = (
-            load_effective_model_configuration()
+            self.model_settings_service.active_configuration
             if settings is None and registry is None
             else None
         )
@@ -333,7 +334,6 @@ class Application:
             if effective_model_configuration is not None
             else ModelSettings()
         )
-        self.model_settings_service = ModelSettingsService()
         self.active_model_roles: dict[str, dict[str, object]] = {}
         self.host_restart_callback: Callable[[], None] | None = None
         configured = self.settings.configured_providers()

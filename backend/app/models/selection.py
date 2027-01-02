@@ -21,7 +21,7 @@ _PRESETS = {
     "api.anthropic.com": ("claude-opus-4-6", "claude-sonnet-4-6"),
     "dashscope.aliyuncs.com": ("qwen4-max", "qwen3.7-plus", "qwen3.7-flash"),
 }
-_HOST = {
+OFFICIAL_HOSTS = {
     "deepseek": "api.deepseek.com",
     "openai": "api.openai.com",
     "anthropic": "api.anthropic.com",
@@ -32,10 +32,15 @@ _LEVELS = ("low", "medium", "high")
 _QWEN_BUDGET = {"low": 1024, "medium": 4096, "high": 16384}
 
 
+def model_presets(provider: str) -> tuple[str, ...]:
+    """Official suggestions are available even before a key is configured."""
+    return _PRESETS.get(OFFICIAL_HOSTS.get(provider, ""), ())
+
+
 def model_options(config: ProviderConfig) -> tuple[str, ...]:
-    official = _HOST.get(config.provider)
+    official = OFFICIAL_HOSTS.get(config.provider)
     host = urlparse(config.base_url).hostname if config.base_url else official
-    names = _PRESETS.get(host, ()) if host and host == official else ()
+    names = model_presets(config.provider) if host == official else ()
     return tuple(dict.fromkeys((config.model, *names)))
 
 

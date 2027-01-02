@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.models.config import deepseek_model_id
 from app.models.types import ApiStyle, ModelProvider
 
 
@@ -39,7 +40,9 @@ class ProviderSettings(BaseModel):
         return normalized
 
     @model_validator(mode="after")
-    def validate_provider_style(self) -> ProviderSettings:
+    def validate_provider_settings(self) -> ProviderSettings:
+        if self.provider is ModelProvider.DEEPSEEK:
+            self.model = deepseek_model_id(self.model, self.base_url)
         if (
             self.provider is ModelProvider.ANTHROPIC
             and self.api_style is not ApiStyle.ANTHROPIC_MESSAGES
@@ -56,7 +59,7 @@ class ProviderSettings(BaseModel):
 class ProviderSettingsUpdate(ProviderSettings):
     """保存/测试时可携带一次性明文密钥；该字段绝不进入JSON配置。"""
 
-    api_key: str | None = Field(default=None, max_length=20_000)
+    api_key: str | None = Field(default=None, max_length=20_000, repr=False)
 
     @field_validator("api_key", mode="before")
     @classmethod
@@ -107,6 +110,20 @@ class StoredModelSettings(BaseModel):
     reflection: ModelRoleSettings = Field(default_factory=ModelRoleSettings)
     maintenance: ModelRoleSettings = Field(default_factory=ModelRoleSettings)
     summary: ModelRoleSettings = Field(default_factory=ModelRoleSettings)
+
+    @model_validator(mode="after")
+    def normalize_role_models(self) -> StoredModelSettings:
+        # Explicit roles use the endpoint of their own provider, not the main one.
+        config = self.providers.get(ModelProvider.DEEPSEEK.value)
+        if config is not None:
+            for name in ("reflection", "maintenance", "summary"):
+                role = getattr(self, name)
+                if role.inherit_main or role.provider is not ModelProvider.DEEPSEEK:
+                    continue
+                model = deepseek_model_id(role.model, config.base_url)
+                if model != role.model:
+                    setattr(self, name, role.model_copy(update={"model": model}))
+        return self
 
 
 class ModelSettingsUpdate(BaseModel):
