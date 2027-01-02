@@ -111,6 +111,26 @@ def test_save_keeps_api_key_out_of_json(tmp_path: Path) -> None:
     assert json.loads(raw)["default_provider"] == "qwen"
 
 
+def test_first_view_uses_only_configured_provider(tmp_path: Path) -> None:
+    base = _base_settings()
+    base.deepseek_api_key = SecretStr("synthetic")
+    service = ModelSettingsService(
+        store=ModelSettingsStore(tmp_path / "models.json"),
+        secrets=FakeSecrets(),
+        base_settings=base,
+    )
+    active = {"enabled": True, "provider": "deepseek", "model": base.deepseek_model}
+    view = service.view(
+        active_provider="deepseek",
+        active_model=base.deepseek_model,
+        active_roles=dict.fromkeys(
+            ("main", "summary", "reflection", "maintenance"), active
+        ),
+    )
+    assert view["default_provider"] == "deepseek"
+    assert not view["restart_required"]
+
+
 def test_effective_configuration_merges_roles_and_credentials(tmp_path: Path) -> None:
     store = ModelSettingsStore(tmp_path / "models.json")
     secrets = FakeSecrets()
@@ -231,6 +251,37 @@ async def test_connection_test_rejects_custom_endpoint_before_reading_key(
         await service.test(provider)
 
     assert secrets.reads == []
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "expected"),
+    [
+        ("https://api.deepseek.com/v1/", "deepseek-flash"),
+        ("https://proxy.example/v1", "deepseek-v4-flash"),
+    ],
+)
+def test_saved_flash_name_matches_host_after_restart(tmp_path, endpoint, expected):
+    store = ModelSettingsStore(tmp_path / "models.json")
+    secrets = FakeSecrets(values={"deepseek": "fixture"})
+    base = _base_settings()
+    service = ModelSettingsService(store=store, secrets=secrets, base_settings=base)
+    stored = service.save(_update())
+    # Simulate an existing settings file written before the alias changed.
+    stored.default_provider = ModelProvider.DEEPSEEK
+    stored.providers["deepseek"].model = "deepseek-v4-flash"
+    stored.providers["deepseek"].base_url = endpoint
+    for role in (stored.summary, stored.reflection, stored.maintenance):
+        role.provider = ModelProvider.DEEPSEEK
+        role.model = "deepseek-v4-flash"
+    store.save(stored)
+    effective = load_effective_model_configuration(
+        store=store, secrets=secrets, base_settings=base,
+    )
+    view = service.view(active_provider="deepseek", active_model=expected)
+    row = next(p for p in view["providers"] if p["provider"] == "deepseek")
+    assert row["model"] == effective.settings.deepseek_model == expected
+    for name in ("summary", "reflection", "maintenance"):
+        assert view[name]["model"] == getattr(effective, name).model == expected
 
 
 def test_default_provider_without_any_key_is_rejected(tmp_path: Path) -> None:

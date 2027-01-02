@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import ValidationError
-
 from app.model_settings import ModelSettingsUpdate, ProviderSettingsUpdate
 from app.models.basalt import LOCAL_QWEN, discover_basalt
 from app.models.errors import ModelAdapterError
@@ -81,17 +79,24 @@ async def model_settings_options(
     return result
 
 
-def _invalid_params(exc: ValueError) -> JsonRpcError:
-    return JsonRpcError(RpcErrorCode.INVALID_PARAMS, str(exc))
+def _invalid_params() -> JsonRpcError:
+    # ValidationError and provider exceptions may include the submitted API key.
+    return JsonRpcError(
+        RpcErrorCode.INVALID_PARAMS, "模型设置无效，请检查模型 ID、端点格式和密钥。"
+    )
 
 
-def _view(application: Any) -> dict[str, Any]:
+def _view(ctx: RpcContext) -> dict[str, Any]:
+    application = ctx.application
+    background_busy = bool(ctx.workspace_host and ctx.workspace_host.background())
     result = application.model_settings_service.view(
         active_provider=application.provider,
         active_model=application.model,
         active_roles=application.active_model_roles,
     )
-    if getattr(application, "needs_model_setup", False):
+    if application.model_settings_service.has_pending_changes:
+        result["restart_required"] = True
+    elif getattr(application, "needs_model_setup", False):
         # 首次打开时的表单默认值尚未保存，直接重启无法启用模型。
         result["restart_required"] = (
             application.model_settings_service.store.path.is_file()
@@ -105,9 +110,11 @@ def _view(application: Any) -> dict[str, Any]:
         {
             "restart_supported": application.host_restart_callback is not None,
             "restart_blocked_by_run_ids": list(active_run_ids),
+            "restart_blocked_by_workspace": background_busy,
             "can_restart": (
                 application.host_restart_callback is not None
                 and not active_run_ids
+                and not background_busy
             ),
         }
     )
@@ -117,8 +124,7 @@ def _view(application: Any) -> dict[str, Any]:
 async def model_settings_get(
     params: dict[str, Any], ctx: RpcContext
 ) -> dict[str, Any]:
-    application = ctx.application
-    return _view(application)
+    return _view(ctx)
 
 
 async def model_settings_update(
@@ -127,11 +133,9 @@ async def model_settings_update(
     try:
         update = ModelSettingsUpdate.model_validate(params)
         ctx.application.model_settings_service.save(update)
-    except (ValidationError, ValueError) as exc:
-        raise _invalid_params(exc) from exc
-    result = _view(ctx.application)
-    result["restart_required"] = True
-    return result
+    except (TypeError, ValueError):
+        raise _invalid_params() from None
+    return _view(ctx)
 
 
 async def model_settings_test(
@@ -140,10 +144,10 @@ async def model_settings_test(
     try:
         provider = ProviderSettingsUpdate.model_validate(params)
         return await ctx.application.model_settings_service.test(provider)
-    except (ValidationError, ValueError) as exc:
-        raise _invalid_params(exc) from exc
-    except ModelAdapterError as exc:
-        raise JsonRpcError(INVALID_STATE, f"模型连接失败：{exc}") from exc
+    except (TypeError, ValueError):
+        raise _invalid_params() from None
+    except ModelAdapterError:
+        raise JsonRpcError(INVALID_STATE, "模型连接失败，请检查模型和密钥。") from None
 
 
 def register(dispatcher: RpcDispatcher) -> None:

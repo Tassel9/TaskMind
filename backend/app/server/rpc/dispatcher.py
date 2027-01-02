@@ -16,6 +16,7 @@ from .protocol import INVALID_STATE, JsonRpcError, RpcErrorCode
 
 if TYPE_CHECKING:
     from app.application import Application
+    from app.server.workspace_host import WorkspaceHost
     from app.server.workspaces import WorkspaceCatalog
 
     from .connection import RpcConnection
@@ -35,6 +36,7 @@ class RpcContext:
     ) -> None:
         self.application = application
         self.connection = connection
+        self.workspace_host: WorkspaceHost | None = None
         self.hub = getattr(connection, "hub", None)
 
 
@@ -86,6 +88,7 @@ class RpcDispatcher:
                     INVALID_STATE, "其他工作区有任务进行中，请稍后重启。"
                 )
         host = self._catalog.host if self._catalog else None
+        ctx.workspace_host = host
         if host and method != "workspace.switch":
             host.requests[ctx.application] += 1
         self.in_flight += 1

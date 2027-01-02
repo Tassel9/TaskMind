@@ -72,6 +72,7 @@ async def _serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from app.application import Application
+    from app.model_settings import ModelSettingsService
     from app.paths import BACKEND_HOME, MANAGED_DESKTOP
     from app.server.app import create_app
     from app.server.desktop_session import desktop_token
@@ -122,10 +123,13 @@ async def _serve(args: argparse.Namespace) -> int:
             return Application(
                 provider=args.provider,
                 model=args.model,
+                model_settings_service=model_settings,
                 **kwargs,
             )
 
         try:
+            # Workspace changes retain the active model configuration until restart.
+            model_settings = ModelSettingsService()
             application = make_workspace()
         except ValueError as exc:
             print(f"启动失败：{exc}", file=sys.stderr)

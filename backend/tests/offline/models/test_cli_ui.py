@@ -7,6 +7,7 @@ import pytest
 from app.cli_ui import print_banner, print_startup_status, run_setup
 from app.model_settings import ModelSettingsUpdate, ProviderSettingsUpdate
 from app.models.config import ModelSettings
+from app.models.selection import OFFICIAL_HOSTS, model_presets
 from app.models.types import ModelProvider
 
 
@@ -16,7 +17,11 @@ class StubModelSettingsService:
         self.tested: ProviderSettingsUpdate | None = None
 
     def view(self, **_: str) -> dict[str, Any]:
-        settings = ModelSettings()
+        settings = ModelSettings(
+            _env_file=None,
+            deepseek_model="deepseek-flash",
+            deepseek_base_url="https://api.deepseek.com",
+        )
         providers = []
         for provider in ModelProvider:
             prefix = provider.value
@@ -24,6 +29,8 @@ class StubModelSettingsService:
                 {
                     "provider": provider.value,
                     "model": getattr(settings, f"{prefix}_model"),
+                    "official_host": OFFICIAL_HOSTS[provider],
+                    "preset_models": list(model_presets(provider)),
                     "base_url": getattr(settings, f"{prefix}_base_url"),
                     "api_style": (
                         "anthropic_messages"
@@ -106,5 +113,19 @@ async def test_setup_saves_selected_provider_without_echoing_secret(
         if item.provider is ModelProvider.DEEPSEEK
     )
     assert selected.api_key == "sk-private-test"
+    assert any("DeepSeek / deepseek-flash" in line for line in messages)
+    assert "官方常用模型：deepseek-flash、deepseek-v4-pro" in messages
     assert "sk-private-test" not in "\n".join(messages)
     assert "sk-private-test" not in capsys.readouterr().out
+
+
+async def test_setup_invalid_key_never_prints_validation_input(capsys):
+    service = StubModelSettingsService()
+    answers = iter(("3", "", ""))
+    assert not await run_setup(
+        service=service,
+        input_fn=lambda _: next(answers),
+        secret_fn=lambda _: "SYNTHETIC" * 2500,
+    )
+    assert service.saved is None
+    assert "SYNTHETIC" not in capsys.readouterr().out
