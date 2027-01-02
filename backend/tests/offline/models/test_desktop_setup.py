@@ -79,6 +79,39 @@ async def desktop(config):
         yield rpc
 
 
+@pytest.mark.parametrize("mode", ["source", "1"])
+async def test_multiple_environment_keys_without_usable_default(
+    clean_install, monkeypatch, mode,
+):
+    monkeypatch.setenv("TASKMIND_DESKTOP_MANAGED", mode)
+    monkeypatch.setattr(
+        EnvSettingsSource, "_load_env_vars",
+        lambda self: {"qwen_api_key": "sample-a", "deepseek_api_key": "sample-b"},
+    )
+    assert Application(provider="qwen", **clean_install).provider == "qwen"
+    async with desktop(clean_install) as rpc:
+        view = await rpc("model_settings.get")
+        assert not view["restart_required"]
+        assert not view["active_roles"]["main"]["enabled"]
+        assert view["active_model"] == "请选择模型"
+        choices = await rpc("model_settings.options")
+        assert {row["provider"] for row in choices["options"]} == {"qwen", "deepseek"}
+        rows = [
+            {k: p[k] for k in ("provider", "model", "base_url", "api_style")}
+            for p in view["providers"]
+        ]
+        saved = await rpc(
+            "model_settings.update", default_provider="deepseek", providers=rows,
+            **{k: view[k] for k in ("summary", "reflection", "maintenance")},
+        )
+        assert saved["restart_required"]
+    async with desktop(clean_install) as rpc:
+        view = await rpc("model_settings.get")
+        assert view["active_provider"] == "deepseek"
+        assert view["active_roles"]["main"]["enabled"]
+        assert not view["restart_required"]
+
+
 def test_unmanaged_and_explicit_model_still_require_configuration(
     clean_install,
     monkeypatch,

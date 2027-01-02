@@ -14,10 +14,12 @@ Windows 下，TaskMind 通过内置的 [Windows 启动器](../backend/app/sandbo
 Windows 默认关闭。适合把一个可信服务的只读数据交给离线脚本。宿主只发送一次 GET，沙箱进程继续断网。与通用 HTTP 工具的审批独立。
 
 1. 在启动宿主前设置 `TASKMIND_SANDBOX_FEED_URL`，例如 `https://data.example.org/v1/items`。使用小写公网域名和固定路径，默认端口 443。地址会出现在工具定义和审批记录中，必须可以公开，禁止包含密钥、用户信息、查询串或片段。无效配置不会启用工具。
-2. 默认匿名。如需 Bearer 认证，设置 `TASKMIND_SANDBOX_FEED_AUTH=bearer`。在 Windows 凭据管理器中添加普通凭据，地址为 `com.taskmind.desktop.sandbox-feed/<摘要>`，用户名可填服务名，密码为专用只读令牌。摘要为完整配置地址的 ASCII 字节的 SHA-256 小写十六进制值。可用以下命令打印凭据地址，令牌只在凭据管理器中输入。
+2. 默认匿名。如需 Bearer 认证，设置 `TASKMIND_SANDBOX_FEED_AUTH=bearer`。在 Windows 凭据管理器中添加普通凭据。安装版使用 `com.taskmind.desktop.sandbox-feed/<摘要>`，源码版（含 CLI）使用 `com.taskmind.source.sandbox-feed/<摘要>`。用户名可填服务名，密码为专用只读令牌。摘要为完整配置地址的 ASCII 字节的 SHA-256 小写十六进制值。以下命令依次打印安装版和源码版的凭据地址，令牌只在凭据管理器中输入。
 
    ```powershell
-   python -c "import hashlib, os; print('com.taskmind.desktop.sandbox-feed/' + hashlib.sha256(os.environ['TASKMIND_SANDBOX_FEED_URL'].encode('ascii')).hexdigest())"
+   $digest = python -c "import hashlib, os; print(hashlib.sha256(os.environ['TASKMIND_SANDBOX_FEED_URL'].encode('ascii')).hexdigest())"
+   "com.taskmind.desktop.sandbox-feed/$digest"
+   "com.taskmind.source.sandbox-feed/$digest"
    ```
 
 3. 重启宿主。调用 `fetch_sandbox_input` 时参数为 `{}`。每次单独审批，包括重复读取。宿主连接已核验的公网 IP，使用原域名验证 TLS 证书。禁止跳转、代理、任意请求头和上传。触发取消、读取失败或缺少所需凭据时不交付副本。

@@ -2,6 +2,29 @@
 
 首次使用请先[启动桌面端](../README.md#本地运行)，跟着[销售表任务](../README.md#第一个任务)核对一份报告。下面用一组模拟的订单接口日志演示如何恢复任务、查看上下文和检查长期记忆。
 
+## 从源码启动开发版
+
+安装 [Python 和 Node.js 依赖](../README.md#环境要求) 后，在仓库根目录运行以下命令。已有 `backend/.venv` 和 `desktop/node_modules` 时，可以直接执行最后一行。
+
+```powershell
+python -m venv backend/.venv
+.\backend\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+npm --prefix desktop ci
+.\desktop\create-live-shortcut.ps1
+```
+
+双击「TaskMind 开发版」或在仓库根目录运行 `npm --prefix desktop run live`。左上角会显示「开发版」。它自动启动本地服务和界面，关闭主窗口时一起退出。启动前请释放本机 5173 端口。移动仓库时，删除旧的开发版快捷方式，再运行脚本。
+
+如果之前在终端运行了 `python -m app.server`（默认端口 8000），请确认它是否还在使用同一份源码数据库。等任务结束后，在原终端按 Ctrl+C 关闭该服务，再点开发版窗口中的「重试」。进程退出时会自动释放数据库锁，请保留 `.owner.lock` 文件。
+
+- 修改 `desktop/src` 后，界面会自动更新。修改 `backend/app` 下的 Python 文件后，服务等待各工作区的任务和记忆整理完成后重启，窗口自动重连。
+- 修改 `desktop/electron` 下的 TypeScript 文件会重开整个开发版，未发送的草稿可能丢失。修改启动脚本或环境变量后重新打开开发版。依赖清单变化时先更新相应依赖。
+- 默认工作区为仓库中的 `workspace/`，服务读取 `backend/.env` 和 `backend/.taskmind/`。会话和设置与手动运行的源码服务共用。正式版沿用原有数据与启动入口。
+
+开发版、手动运行的源码服务和 CLI 在 Windows 凭据管理器中共用 `com.taskmind.source` 前缀。安装版继续使用 `com.taskmind.desktop` 前缀。
+
+**从旧版源码升级时**，如果曾在 Windows 凭据管理器中保存密钥，请先打开开发版，在设置中重新填写模型 API Key 并重新连接已授权的邮箱。启用了 Bearer 认证的[固定数据源](sandbox.md#宿主代读固定的-json-数据源)也需要单独配置源码版令牌。源码版不会读取、复制或删除安装版前缀下的旧凭据。通过环境变量或 `backend/.env` 配置的模型密钥继续生效。
+
 ## 在聊天页选择文件夹、模型和附件
 
 Windows 桌面主窗口的顶部可以拖动，双击空白处最大化或还原。右上角保留系统窗口按钮。下面的操作都在聊天页完成。

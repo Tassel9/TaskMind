@@ -13,6 +13,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from app.paths import CREDENTIAL_NAMESPACE
+
 METADATA = "https://www.googleapis.com/auth/gmail.metadata"
 SCOPES = ("openid", "email", METADATA)
 
@@ -36,7 +38,7 @@ class Credential:
 class WindowsVault:
     """One atomic credential per local connection. Access tokens live in memory."""
 
-    _prefix = "com.taskmind.desktop.gmail/"
+    _prefix = CREDENTIAL_NAMESPACE + ".gmail/"
 
     def read(self, connection_id: str) -> Credential:
         try:

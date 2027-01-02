@@ -73,7 +73,7 @@ async def _serve(args: argparse.Namespace) -> int:
 
     from app.application import Application
     from app.model_settings import ModelSettingsService
-    from app.paths import BACKEND_HOME, MANAGED_DESKTOP
+    from app.paths import BACKEND_HOME, MANAGED_DESKTOP, SOURCE_DESKTOP
     from app.server.app import create_app
     from app.server.desktop_session import desktop_token
     from app.server.workspaces import WorkspaceCatalog
@@ -156,7 +156,21 @@ async def _serve(args: argparse.Namespace) -> int:
                     # Retain the same endpoint across in-process model changes.
                     args.port = port
                     print(f"TASKMIND_PORT={port}", flush=True)
-                await server.serve(sockets=[listener])
+                watcher = None
+                if SOURCE_DESKTOP and workspaces:
+                    from app.server.source_reload import watch_source
+
+                    watcher = asyncio.create_task(watch_source(server, app, workspaces))
+                try:
+                    await server.serve(sockets=[listener])
+                finally:
+                    if watcher and not watcher.done():
+                        watcher.cancel()
+                        await asyncio.gather(watcher, return_exceptions=True)
+                if watcher and not watcher.cancelled() and not stopping:
+                    code = watcher.result()
+                    if code:
+                        return code
         if stopping:
             return 0
         if not server.started and workspaces and workspaces.root != workspaces.default:

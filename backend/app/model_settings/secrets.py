@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from typing import Protocol
 
+from app.paths import CREDENTIAL_NAMESPACE
+
 
 class ModelSecretStore(Protocol):
     """测试可替换的最小密钥存储接口。"""
@@ -17,7 +19,7 @@ class ModelSecretStore(Protocol):
 class WindowsCredentialSecretStore:
     """将密钥保存在当前 Windows 用户的凭据管理器，不写入项目或 JSON。"""
 
-    service = "com.taskmind.desktop.model-api-key"
+    service = CREDENTIAL_NAMESPACE + ".model-api-key"
 
     def get(self, provider: str) -> str | None:
         if sys.platform != "win32":

@@ -16,7 +16,8 @@ import { workspaceDirectory } from './workspaceDirectory'
 import { ManagedHost } from './managedHost'
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL ?? 'http://127.0.0.1:5173'
-const APP_ID = 'TaskMind.Desktop'
+const livePort = !app.isPackaged ? Number(process.env.TASKMIND_LIVE_PORT) || 0 : 0
+const APP_ID = livePort ? 'TaskMind.Source' : 'TaskMind.Desktop'
 const APP_ICON = path.join(__dirname, '..', '..', 'design', process.platform === 'win32' ? 'taskmind.ico' : 'taskmind.png')
 const integratedTitleBar = process.platform === 'win32' || process.platform === 'linux'
 const NOTIFICATION_KINDS = new Set(['approval', 'run', 'artifact'])
@@ -30,7 +31,7 @@ const APPROVAL_RIGHT_MARGIN = 20
 
 let mainWindow: BrowserWindow | null = null
 let approvalWindow: BrowserWindow | null = null
-let hostPort = 0
+let hostPort = livePort
 let managedHost: ManagedHost | null = null
 let closing = false
 let splash: BrowserWindow | null = null
@@ -147,7 +148,7 @@ function createWindow(): void {
     height: 860,
     minWidth: 1100,
     minHeight: 640,
-    title: 'TaskMind',
+    title: livePort ? 'TaskMind 开发版' : 'TaskMind',
     show: !app.isPackaged,
     icon: APP_ICON,
     ...(integratedTitleBar ? {
@@ -190,7 +191,7 @@ function createWindow(): void {
 
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
-    if (app.isPackaged && !closing) app.quit()
+    if ((app.isPackaged || livePort) && !closing) app.quit()
   })
 }
 
@@ -350,7 +351,7 @@ async function openDesktop(): Promise<void> {
 if (app.isPackaged && !app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  if (app.isPackaged) {
+  if (app.isPackaged || livePort) {
     app.on('second-instance', () => {
       if (app.isReady() && (mainWindow || splash)) showMainWindow()
     })

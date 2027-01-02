@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.paths import CREDENTIAL_NAMESPACE
 from app.run_scope import ensure_active
 
 from .errors import SandboxPolicyError
@@ -56,7 +57,7 @@ def _credential(url: str) -> str:
     from app.model_settings.secrets import WindowsCredentialSecretStore
 
     class FeedCredentials(WindowsCredentialSecretStore):
-        service = "com.taskmind.desktop.sandbox-feed"
+        service = CREDENTIAL_NAMESPACE + ".sandbox-feed"
 
     key = hashlib.sha256(url.encode("ascii")).hexdigest()
     value = FeedCredentials().get(key)

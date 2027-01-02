@@ -336,12 +336,14 @@ class Application:
         )
         self.active_model_roles: dict[str, dict[str, object]] = {}
         self.host_restart_callback: Callable[[], None] | None = None
+        configured = self.settings.configured_providers()
         self.needs_model_setup = (
             registry is None
             and provider is None
             and model is None
-            and os.getenv("TASKMIND_DESKTOP_MANAGED") == "1"
-            and not self.settings.configured_providers()
+            and os.getenv("TASKMIND_DESKTOP_MANAGED") in {"1", "source"}
+            and len(configured) != 1
+            and self.settings.model_default_provider not in configured
         )
         if registry is not None:
             # 测试注入的离线 registry：provider 直接取传入值（不校验 .env）。
@@ -351,8 +353,8 @@ class Application:
             ) or "fake"
             self.model: str = model or "fake-model"
         elif self.needs_model_setup:
-            # 首次打开仍可管理设置和核对邮件。保留空注册表，允许显式选择
-            # 稍后发现的本地模型，后台任务不会自行把它当作默认模型。
+            # 缺少密钥或有多个候选且默认项不可用时，允许打开设置和显式选择
+            # 对话模型。后台任务等待用户选定默认模型。
             self.registry = ModelAdapterRegistry(self.settings)
             self.provider = "未配置"
             self.model = "请选择模型"
