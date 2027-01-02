@@ -3,11 +3,14 @@
 import json
 import os
 import stat
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from app.server.governed import devices, maintenance
 from app.server.governed.identity import IdentityStore
+from app.server.governed.paths import check_database
 from app.server.governed.workspace import GovernedWorkspace
 
 
@@ -102,3 +105,33 @@ def test_snapshot_only_accepts_registered_workspaces(tmp_path):
     with pytest.raises(ValueError, match="registered owner"):
         maintenance.restore(copy, tmp_path / "restored")
     assert not (tmp_path / "restored").exists()
+
+
+@pytest.mark.parametrize("replacement", ["gone", "regular", "hardlink", "unlinked"])
+def test_sqlite_sidecar_unlinked_during_stat(tmp_path, monkeypatch, replacement):
+    path = tmp_path / "accounts.sqlite3"
+    journal = tmp_path / "accounts.sqlite3-journal"
+    journal.write_bytes(b"synthetic")
+    original = Path.lstat
+    calls = 0
+
+    def racing_stat(item):
+        nonlocal calls
+        if item == journal:
+            calls += 1
+            if calls == 1 or replacement == "unlinked":
+                snapshot = original(item)
+                if replacement == "gone":
+                    journal.unlink()
+                elif replacement == "hardlink":
+                    (tmp_path / "shared").hardlink_to(journal)
+                return SimpleNamespace(st_mode=snapshot.st_mode, st_nlink=0)
+        return original(item)
+
+    monkeypatch.setattr(Path, "lstat", racing_stat)
+    if replacement in ("hardlink", "unlinked"):
+        with pytest.raises(ValueError, match="unexpected link"):
+            check_database(path)
+    else:
+        check_database(path)
+    assert calls == 2
