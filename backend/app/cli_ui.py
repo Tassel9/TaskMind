@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 from collections.abc import Callable, Sequence
 from typing import Any
+from urllib.parse import urlparse
 
 from app.model_settings import (
     ModelSettingsService,
@@ -74,6 +75,11 @@ async def run_setup(
         current = next(
             item for item in providers if item["provider"] == selected.value
         )
+        if current.get("preset_models") and (
+            not current.get("base_url")
+            or urlparse(current["base_url"]).hostname == current["official_host"]
+        ):
+            output_fn("官方常用模型：" + "、".join(current["preset_models"]))
         model = input_fn(f"模型名称 [{current['model']}]：").strip()
         model = model or str(current["model"])
         current_base_url = current.get("base_url") or ""
@@ -118,15 +124,15 @@ async def run_setup(
         output_fn("")
         output_fn("将保存以下配置：")
         output_fn(f"  Provider  {_PROVIDER_LABELS[selected]}")
-        output_fn(f"  Model     {model}")
+        output_fn(f"  Model     {selected_update.model}")
         output_fn(f"  Endpoint  {base_url or 'Provider 默认地址'}")
         if not _confirm("确认保存？[Y/n] ", input_fn):
             output_fn("设置已取消。")
             return False
         try:
             resolved.save(snapshot)
-        except Exception as exc:
-            output_fn(f"保存失败：{type(exc).__name__}: {exc}")
+        except Exception:
+            output_fn("保存失败，请检查模型设置和凭据管理器。")
             output_fn("也可以在 backend/.env 中配置 Provider 后重新启动。")
             return False
         output_fn("配置已保存，API Key 未写入项目文件。")
@@ -135,8 +141,8 @@ async def run_setup(
             output_fn("正在测试模型连接...")
             try:
                 result = await resolved.test(selected_update)
-            except Exception as exc:
-                output_fn(f"连接测试失败：{type(exc).__name__}: {exc}")
+            except Exception:
+                output_fn("连接测试失败，请检查官方端点、模型和密钥。")
                 output_fn("配置已保留，可稍后重新运行 --setup 调整。")
             else:
                 output_fn(
@@ -145,6 +151,10 @@ async def run_setup(
                     f"{result['duration_ms']:.0f}ms"
                 )
         return _confirm("现在进入 TaskMind？[Y/n] ", input_fn)
+    except ValueError:
+        # Pydantic error strings may include a fragment of the submitted key.
+        output_fn("模型设置无效，请检查模型 ID、端点格式和密钥。")
+        return False
     except (EOFError, KeyboardInterrupt):
         output_fn("\n设置已取消。")
         return False
@@ -166,7 +176,7 @@ def _choose_provider(
         if item.get("configured"):
             markers.append("已配置")
         suffix = f" · {' / '.join(markers)}" if markers else ""
-        output_fn(f"  {index}. {_PROVIDER_LABELS[provider]}{suffix}")
+        output_fn(f"  {index}. {_PROVIDER_LABELS[provider]} / {item['model']}{suffix}")
 
     default_index = next(
         (
