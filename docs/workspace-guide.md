@@ -2,6 +2,12 @@
 
 首次使用请先[启动桌面端](../README.md#本地运行)，跟着[销售表任务](../README.md#第一个任务)核对一份报告。下面用一组模拟的订单接口日志演示如何恢复任务、查看上下文和检查长期记忆。
 
+## 连接多用户服务器
+
+从源码在 `desktop` 目录运行 `npm run server`，填写服务器地址和账号。创建任务时，可选择上传文本副本或授权一台设备读取指定文件。定时任务、草稿审批和交付记录保存在服务器，换设备后用同一账号继续。服务器窗口使用独立会话，退出后本机工作区保持原样。
+
+[初始化与登录](../backend/app/server/governed/README.md) · [受托设备](../backend/app/server/governed/DEVICE.md) · [备份与恢复](../backend/app/server/governed/MAINTENANCE.md)
+
 ## 从源码启动开发版
 
 安装 [Python 和 Node.js 依赖](../README.md#环境要求) 后，在仓库根目录运行以下命令。已有 `backend/.venv` 和 `desktop/node_modules` 时，可以直接执行最后一行。

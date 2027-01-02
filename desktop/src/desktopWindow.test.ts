@@ -55,7 +55,15 @@ vi.mock('electron', () => ({
   shell: { openPath: mocks.openPath },
 }))
 
-beforeAll(async () => { await import('../electron/main') })
+beforeAll(async () => {
+  vi.stubEnv('TASKMIND_SERVER_URL', undefined)
+  vi.stubEnv('TASKMIND_LIVE_PORT', undefined)
+  try {
+    await import('../electron/main')
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
 
 it.skipIf(process.platform === 'darwin')('移除默认菜单和原生标题，保留系统窗口控件及独立审批浮窗', () => {
   const [main, approval] = TestWindow.windows
@@ -148,5 +156,21 @@ it('只接受 Windows 盘符绝对路径，拒绝 UNC、设备名、备用数据
   expect(isLocalAbsolute('D:/工作 目录', true)).toBe(true)
   for (const path of ['//server/share', '//?/C:/temp', 'C:test', '/temp', 'D:/test:stream', 'C:/dir\0']) {
     expect(isLocalAbsolute(path, true)).toBe(false)
+  }
+})
+
+it('源码入口已启动本地 Host 时忽略环境中的服务器地址', async () => {
+  vi.resetModules()
+  vi.stubEnv('TASKMIND_LIVE_PORT', '8421')
+  vi.stubEnv('TASKMIND_SERVER_URL', 'https://server.example')
+  const before = TestWindow.windows.length
+  try {
+    await import('../electron/main')
+    const windows = TestWindow.windows.slice(before)
+    expect(windows).toHaveLength(2)
+    expect(windows[0].options.webPreferences?.additionalArguments).toEqual(['--taskmind-host-port=8421'])
+    expect(mocks.handlers.has('taskmind:governed')).toBe(false)
+  } finally {
+    vi.unstubAllEnvs()
   }
 })

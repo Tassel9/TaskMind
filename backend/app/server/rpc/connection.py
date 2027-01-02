@@ -29,6 +29,8 @@ from .protocol import COMPACT_OMIT, JSONRPC_VERSION, JsonRpcError, parse_message
 
 if TYPE_CHECKING:
     from app.application import Application
+    from app.server.governed.session import ServerSession
+    from app.server.governed.workspace import GovernedWorkspace
 
     from .hub import RpcHub
 
@@ -62,13 +64,15 @@ class RpcConnection:
         self,
         websocket: WebSocket,
         dispatcher: RpcDispatcher,
-        application: Application,
+        application: Application | GovernedWorkspace,
         hub: RpcHub,
         *,
         desktop_session: str | None = None,
+        session: ServerSession | None = None,
     ) -> None:
         self.compact_results = False
         self.desktop_session = desktop_session
+        self.session = session
         self.connector_requests: set[asyncio.Task[Any]] = set()
         self._websocket = websocket
         self._dispatcher = dispatcher
@@ -83,7 +87,7 @@ class RpcConnection:
         self._closed = False
 
     @property
-    def application(self) -> Application:
+    def application(self) -> Application | GovernedWorkspace:
         return self._application
 
     @property
@@ -114,9 +118,12 @@ class RpcConnection:
         self._hub = hub
 
     async def reconnect(self) -> None:
+        await self.disconnect(code=1012)
+
+    async def disconnect(self, *, code: int) -> None:
         if not self._closed:
             self._stop_sending()
-            await self._disconnect(code=1012)
+            await self._disconnect(code=code)
 
     # ------------------------------------------------------------------
     # 接收循环
@@ -129,6 +136,9 @@ class RpcConnection:
             while not self._closed:
                 text = await self._websocket.receive_text()
                 if self._closed:
+                    break
+                if self.session and len(self._tasks) >= 32:
+                    self._fail_connection("too many concurrent requests")
                     break
                 task = asyncio.create_task(self._handle_message(text))
                 del text  # 空闲连接不长期持有上一帧的原始凭据或其他私有输入。
@@ -147,13 +157,20 @@ class RpcConnection:
                 await asyncio.gather(*self.connector_requests, return_exceptions=True)
             # 不取消已启动的 task（长 Agent Run 会继续执行，仅停止发送）。
 
+    async def finish_requests(self) -> None:
+        """Let accepted work finish before releasing its stores."""
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+
     async def _handle_message(self, text: str) -> None:
+        if self.session and not await self.session.active():
+            await self.disconnect(code=1008)
+            return
         parsed = parse_message(text)
         del text
         if parsed.error is not None:
             await self.send_error(parsed.id, parsed.error)
             return
-        ctx = RpcContext(self._application, self)
+        ctx = RpcContext(self._application, self, request_id=parsed.id)
         if parsed.notification is not None:
             await self._dispatch_notification(
                 parsed.notification.method,
@@ -227,6 +244,10 @@ class RpcConnection:
                 self._writing = True
                 try:
                     async with asyncio.timeout(self.WRITE_TIMEOUT):
+                        # Re-check queued notifications as well as direct replies.
+                        if self.session and not await self.session.active():
+                            self._fail_connection("session expired")
+                            return
                         await self._websocket.send_text(self._outbox[0][0])
                 finally:
                     self._writing = False

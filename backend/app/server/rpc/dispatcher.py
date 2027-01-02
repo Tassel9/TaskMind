@@ -16,6 +16,7 @@ from .protocol import INVALID_STATE, JsonRpcError, RpcErrorCode
 
 if TYPE_CHECKING:
     from app.application import Application
+    from app.server.governed.workspace import GovernedWorkspace
     from app.server.workspace_host import WorkspaceHost
     from app.server.workspaces import WorkspaceCatalog
 
@@ -31,11 +32,16 @@ class RpcContext:
 
     def __init__(
         self,
-        application: Application,
+        application: Application | GovernedWorkspace,
         connection: RpcConnection,
+        *,
+        request_id: str | int | None = None,
     ) -> None:
         self.application = application
         self.connection = connection
+        self.request_id = request_id
+        session = getattr(connection, "session", None)
+        self.principal = session.principal if session else None
         self.workspace_host: WorkspaceHost | None = None
         self.hub = getattr(connection, "hub", None)
 
