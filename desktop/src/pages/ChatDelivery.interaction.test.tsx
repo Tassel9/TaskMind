@@ -516,3 +516,50 @@ describe('工作区首发与执行状态', () => {
     expect(useEventsStore.getState().runStatuses.r2).toBe('running')
   })
 })
+
+describe('长会话翻页', () => {
+  const latest = {
+    conversation: { ...conversation, message_count: 200 },
+    messages: [{ role: 'user', content: '最近问题' }, { role: 'assistant', content: '最近回答' }],
+    page: { before: 198, revision: '300', sequences: [198, 199], initial_profile: null },
+  }
+
+  it('按会话版本往前翻页，保留最新回答，末页隐藏按钮', async () => {
+    await openChat(false, undefined, 'c1', method => method === 'conversation.get' ? latest : undefined)
+    const earlier = await screen.findByRole('button', { name: '加载更早的消息' })
+    expect(call).toHaveBeenCalledWith('conversation.get', { conversation_id: 'c1', page_size: 64 })
+    call.mockResolvedValueOnce({
+      conversation: latest.conversation,
+      messages: [{ role: 'user', content: '旧问题' }],
+      page: { ...latest.page, before: null, sequences: [0] },
+    })
+    fireEvent.click(earlier)
+    await screen.findByText('旧问题')
+    expect(call).toHaveBeenCalledWith('conversation.get', {
+      conversation_id: 'c1', page_size: 64, before: 198, revision: '300',
+    })
+    expect(screen.getAllByText('最近回答')).toHaveLength(1)
+    expect(screen.queryByText('加载更早的消息')).toBeNull()
+  })
+
+  it('满页断线重查按全局序号识别已保存输入', async () => {
+    let committed = false
+    await openChat(false, undefined, 'c1', method => {
+      if (method === 'conversation.get') return committed ? {
+        conversation: { ...conversation, message_count: 202 },
+        messages: [{ role: 'user', content: '新问题' }, { role: 'assistant', content: '已完成' }],
+        page: { ...latest.page, revision: '302', sequences: [200, 201] },
+      } : latest
+      if (method === 'conversation.send') {
+        committed = true
+        throw new RpcError(RpcErrorCode.NotConnected, '断线')
+      }
+    })
+    await screen.findByText('最近问题')
+    change('消息输入框', '新问题')
+    fireEvent.click(button('发送'))
+    await screen.findByText('已完成')
+    await waitFor(() => expect((screen.getByLabelText('消息输入框') as HTMLTextAreaElement).value).toBe(''))
+    expect(sent()).toHaveLength(1)
+  })
+})

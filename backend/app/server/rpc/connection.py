@@ -4,8 +4,7 @@
 - receive loop 对每条消息创建独立 asyncio task 处理，长请求
   （如 conversation.send 执行 30 秒）不阻塞后续消息接收 —— 同一个 Desktop
   在 Agent 执行过程中仍能发 run.cancel；
-- send 通过 asyncio.Lock 串行，保证 response / notification 并发写同一 socket
-  不乱序；
+- 每个连接用独立的有界 FIFO 串行发送通知和回执，广播不等待网络写入；
 - Desktop 断开 ≠ Run 取消：连接断开只停止发送，不会取消已启动的 Agent Run，
   Run 只能通过 RunManager.cancel() 显式取消。
 """
@@ -15,14 +14,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections import deque
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+from app.agent.result import AgentResult
+
 from .dispatcher import RpcContext, RpcDispatcher
-from .protocol import JSONRPC_VERSION, JsonRpcError, parse_message
+from .protocol import COMPACT_OMIT, JSONRPC_VERSION, JsonRpcError, parse_message
 
 if TYPE_CHECKING:
     from app.application import Application
@@ -49,6 +52,12 @@ def _to_jsonable(obj: Any) -> Any:
 class RpcConnection:
     """一条 WS /rpc 连接：接收请求/通知，发送响应/通知。"""
 
+    # Include the frame currently being written. Keep room for a large
+    # legacy transcript while bounding bursts of small streaming events.
+    MAX_FRAMES = 512
+    MAX_BYTES = 32 * 1024 * 1024
+    WRITE_TIMEOUT = 10.0
+
     def __init__(
         self,
         websocket: WebSocket,
@@ -58,13 +67,18 @@ class RpcConnection:
         *,
         desktop_session: str | None = None,
     ) -> None:
+        self.compact_results = False
         self.desktop_session = desktop_session
         self.connector_requests: set[asyncio.Task[Any]] = set()
         self._websocket = websocket
         self._dispatcher = dispatcher
         self._application = application
         self._hub = hub
-        self._send_lock = asyncio.Lock()
+        self._outbox: deque[tuple[str, int, asyncio.Future[None] | None]] = deque()
+        self._pending_bytes = 0
+        self._writing = False
+        self._writer: asyncio.Task[None] | None = None
+        self._closing: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self._closed = False
 
@@ -85,14 +99,24 @@ class RpcConnection:
         if self.desktop_session:
             self._application.connectors.clear_session(self.desktop_session)
             self.desktop_session = uuid4().hex
+        # Keep request-ID replies for callers bound to the old workspace.
+        # Drop its queued notifications. A write already on the wire finishes
+        # before the switch response, which shares this connection's FIFO.
+        pending = deque()
+        for index, frame in enumerate(self._outbox):
+            _, size, done = frame
+            if done is not None or (index == 0 and self._writing):
+                pending.append(frame)
+            else:
+                self._pending_bytes -= size
+        self._outbox = pending
         self._application = application
         self._hub = hub
 
     async def reconnect(self) -> None:
-        async with self._send_lock:
-            if not self._closed:
-                self._closed = True
-                await self._websocket.close(code=1012)
+        if not self._closed:
+            self._stop_sending()
+            await self._disconnect(code=1012)
 
     # ------------------------------------------------------------------
     # 接收循环
@@ -104,6 +128,8 @@ class RpcConnection:
         try:
             while not self._closed:
                 text = await self._websocket.receive_text()
+                if self._closed:
+                    break
                 task = asyncio.create_task(self._handle_message(text))
                 del text  # 空闲连接不长期持有上一帧的原始凭据或其他私有输入。
                 self._tasks.add(task)
@@ -111,7 +137,9 @@ class RpcConnection:
         except WebSocketDisconnect:
             pass
         finally:
-            self._closed = True
+            self._stop_sending()
+            if self._writer:
+                await asyncio.gather(self._writer, return_exceptions=True)
             if self.desktop_session:
                 self.application.connectors.clear_session(self.desktop_session)
                 for request in tuple(self.connector_requests):
@@ -163,19 +191,80 @@ class RpcConnection:
     # 发送（串行）
     # ------------------------------------------------------------------
 
+    def _release_frame(self) -> None:
+        _, size, done = self._outbox.popleft()
+        self._pending_bytes -= size
+        if done is not None and not done.done():
+            done.set_result(None)
+
+    def _stop_sending(self) -> None:
+        self._closed = True
+        if self._writer and self._writer is not asyncio.current_task():
+            self._writer.cancel()
+        while self._outbox:
+            self._release_frame()
+
+    def _fail_connection(self, reason: str) -> None:
+        if self._closed:
+            return
+        logger.warning("Closing RPC connection (%s, %d pending bytes)",
+                       reason, self._pending_bytes)
+        self._stop_sending()
+        self._closing = asyncio.create_task(self._disconnect())
+
+    async def _disconnect(self, *, code: int = 1013) -> None:
+        await self._hub.unregister(self)
+        # Finish cancelling the in-flight send before writing the close frame.
+        if self._writer:
+            await asyncio.gather(self._writer, return_exceptions=True)
+        with suppress(Exception):
+            async with asyncio.timeout(2):
+                await self._websocket.close(code=code)
+
+    async def _drain(self) -> None:
+        try:
+            while self._outbox:
+                self._writing = True
+                try:
+                    async with asyncio.timeout(self.WRITE_TIMEOUT):
+                        await self._websocket.send_text(self._outbox[0][0])
+                finally:
+                    self._writing = False
+                self._release_frame()
+        except TimeoutError:
+            self._fail_connection("write timeout")
+        except Exception:  # noqa: BLE001 - isolate transport errors
+            self._fail_connection("write failed")
+        finally:
+            self._writer = None
+
     async def _send(self, payload: dict[str, Any]) -> None:
         if self._closed:
             return
         text = json.dumps(_to_jsonable(payload), ensure_ascii=False)
-        async with self._send_lock:
-            if self._closed:
-                return
-            try:
-                await self._websocket.send_text(text)
-            except Exception:  # noqa: BLE001 - 断线后停止发送
-                self._closed = True
+        size = len(text.encode("utf-8"))
+        if (len(self._outbox) >= self.MAX_FRAMES
+                or self._pending_bytes + size > self.MAX_BYTES):
+            self._fail_connection("outbox full")
+            return
+        # A reply waits for its own write. Broadcasts only enqueue, so a slow
+        # subscriber cannot hold a producer or another client's cancel RPC.
+        done = asyncio.get_running_loop().create_future() if "id" in payload else None
+        self._outbox.append((text, size, done))
+        self._pending_bytes += size
+        if self._writer is None:
+            self._writer = asyncio.create_task(self._drain())
+        if done is not None:
+            await done
 
     async def send_response(self, request_id: str | int, result: Any) -> None:
+        if self.compact_results and isinstance(result, dict):
+            run_result = result.get("result")
+            if isinstance(run_result, AgentResult):
+                result = {
+                    **result,
+                    "result": run_result.model_dump(mode="json", exclude=COMPACT_OMIT),
+                }
         await self._send(
             {"jsonrpc": JSONRPC_VERSION, "id": request_id, "result": result}
         )
@@ -198,7 +287,7 @@ class RpcConnection:
             {
                 "jsonrpc": JSONRPC_VERSION,
                 "method": method,
-                "params": _to_jsonable(params),
+                "params": params,
             }
         )
 

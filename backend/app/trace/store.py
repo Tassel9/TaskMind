@@ -12,7 +12,9 @@ import aiosqlite
 from app.agent.events import AgentEvent, AgentEventHandler, AgentEventType
 from app.agent.result import AgentStopReason
 from app.conversation import DEFAULT_DATABASE_PATH
+from app.conversation.store import Transcript
 
+from . import history
 from .models import AgentRunTrace, RunStatus
 
 _SCHEMA = """
@@ -65,10 +67,12 @@ class SQLiteTraceStore:
 
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as database:
-            await database.executescript(_SCHEMA)
+            await database.executescript(_SCHEMA + history.SCHEMA)
             await database.commit()
 
-    async def record_event(self, event: AgentEvent) -> None:
+    async def record_event(
+        self, event: AgentEvent, *, base: Transcript | None = None,
+    ) -> None:
         """幂等保存事件并更新对应 Run 摘要。"""
 
         event_time = event.event_time.isoformat()
@@ -93,7 +97,10 @@ class SQLiteTraceStore:
                     event.model,
                 ),
             )
-            await database.execute(
+            stored, prefix = event, None
+            if event.result and base and base.database_path == self.database_path:
+                stored, prefix = await history.split_event(database, event, base)
+            inserted = await database.execute(
                 """
                 INSERT OR IGNORE INTO agent_events (
                     event_id,
@@ -112,9 +119,15 @@ class SQLiteTraceStore:
                     event_time,
                     # exclude_none：只写有值字段，避免新增模型字段的 null 冗余
                     # 写进历史 payload，减少未来字段增删的版本漂移。
-                    event.model_dump_json(exclude_none=True),
+                    stored.model_dump_json(exclude_none=True),
                 ),
             )
+            if prefix and inserted.rowcount:
+                await database.execute(
+                    "INSERT INTO trace_prefixes "
+                    "(event_id, conversation_id, first_id, last_id, message_count) "
+                    "VALUES (?, ?, ?, ?, ?)", prefix,
+                )
             await self._update_run(database, event)
             await database.commit()
 
@@ -178,24 +191,41 @@ class SQLiteTraceStore:
             rows = await cursor.fetchall()
         return tuple(_trace_from_row(row) for row in rows)
 
-    async def load_events(self, run_id: str) -> tuple[AgentEvent, ...]:
-        """按 sequence 读取一次 Run 的完整事件。"""
+    async def load_events(
+        self, run_id: str, *, include_history: bool = True,
+    ) -> tuple[AgentEvent, ...]:
+        """按 sequence 读取完整事件。精简回包可跳过历史前缀。"""
 
-        if await self.get(run_id) is None:
-            raise KeyError(f"Run 不存在：{run_id}")
         async with self._connect() as database:
-            cursor = await database.execute(
-                """
-                SELECT payload_json FROM agent_events
-                WHERE run_id = ?
-                ORDER BY sequence ASC
-                """,
-                (run_id,),
+            # Harness mining can supply its own read-only snapshot of a
+            # database that predates trace_prefixes and cannot be migrated.
+            if not database.in_transaction:
+                await database.execute("BEGIN")
+            if not await database.execute_fetchall(
+                "SELECT 1 FROM agent_runs WHERE run_id=?", (run_id,),
+            ):
+                raise KeyError(f"Run 不存在：{run_id}")
+            rows = await database.execute_fetchall(
+                "SELECT event_id, payload_json FROM agent_events "
+                "WHERE run_id=? ORDER BY sequence", (run_id,),
             )
-            rows = await cursor.fetchall()
+            prefixes = {}
+            if include_history and await database.execute_fetchall(
+                "SELECT 1 FROM sqlite_master "
+                "WHERE type='table' AND name='trace_prefixes'"
+            ):
+                refs = await database.execute_fetchall(
+                    "SELECT p.* FROM trace_prefixes p JOIN agent_events e "
+                    "USING(event_id) WHERE e.run_id=?", (run_id,),
+                )
+                for ref in refs:
+                    prefixes[ref["event_id"]] = (
+                        ref["conversation_id"],
+                        await history.read_prefix(database, ref),
+                    )
+        # Release the read lock before deserializing a long transcript.
         return tuple(
-            AgentEvent.model_validate_json(row["payload_json"])
-            for row in rows
+            history.restore_event(row, prefixes.get(row["event_id"])) for row in rows
         )
 
     async def load_event_payloads_for_conversation(
@@ -361,8 +391,11 @@ class SQLiteTraceStore:
 class SQLiteTraceEventHandler(AgentEventHandler):
     """把 Runtime 事件逐条写入 SQLite TraceStore。"""
 
-    def __init__(self, store: SQLiteTraceStore) -> None:
+    def __init__(
+        self, store: SQLiteTraceStore, *, base: Transcript | None = None,
+    ) -> None:
         self.store = store
+        self.base = base
 
     async def emit(self, event: AgentEvent) -> None:
         # 文本/思考增量只服务实时界面；持久化每个 chunk 会放大 Trace 与数据库。
@@ -371,7 +404,7 @@ class SQLiteTraceEventHandler(AgentEventHandler):
             AgentEventType.MODEL_REASONING_DELTA,
         ):
             return
-        await self.store.record_event(event)
+        await self.store.record_event(event, base=self.base)
 
 
 def _trace_from_row(row: aiosqlite.Row) -> AgentRunTrace:

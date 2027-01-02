@@ -565,8 +565,11 @@ class AgentLoop:
                 budget_forces_final and not closing_can_deliver
             )
             # 原始历史保持不变；模型请求视图会移除旧版持久提示词中的固定日期。
-            raw_source_messages = tuple(
-                without_legacy_fixed_date(message) for message in messages
+            # The committed prefix was already cleaned for prompt deduplication.
+            # Only the current turn can change between tool rounds.
+            raw_source_messages = transformed_history + tuple(
+                without_legacy_fixed_date(message)
+                for message in messages[historical_message_count:]
             )
             if response_repair_message is not None:
                 raw_source_messages = (

@@ -20,16 +20,29 @@ export async function listConversations(limit = 50): Promise<Conversation[]> {
   return data.conversations
 }
 
-export async function getConversation(
-  conversationId: string,
-): Promise<{
+export interface HistoryPage {
+  revision: string
+  before: number | null
+  sequences: number[]
+  initial_profile: string | null
+}
+
+export interface ConversationHistory {
   conversation: Conversation
   messages: Message[]
+  page?: HistoryPage
   preference_result_id?: string | null
   preference_usage?: PreferenceUsage[]
-}> {
+}
+
+export async function getConversation(
+  conversationId: string,
+  cursor?: { before: number; revision: string },
+): Promise<ConversationHistory> {
   return rpcClient.call(RpcMethods.conversationGet, {
     conversation_id: conversationId,
+    page_size: 64,
+    ...cursor,
   })
 }
 

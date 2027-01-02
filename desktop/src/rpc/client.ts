@@ -17,6 +17,7 @@ export interface RpcClientOptions {
   url: string
   reconnectDelayMs?: number
   requestTimeoutMs?: number
+  compactResults?: boolean
   socketFactory?: () => WebSocket
 }
 
@@ -52,6 +53,7 @@ export class RpcClient {
   // 每次发起连接自增；用于区分“当前活动连接尝试”，使被放弃的旧 openSocket 失效。
   private connectToken = 0
 
+  private readonly compactResults: boolean
   private readonly url: string
   private readonly reconnectDelayMs: number
   private readonly requestTimeoutMs: number
@@ -59,6 +61,7 @@ export class RpcClient {
   private readonly socketFactory: () => WebSocket
 
   constructor(options: RpcClientOptions) {
+    this.compactResults = options.compactResults ?? false
     this.url = options.url
     this.reconnectDelayMs = options.reconnectDelayMs ?? 2000
     this.requestTimeoutMs = options.requestTimeoutMs ?? 60_000
@@ -126,6 +129,9 @@ export class RpcClient {
       try {
         await opener
         if (token !== this.connectToken) return // 已被更新连接替代
+        if (this.compactResults) {
+          socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'client.compactResults', params: {} }))
+        }
         this.flushOpenWaiters()
         this.emitStatus(true)
       } catch {

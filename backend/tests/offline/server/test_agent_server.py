@@ -708,6 +708,8 @@ def test_run_recover_keeps_old_interrupted(make_app) -> None:
             assert result["recovered_from_run_id"] == old_run_id
             new_run_id = result["run"]["id"]
             assert new_run_id != old_run_id
+            assert application.run_manager.result(new_run_id) is None
+            assert result["result"]["messages"]
             assert result["run"]["status"] == "completed"
 
             old = _require_result(
@@ -769,6 +771,23 @@ def test_trace_get(make_app) -> None:
             event_types = {event["type"] for event in trace["events"]}
             assert "agent_started" in event_types
             assert "agent_completed" in event_types
+            terminal = next(
+                e for e in trace["events"] if e["type"] == "agent_completed"
+            )
+            assert terminal["result"]["messages"]
+            websocket.send_json({
+                "jsonrpc": "2.0", "method": "client.compactResults", "params": {},
+            })
+            compact = _require_result(
+                _rpc_call(websocket, 4, "trace.get", {"run_id": run_id})[0]
+            )
+            short = next(e for e in compact["events"] if e["type"] == "agent_completed")
+            assert "messages" not in short["result"]
+            assert short["result"]["final_message"] == (
+                terminal["result"]["final_message"]
+            )
+            assert compact["usage"] == trace["usage"]
+
 
 
 # ---------------------------------------------------------------------------
@@ -1082,8 +1101,14 @@ def test_approval_approve_flow_via_websocket(make_app) -> None:
             _model_response(content="审批通过，任务完成"),
         ]
     )
-    with TestClient(app) as client:
-        with client.websocket_connect("/rpc") as websocket:
+    app.state.desktop_token = "a" * 64
+    approval_headers = {"origin": "null", "X-TaskMind-Approval": "a" * 64}
+    with TestClient(app, client=("127.0.0.1", 10032)) as client:
+        with (
+            client.websocket_connect("/rpc") as websocket,
+            client.websocket_connect("/rpc", headers=approval_headers) as popup,
+        ):
+            _require_result(_rpc_call(popup, 1, "approval.list")[0])
             client.portal.call(
                 lambda: application.tool_registry.register(ApprovalProbeTool())
             )
@@ -1137,6 +1162,19 @@ def test_approval_approve_flow_via_websocket(make_app) -> None:
             assert result["run"]["id"] == run_id
             assert result["run"]["status"] == "completed"
             assert result["result"]["messages"]
+
+            # The popup needs tool and run progress, never a copy of chat history.
+            # Its restricted dispatcher does not implement client.compactResults.
+            reply, notices = _rpc_call(popup, 2, "approval.list")
+            _require_result(reply)
+            events = [n["params"] for n in notices if n["method"] == "agent.event"]
+            assert {"tool_started", "tool_completed"} <= {e["type"] for e in events}
+            terminal = next(e for e in events if e["type"] == "agent_completed")
+            assert "messages" not in terminal["result"]
+            assert any(
+                n["method"] == "run.status" and n["params"]["status"] == "completed"
+                for n in notices
+            )
 
             # 审批记录持久化，且 Run 保持 RUNNING→COMPLETED（无新 RunStatus）。
             run = _require_result(

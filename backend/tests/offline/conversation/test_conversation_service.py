@@ -10,6 +10,8 @@ Summary 写回、Trace 统一注入、provenance 保留、is_run_running、
 from __future__ import annotations
 
 import asyncio
+import gc
+import weakref
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -64,6 +66,7 @@ class StubRunManager:
         history=(),
         summary_state=None,
         event_handler=None,
+        result_slot,
         recovery_run_id=None,
         source=None,
         source_id=None,
@@ -94,6 +97,7 @@ class StubRunManager:
                     type=AgentEventType.AGENT_STARTED,
                 )
             )
+        result_slot.value = self.result("run-1")
         return "run-1", None
 
     async def recover(
@@ -103,6 +107,7 @@ class StubRunManager:
         history=(),
         summary_state=None,
         event_handler=None,
+        result_slot,
     ) -> tuple[str, None]:
         self.recovered.append(
             {
@@ -112,6 +117,7 @@ class StubRunManager:
                 "event_handler": event_handler,
             }
         )
+        result_slot.value = self.result("run-2")
         return "run-2", None
 
     async def wait(self, run_id: str):
@@ -523,6 +529,7 @@ class ConcurrentRunManager:
         history=(),
         summary_state=None,
         event_handler=None,
+        result_slot,
         recovery_run_id=None,
         source=None,
         source_id=None,
@@ -540,7 +547,9 @@ class ConcurrentRunManager:
                 "mode": mode,
             }
         )
-        return f"run-{len(self.calls)}", None
+        run_id = f"run-{len(self.calls)}"
+        result_slot.value = self.result(run_id)
+        return run_id, None
 
     async def wait(self, run_id: str):
         await asyncio.sleep(0.02)
@@ -682,6 +691,80 @@ class ProvenanceRuntime:
         yield event
 
 
+async def test_dispatch_releases_results_but_trace_and_direct_result_survive(
+    tmp_path,
+) -> None:
+    from app.run import RunManager
+
+    db = tmp_path / "dispatch.db"
+    chats, traces = SQLiteConversationStore(db), SQLiteTraceStore(db)
+    runs = SQLiteRunStore(db)
+    for store in (chats, traces, runs):
+        await store.initialize()
+    manager = RunManager(runs, None, ProvenanceRuntime())
+    service = ConversationService(chats, manager, traces)
+    cid = (await chats.create()).id
+    direct, _ = await manager.start("direct")
+    await manager.wait(direct)
+
+    refs = []
+    ids = []
+    for i in range(4):
+        output = await service.dispatch(conversation_id=cid, content=str(i))
+        rid = output.run.id
+        ids.append(rid)
+        assert output.result.run_id == rid
+        assert len(output.result.messages) == 2 * (i + 1)
+        assert manager.result(rid) is None
+        refs.append(weakref.ref(output.result))
+        del output
+
+    await asyncio.sleep(0)
+    gc.collect()
+    assert all(ref() is None for ref in refs)
+    assert len(await chats.load_messages(cid)) == 8
+    for i, rid in enumerate(ids):
+        assert (await manager.wait(rid)).status is RunStatus.COMPLETED
+        (event,) = await traces.load_events(rid)
+        assert len(event.result.messages) == 2 * (i + 1)
+        assert event.result.messages[-2].content == str(i)
+    assert manager.result(direct).messages[0].content == "direct"
+
+
+async def test_abandoned_dispatch_does_not_cache_late_completion(tmp_path) -> None:
+    from app.run import RunManager
+
+    db = tmp_path / "abandoned.db"
+    chats, traces = SQLiteConversationStore(db), SQLiteTraceStore(db)
+    runs = SQLiteRunStore(db)
+    for store in (chats, traces, runs):
+        await store.initialize()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class Delayed(ProvenanceRuntime):
+        async def run_stream(self, *args, **kwargs):
+            entered.set()
+            await release.wait()
+            async for event in super().run_stream(*args, **kwargs):
+                yield event
+
+    manager = RunManager(runs, None, Delayed())
+    service = ConversationService(chats, manager, traces)
+    caller = asyncio.create_task(service.dispatch(conversation_id=None, content="test"))
+    async with asyncio.timeout(5):
+        try:
+            await entered.wait()
+            (rid,) = manager.active_run_ids
+            caller.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await caller
+        finally:
+            release.set()
+        assert (await manager.wait(rid)).status is RunStatus.COMPLETED
+    assert manager.result(rid) is None
+    assert (await traces.load_events(rid))[0].result.ok
+
+
 async def test_run_provenance_persisted_across_restart(
     tmp_path,
 ) -> None:
@@ -726,6 +809,7 @@ async def test_run_provenance_persisted_across_restart(
     await reopened.initialize()
     run = await reopened.get(dispatch.run.id)
     assert run is not None
+    assert run_manager.result(dispatch.run.id) is None
     assert run.source == "automation"
     assert run.source_id == "auto-9"
     assert run.scheduled_for is not None

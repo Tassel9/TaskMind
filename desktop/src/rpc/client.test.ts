@@ -277,3 +277,21 @@ describe('RpcClient', () => {
     await expect(promise).resolves.toMatchObject({ ok: true })
   })
 })
+
+it('每次建立桌面连接时先声明精简响应', async () => {
+  const sockets = [new FakeWebSocket(), new FakeWebSocket()]
+  let index = 0
+  const client = new RpcClient({ url: 'ws://localhost/rpc', compactResults: true,
+    socketFactory: () => sockets[index++] as unknown as WebSocket })
+  for (const socket of sockets) {
+    client.connect()
+    const pending = client.call('conversation.list')
+    socket.open()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(socket.sent[0]).toEqual({ jsonrpc: '2.0', method: 'client.compactResults', params: {} })
+    expect(socket.sent[1].method).toBe('conversation.list')
+    socket.message(response(socket.sent[1].id!, {}))
+    await pending
+    client.disconnect()
+  }
+})
