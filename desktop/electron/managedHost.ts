@@ -8,20 +8,31 @@ export class ManagedHost {
   private closing = false
   private ready = false
 
-  constructor(private readonly onFailure: () => void) {}
+  constructor(private readonly onExit: (code: number | null) => void) {}
 
-  async start(resources: string): Promise<number> {
-    const runtime = path.join(resources, 'runtime')
-    const child = spawn(path.join(runtime, 'python.exe'),
-      ['-I', '-B', '-X', 'utf8', '-u', '-m', 'app.server', '--host', '127.0.0.1', '--port', '0'], {
-        cwd: path.join(resources, 'backend'),
+  start(resources: string): Promise<number> {
+    return this.launch(path.join(resources, 'backend'), path.join(resources, 'runtime', 'python.exe'),
+      ['-I'], 0, { TASKMIND_DESKTOP_MANAGED: '1', TIKTOKEN_CACHE_DIR: path.join(resources, 'encodings') })
+  }
+
+  startSource(backend: string, port: number): Promise<number> {
+    const python = path.join(backend, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+    // Ignore timestamps from a previous interpreter's bytecode cache during rapid saves.
+    return this.launch(backend, python, ['-X', 'pycache_prefix=.taskmind/live-cache'], port,
+      { TASKMIND_DESKTOP_MANAGED: 'source' })
+  }
+
+  private async launch(backend: string, python: string, flags: string[], requestedPort: number,
+    environment: NodeJS.ProcessEnv): Promise<number> {
+    const child = spawn(python,
+      [...flags, '-B', '-X', 'utf8', '-u', '-m', 'app.server', '--host', '127.0.0.1', '--port', String(requestedPort)], {
+        cwd: backend,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'ignore'],
         env: {
           ...process.env,
-          TASKMIND_DESKTOP_MANAGED: '1',
-          TASKMIND_WIN_HELPER_PYTHON: path.join(runtime, 'python.exe'),
-          TIKTOKEN_CACHE_DIR: path.join(resources, 'encodings'),
+          ...environment,
+          TASKMIND_WIN_HELPER_PYTHON: python,
         },
       })
     this.child = child
@@ -32,13 +43,13 @@ export class ManagedHost {
       const match = /^TASKMIND_PORT=(\d{1,5})$/.exec(line)
       if (match && !port) port = Number(match[1])
     })
-    const ended = () => {
+    const ended = (code: number | null) => {
       if (this.child !== child) return
       this.child = null
-      if (!this.closing && this.ready) this.onFailure()
+      if (!this.closing && this.ready) this.onExit(code)
     }
     child.once('exit', ended)
-    child.once('error', ended)
+    child.once('error', () => ended(null))
 
     const until = Date.now() + 60000
     while (this.child && !this.closing && Date.now() < until) {

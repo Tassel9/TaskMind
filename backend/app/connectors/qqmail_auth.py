@@ -8,10 +8,12 @@ import ssl
 import sys
 from dataclasses import dataclass
 
+from app.paths import CREDENTIAL_NAMESPACE
+
 from .gmail_oauth import GmailError
 
 PENDING = "pending"
-_PREFIX = "com.taskmind.desktop.qqmail/"
+_PREFIX = CREDENTIAL_NAMESPACE + ".qqmail/"
 
 
 @dataclass(frozen=True, repr=False)

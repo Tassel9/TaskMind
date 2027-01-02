@@ -70,6 +70,7 @@ export default function Sidebar({
           title="返回工作区" aria-label="返回工作区"
         >
           <img src={mark} width={26} height={26} alt="" />TaskMind
+          {import.meta.env.VITE_TASKMIND_LIVE === '1' && <small className="workspace-live">开发版</small>}
         </button>
         {current !== 'chat' && (
           <button className="workspace-icon" type="button" title="收起侧栏" aria-label="收起侧栏" onClick={onToggle}>
